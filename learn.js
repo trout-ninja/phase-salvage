@@ -1,5 +1,6 @@
-import {makeEngine, defaultPatch, makePedal, makeVoice, pedalDefs} from './engine.js';
+import {makeEngine, defaultPatch, makeFactoryPatch, makePedal, makeVoice, pedalDefs} from './engine.js';
 import {tiers, courses, phraseNotes, loopSeconds, studies, genreNotes, practiceTasks} from './learn-data.js';
+import {numberField, onRangeCommit} from './adjustment.js';
 
 const css = document.createElement('link');
 css.rel='stylesheet'; css.href=new URL('learn.css',import.meta.url).href;
@@ -22,7 +23,7 @@ function select(options,callback){
   el.addEventListener('change',()=>callback(el.value)); return el;
 }
 
-function buildPatch(lesson,value,study) {
+function buildPatch(lesson,value) {
   const p=defaultPatch(), v=makeVoice(lesson.voice);
   p.bpm=84; p.layers=[v,{...makeVoice('Glass Bell'),enabled:false}];
   p.pedals=[]; v.pedals=[]; v.enabled=true; v.level=.65;
@@ -34,12 +35,6 @@ function buildPatch(lesson,value,study) {
   if(lesson.id==='vibrato-speed') v.vibrato=50;
   if(lesson.id==='filter-decay') Object.assign(v,{envAmount:3,cutoff:350});
   if(lesson.id?.startsWith('sub')) Object.assign(v,{subMix:.85,subOctave:-1});
-  if(study) {
-    if(study.phrase==='harmonic') v.mono=false;
-    if(study.method==='Rhythmic echo') p.pedals=[{...makePedal('delay'),enabled:true,time:60/84/2,sync:0,mix:.48,feedback:.12}];
-    if(study.method==='Filter movement') Object.assign(v,{cutoff:650,resonance:7,envAmount:2});
-    return p;
-  }
   if(lesson.controls){
     const target=lesson.id==='build-layers'?p.layers[1]:v;
     target.enabled=true;
@@ -144,7 +139,7 @@ export function setupLearn(root, api){
   let page='challenges',mode='target',playing=false,drawId=0,run=0,revision=0;
   let src=null,guideSrc=null,guideGain=null,guideBuffer=null,analyser=null,level=null,liveCtx=null;
   let origin=0,rendered=new Map(),hint=false,showGuide=true,view='envelope',noGhosts=false;
-  let localChange=null,freelive=null,freeGen=0,soloMode='all',referenceClip=null,firstCount=true;
+  let freelive=null,freeGen=0,soloMode='all',referenceClip=null,firstCount=true;
   const clicks=new Set();
   let practiceEngine=null, practiceBeat=null, beatBuffer=null, jamStart=0, practiceToken=0;
   let studyOpen='legend',studyVariant=false,practiceGhost=false,practiceAccent=false;
@@ -161,7 +156,8 @@ export function setupLearn(root, api){
   function progressText(){ $(root,'.learn-progress').textContent=solved.size+' / '+catalog.length+' matched';}
   function notify(s){const target=$(root,'.learn-feedback'); if(target)target.textContent=s;else api.status(s)}
   function stopAudio(){
-    stopPractice();for(const osc of clicks){try{osc.stop()}catch{}}clicks.clear();playing=false;run++;freeGen++;clearTimeout(localChange);cancelAnimationFrame(drawId);
+    api.adjustments?.stop();
+    stopPractice();for(const osc of clicks){try{osc.stop()}catch{}}clicks.clear();playing=false;run++;freeGen++;cancelAnimationFrame(drawId);
     for(const node of [src,guideSrc]) if(node){try{node.stop()}catch{};node.disconnect()}
     src=guideSrc=null;
     if(guideGain)guideGain.disconnect();if(level)level.disconnect();if(analyser)analyser.disconnect();guideGain=level=analyser=null;
@@ -185,9 +181,9 @@ export function setupLearn(root, api){
     return phraseNotes(lesson.phrase);
   }
   function currentPatch(which){
-    const p=study?buildPatch(study,null,study):buildPatch(lesson,which==='target'?lesson.control.target:which==='initial'?lesson.control.start:val);
+    const p=study?makeFactoryPatch(study.voice,84):buildPatch(lesson,which==='target'?lesson.control.target:which==='initial'?lesson.control.start:val);
     if(study&&studyVariant){
-      if(study.method==='Rhythmic echo')p.pedals=[];
+      if(study.method==='Rhythmic echo')p.layers[0].pedals=p.layers[0].pedals.filter(fx=>fx.type!=='delay');
       if(study.method==='Filter movement')p.layers[0].cutoff=3200;
     }
     if(lesson.id==='build-layers'&&!study&&soloMode!=='all')p.layers[soloMode==='a'?1:0].enabled=false;
@@ -203,6 +199,7 @@ export function setupLearn(root, api){
     return await rendered.get(key);
   }
   async function play(which,reset=false){
+    api.adjustments?.stop();
     stopPractice();const token=++run;mode=which;
     try{
       await api.audio();const ctx=api.ctx();
@@ -299,25 +296,54 @@ export function setupLearn(root, api){
     chooser.setAttribute('aria-label','Listening visual');chooser.value=view;row.append(chooser);
     const canvas=element('canvas');canvas.width=720;canvas.height=80;canvas.setAttribute('aria-label','Selected sound visualizer');parent.append(row,canvas);
   }
-  function transport(parent,withAB){
+  function transport(parent){
     const bar=element('div',undefined,'learn-row');
-    for(const [key,label] of (withAB?[['target','▶ Hear target'],['yours','▶ Hear yours']]:[['target','▶ Hear exercise']])){
+    for(const [key,label] of [['target','▶ Hear target'],['yours','▶ Hear yours']]){
       const b=button(label,()=>play(key));b.dataset.mode=key;bar.append(b);
     }
     const stop=button('Stop',stopAudio);stop.className='learn-stop';bar.append(stop);parent.append(bar);
   }
+  function numericControl(box,c,value,update,audition){
+    const row=element('div',undefined,'learn-knob');
+    const title=c.unit ? c.label+' · '+c.unit : c.label;
+    const slider=element('input');
+    Object.assign(slider,{type:'range',min:c.lo,max:c.hi,step:c.step,value});
+    slider.setAttribute('aria-label',title);
+    const entry=numberField({
+      label:title+' value',min:c.lo,max:c.hi,step:c.step,value,
+      onCommit(next){slider.value=next;update(next);audition()}
+    });
+    slider.addEventListener('input',()=>{entry.value=slider.value;update(slider.valueAsNumber)});
+    onRangeCommit(slider,audition);
+    row.append(element('span',title),slider,entry);box.append(row);
+  }
+  function previewChallenge(c){
+    if(freelive||practiceEngine)return;
+    // Replace the running comparison on the same beat. A stopped transport gets a single preview.
+    if(playing){
+      if(mode==='yours'||api.adjustments?.allowed())play('yours');
+    } else {
+      api.adjustments?.preview(currentPatch('yours'),{
+        seconds:lesson.phrase==='held'?.7:.32,
+        glide:lesson.phrase==='overlap'||c.key==='priority'||c.key==='mono',
+        alternate:c.key==='altPan'
+      });
+    }
+  }
   function controlUi(box,c=lesson.control){
     const value=lesson.controls?val[c.key]:val;
-    const label=element('label',undefined,'learn-knob');
-    label.append(element('span',c.label));let input;
-    const out=element('output');
-    function onInput(v){
-      val=lesson.controls?{...val,[c.key]:v}:v;out.textContent=c.values?c.labels[c.values.indexOf(v)]:v+(c.unit?' '+c.unit:'');
-      clearTimeout(localChange);if(playing)localChange=setTimeout(()=>play('yours'),120);
+    function update(v){
+      val=lesson.controls?{...val,[c.key]:v}:v;
+      revision++;
+      if(freelive)freelive.setPatch(currentPatch('yours'));
     }
-    if(c.values){input=select(c.values.map((v,i)=>[i,c.labels[i]]),i=>onInput(c.values[Number(i)]));input.value=String(c.values.indexOf(value))}
-    else {input=element('input');input.type='range';input.min=c.lo;input.max=c.hi;input.step=c.step;input.value=value;input.addEventListener('input',()=>onInput(Number(input.value)))}
-    label.append(input,out);out.textContent=c.values?c.labels[c.values.indexOf(value)]:value+(c.unit?' '+c.unit:'');box.append(label);
+    if(!c.values){numericControl(box,c,value,update,()=>previewChallenge(c));return}
+    const label=element('label',undefined,'learn-knob');
+    const input=select(c.values.map((v,i)=>[i,c.labels[i]]),i=>{
+      update(c.values[Number(i)]);previewChallenge(c);
+    });
+    input.value=String(c.values.indexOf(value));
+    label.append(element('span',c.label),input);box.append(label);
   }
   async function check(){
     const activeLesson=lesson.id, snapshot=revision;
@@ -350,7 +376,7 @@ export function setupLearn(root, api){
     const list=select(catalog.filter(c=>c.tier===tier).map(c=>[c.id,(solved.has(c.id)?'✓ ':'')+c.title]),id=>{lesson=byId.get(id);val=lesson.control.start;resetSelection();renderChallenges()});
     list.setAttribute('aria-label','Lesson');list.value=lesson.id;nav.append(tierSel,list);shell.append(nav);
     const body=element('section',undefined,'learn-card');body.append(element('h2',lesson.title),element('p',lesson.goal));
-    transport(body,true);
+    transport(body);
     if(lesson.controls)for(const c of lesson.controls)controlUi(body,c);else controlUi(body);
     if(lesson.id==='build-layers'){
       const solo=select([['all','Both layers'],['a','Solo A'],['b','Solo B']],x=>{soloMode=x;if(playing)play(mode)});
@@ -387,7 +413,7 @@ export function setupLearn(root, api){
           beatBuffer=await o.startRendering();
         }
         if(token!==practiceToken)return;
-        practiceEngine=makeEngine(ctx);practiceEngine.setPatch(currentPatch('target'));
+        practiceEngine=makeEngine(ctx);practiceEngine.setPatch(practicePatch());
         practiceBeat=ctx.createBufferSource();practiceBeat.buffer=beatBuffer;practiceBeat.loop=true;practiceBeat.connect(ctx.destination);
         jamStart=ctx.currentTime+.02;practiceBeat.start(jamStart);notify(practiceTasks[study.title].basis);
       }catch(err){notify('Unable to start the beat. '+err.message)}
@@ -432,11 +458,15 @@ export function setupLearn(root, api){
     }
     parent.append(row);
     if(study.method==='Filter movement'){
-      const label=element('label','Live cutoff · Hz','learn-knob'),range=element('input'),out=element('output',String(practiceFilter));
-      range.type='range';range.min=100;range.max=4000;range.step=10;range.value=practiceFilter;
-      range.addEventListener('input',()=>{practiceFilter=Number(range.value);out.textContent=range.value;if(practiceEngine){const p=currentPatch('target');p.layers[0].cutoff=practiceFilter;practiceEngine.setPatch(p)}});
-      label.append(range,out);parent.append(label);
+      numericControl(parent,{label:'Live cutoff',unit:'Hz',lo:100,hi:4000,step:10},practiceFilter,
+        value=>{practiceFilter=value;practiceEngine?.setPatch(practicePatch())},
+        ()=>{if(!practiceEngine&&!playing)api.adjustments?.preview(practicePatch())});
     }
+  }
+  function practicePatch(){
+    const patch=currentPatch('target');
+    if(study?.method==='Filter movement')patch.layers[0].cutoff=practiceFilter;
+    return patch;
   }
   function renderStudies(){
     shell.replaceChildren();const nav=element('div',undefined,'learn-nav');
@@ -447,6 +477,20 @@ export function setupLearn(root, api){
     const picker=select(found.map((s,i)=>[i,s.artist+' · '+s.title]),i=>{resetSelection();study=found[Number(i)];renderStudies()});picker.value=found.indexOf(study);picker.setAttribute('aria-label','Artist and method');
     nav.append(by,filters,picker);shell.append(nav);
     const card=element('section',undefined,'learn-card');card.append(element('h2',study.title),element('p',study.artist+' · '+study.genre));
+    const voiceGroup=element('div',undefined,'study-voice');
+    const voiceLabel=element('p','Factory voice · ');
+    voiceLabel.append(element('strong',study.voice));
+    const voiceButtons=element('div',undefined,'learn-row');
+    const hear=button('Hear preset phrase',()=>{studyVariant=false;play('target')});
+    hear.dataset.mode='target';
+    const stop=button('Stop',stopAudio);stop.className='learn-stop';
+    const load=button('Use voice on Play',()=>{
+      stopAudio();
+      api.setPatch(makeFactoryPatch(study.voice,api.songTempo?.() ?? api.getPatch().bpm));
+      api.view('play');
+      api.status(study.voice+' loaded');
+    });
+    voiceButtons.append(hear,stop,load);voiceGroup.append(voiceLabel,voiceButtons);card.append(voiceGroup);
     const sections=element('div',undefined,'learn-row');
     for(const [key,name] of [['genre','Defining characteristics'],['legend','Methods of the legends'],['play','Try it']]){
       const t=button(name,()=>{stopAudio();studyOpen=key;renderStudies()});t.setAttribute('aria-pressed',String(studyOpen===key));sections.append(t);
@@ -455,12 +499,12 @@ export function setupLearn(root, api){
     if(studyOpen==='genre')card.append(element('p',genreNotes[study.genre]));
     else if(studyOpen==='legend')card.append(element('p',study.listen),element('p',study.try));
     else card.append(element('p',practiceTasks[study.title].basis));
-    transport(card,false);
-    const variant=button(practiceTasks[study.title].action,()=>{studyVariant=!studyVariant;variant.setAttribute('aria-pressed',String(studyVariant));if(playing)play(mode)});
-    variant.setAttribute('aria-pressed',String(studyVariant));card.append(variant);
+    const variant=button(practiceTasks[study.title].action,()=>{
+      studyVariant=!(playing&&mode==='variation');play(studyVariant?'variation':'target');
+    });
+    variant.dataset.mode='variation';card.append(variant);
     if(studyOpen==='play')addPractice(card);
-    const use=button('Load study sound for Play',()=>{api.setPatch({...currentPatch('target'),name:study.title});notify('Study sound loaded. Open Play to try it on the full grid.')});
-    addVisual(card);card.append(use);
+    addVisual(card);
     const link=element('a','Listening reference ↗');link.href=study.url;link.target='_blank';link.rel='noopener noreferrer';card.append(link);
     const info=element('p','The exercise is an original phrase.','learn-feedback');info.setAttribute('aria-live','polite');card.append(info);shell.append(card);markButtons();
   }

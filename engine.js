@@ -9,23 +9,112 @@ const baseVoice = {
   vibrato: 0, vibratoRate: 5, phaseReset: true, pedals: []
 };
 
-export const presets = [
-  {name:'Round Bass', waveform:'triangle', cutoff:1200, subMix:.10},
-  {name:'Rubber Bass', waveform:'sawtooth', cutoff:330, resonance:6, envAmount:2.5, filterDecay:.18, glideMode:'legato', glide:.065, level:.66},
-  {name:'Hollow Reed', waveform:'square', cutoff:1450, resonance:1.1, attack:.03, vibrato:8, release:.13, level:.54},
-  {name:'Wood Pluck', waveform:'triangle', cutoff:1100, envAmount:1.8, noise:.18, attack:.002, decay:.15, sustain:0, release:.07, mono:false},
-  {name:'Glass Bell', waveform:'sine', cutoff:10500, fm:2.6, filterDecay:.24, attack:.004, decay:.7, sustain:.2, release:.9, mono:false},
-  {name:'Slow Bloom', waveform:'sawtooth', cutoff:750, envAmount:1.3, attack:.45, decay:.65, sustain:.74, release:1.2, unison:2, detune:9, spread:.5, mono:false, level:.58}
-].map(v => ({...baseVoice,...v,pedals:[]}));
+const electricBass = 'Electric & acoustic bass';
+const synthBass = 'Synth bass';
+const keys = 'Keys & mallets';
+const plucks = 'Plucked strings';
+const leads = 'Leads & winds';
+const pads = 'Pads & strings';
+const studies = 'Artist studies';
+export const voiceFamilies = [electricBass, synthBass, keys, plucks, leads, pads, studies];
+
+// Preserve the first six indexes for previous Play selections and lessons.
+const factoryVoices = [
+  {family:electricBass, name:'Round Bass', waveform:'triangle', cutoff:1200, subMix:.10},
+  {family:synthBass, name:'Rubber Bass', waveform:'sawtooth', cutoff:330, resonance:6, envAmount:2.5, filterDecay:.18, glideMode:'legato', glide:.065, level:.66},
+  {family:leads, name:'Hollow Reed', waveform:'square', cutoff:1450, resonance:1.1, attack:.03, vibrato:8, release:.13, level:.54},
+  {family:plucks, name:'Wood Pluck', waveform:'triangle', cutoff:1100, envAmount:1.8, noise:.18, attack:.002, decay:.15, sustain:0, release:.07, mono:false},
+  {family:keys, name:'Glass Bell', waveform:'sine', cutoff:10500, fm:2.6, filterDecay:.24, attack:.004, decay:.7, sustain:.2, release:.9, mono:false},
+  {family:pads, name:'Slow Bloom', waveform:'sawtooth', cutoff:750, envAmount:1.3, attack:.45, decay:.65, sustain:.74, release:1.2, unison:2, detune:9, spread:.5, mono:false, level:.58},
+
+  {family:electricBass, name:'Fretless Mwah', waveform:'sawtooth', attack:.030, sustain:.70, release:.18,
+    cutoff:570, resonance:3.2, envAmount:.95, filterDecay:.42, vibrato:9, vibratoRate:4.6, glideMode:'legato', glide:.085},
+  {family:electricBass, name:'Picked Wire', waveform:'sawtooth', level:.66, attack:.002, decay:.22, sustain:.39, release:.075,
+    cutoff:1200, resonance:1.7, envAmount:2.1, filterDecay:.11, noise:.15, fm:.23, legato:false},
+  {family:electricBass, name:'Palm Mute', waveform:'triangle', attack:.003, decay:.14, sustain:.03, release:.04,
+    cutoff:460, envAmount:1.3, filterDecay:.07, noise:.06, legato:false},
+  {family:electricBass, name:'Upright Thump', waveform:'sine', attack:.009, decay:.62, sustain:.12, release:.15,
+    cutoff:1350, resonance:1.8, envAmount:.8, filterDecay:.095, fm:1.65, noise:.12, legato:false},
+  {family:electricBass, name:'Disco Snap', waveform:'square', level:.60, attack:.001, decay:.20, sustain:.24, release:.08,
+    cutoff:480, resonance:3.4, envAmount:3.3, filterDecay:.12, fm:.65, noise:.17, legato:false},
+
+  {family:synthBass, name:'Dub Sub', waveform:'sine', level:.90, attack:.017, decay:.36, sustain:.9, release:.22,
+    cutoff:460, fm:.47, filterDecay:.12},
+  {family:synthBass, name:'Portamento Sub', waveform:'triangle', level:.82, attack:.004, decay:.48, sustain:.51, release:.71,
+    cutoff:620, subMix:.16, glideMode:'always', glide:.24, glideCurve:'linear'},
+  {family:synthBass, name:'Acid Slide', waveform:'square', level:.56, cutoff:235, resonance:9.0,
+    envAmount:3.5, filterDecay:.24, decay:.24, sustain:.52, release:.12, glideMode:'legato', glide:.11},
+  {family:synthBass, name:'Reese Bass', waveform:'sawtooth', level:.69, attack:.024, release:.25,
+    cutoff:1350, resonance:2.2, sustain:.92, unison:3, detune:21, spread:.30, subMix:.16},
+  {family:synthBass, name:'Octave Fuzz', waveform:'square', level:.50, cutoff:1900, envAmount:.65, subMix:.30, subWaveform:'square',
+    pedals:[{type:'drive', id:'octave-fuzz-drive', enabled:true, amount:.36, mode:1, tone:2700, mix:.47}]},
+
+  {family:keys, name:'Tine Keys', waveform:'sine', level:.76, fm:1.40, filterDecay:.13, cutoff:6600,
+    attack:.005, decay:1.36, sustain:.20, release:.30, mono:false},
+  {family:keys, name:'Velvet Organ', waveform:'square', level:.49, attack:.018, decay:.10, sustain:.95, release:.085,
+    cutoff:2080, subMix:.28, fm:.45, filterDecay:.31, mono:false,
+    pedals:[{type:'chorus', id:'velvet-organ-chorus', enabled:true, rate:1.31, depth:.37, mix:.27}]},
+  {family:keys, name:'Copper Mallet', waveform:'sine', fm:3.95, filterDecay:.075, cutoff:7200,
+    attack:.002, decay:.47, sustain:0, release:.27, mono:false},
+
+  {family:plucks, name:'Nylon Pluck', waveform:'triangle', cutoff:1470, envAmount:1.25, filterDecay:.17, fm:.45,
+    noise:.04, attack:.006, decay:.89, sustain:.04, release:.15, mono:false},
+  {family:plucks, name:'Canyon Strings', waveform:'sawtooth', level:.62, cutoff:1420, envAmount:1.8, filterDecay:.15,
+    unison:2, detune:7, spread:.46, attack:.004, decay:.70, sustain:.05, release:.25, mono:false,
+    pedals:[{type:'delay', id:'canyon-echo', enabled:true, time:.24, feedback:.34, mix:.30, mode:0, sync:.5}]},
+
+  {family:leads, name:'Tape Flute', waveform:'triangle', cutoff:1980, resonance:1.2, attack:.085, decay:.26,
+    sustain:.84, release:.21, noise:.22, fm:.22, vibrato:13, vibratoRate:4.3, glideMode:'legato', glide:.035},
+  {family:leads, name:'Singing Lead', waveform:'sawtooth', level:.62, attack:.055, sustain:.83, release:.24,
+    cutoff:1460, resonance:3.3, envAmount:1.9, filterDecay:.37, vibrato:17, vibratoRate:5.4, glideMode:'legato', glide:.14},
+  {family:leads, name:'Chip Pulse', waveform:'square', level:.47, attack:.002, decay:.065, sustain:.8, release:.018,
+    cutoff:11300, legato:false},
+
+  {family:pads, name:'Bowed Strings', waveform:'sawtooth', level:.64, attack:.23, sustain:.82, release:.45,
+    cutoff:2160, resonance:1.3, unison:2, detune:5, spread:.24, vibrato:12, vibratoRate:5.4, mono:false},
+  {family:pads, name:'Orbit Pad', waveform:'triangle', level:.74, attack:.56, decay:1.20, sustain:.80, release:1.75,
+    cutoff:3400, fm:1.65, filterDecay:.89, unison:3, detune:13, spread:.78, mono:false,
+    pedals:[{type:'tremolo', id:'orbit-pulse', enabled:true, rate:1.35, depth:.48, shape:0, sync:0}]},
+
+  // A single saved layer carries each study's entire sound, including its pedal chain.
+  {family:studies, name:'Bootsy · Pocket Wah', waveform:'sawtooth', level:.63, attack:.003, decay:.19,
+    sustain:.49, release:.085, cutoff:410, resonance:4.6, envAmount:2.7, filterDecay:.19, subMix:.13, legato:false},
+  {family:studies, name:'Larry Graham · Thumb & Pop', waveform:'triangle', level:.76, attack:.001, decay:.17,
+    sustain:.22, release:.05, cutoff:1800, resonance:1.1, envAmount:1.35, filterDecay:.085, fm:.9, noise:.13, legato:false},
+  {family:studies, name:'Jaco · Ghost Fretless', waveform:'sawtooth', level:.65, attack:.012, decay:.28,
+    sustain:.63, release:.09, cutoff:790, resonance:1.8, envAmount:.75, filterDecay:.26, glideMode:'legato',
+    glide:.045, vibrato:4, vibratoRate:4.7, noise:.026,
+    pedals:[{type:'eq', id:'fretless-midrange', enabled:true, low:-1.5, mid:2, freq:880, high:-1}]},
+  {family:studies, name:'Jaco · Bass Harmonics', waveform:'sine', level:.73, attack:.005, decay:1.12,
+    sustain:.33, release:.52, cutoff:6900, fm:1.82, filterDecay:.24, noise:.008, mono:false, legato:false},
+  {family:studies, name:'Jamerson · Flatwound', waveform:'triangle', level:.84, attack:.006, decay:.33,
+    sustain:.32, release:.075, cutoff:620, resonance:1.05, envAmount:.68, filterDecay:.13, fm:.24, legato:false},
+  {family:studies, name:'Moroder · Offbeat Echo', waveform:'sawtooth', level:.62, attack:.002, decay:.11,
+    sustain:.20, release:.042, cutoff:680, resonance:2.1, envAmount:1.9, filterDecay:.085, legato:false,
+    pedals:[{type:'delay', id:'disco-eighth-echo', enabled:true, time:.3, sync:.5, feedback:0, mix:.55, mode:0}]},
+  {family:studies, name:'Phuture · Acid Sweep', waveform:'square', level:.56, attack:.002, decay:.19,
+    sustain:.46, release:.07, cutoff:650, resonance:7, envAmount:2, filterDecay:.16, glide:.072, glideMode:'legato'}
+];
+const familyByName = new Map(factoryVoices.map(voice => [voice.name, voice.family]));
+export const voiceFamily = name => familyByName.get(name);
+export const presets = factoryVoices.map(({family, ...voice}) => ({...baseVoice, pedals:[], ...voice}));
 
 const clone = v => JSON.parse(JSON.stringify(v));
 export function makeVoice(name) {
   const found = presets.find(v => v.name === name);
   return clone(found || baseVoice);
 }
+function singleLayerPatch(voice, bpm) {
+  return {name:voice.name, layers:[voice,{...makeVoice('Glass Bell'),enabled:false}],
+    pedals:[], linkedDelay:true, bpm, volume:.85, tuning:0};
+}
 export function defaultPatch() {
-  return {name:'Round Bass', layers:[makeVoice('Round Bass'),{...makeVoice('Glass Bell'),enabled:false}],
-    pedals:[], linkedDelay:true, bpm:100, volume:.85, tuning:0};
+  return singleLayerPatch(makeVoice('Round Bass'), 100);
+}
+export function makeFactoryPatch(name, bpm = 100) {
+  const tempo = Number(bpm);
+  return {...singleLayerPatch(makeVoice(name), Number.isFinite(tempo) && tempo > 0 ? tempo : 100),
+    voiceOrigin:'factory'};
 }
 
 // Each compact definition is [display label, minimum, maximum, step, default].
@@ -308,7 +397,7 @@ function makePatchEngine(ctx,destination){
     finalRack.set(p.pedals,t,p.bpm,reset);soft(main.gain,p.volume,t);
   }
   function playVoice(l,v,midi,opts,t,previous=null,overlap=false){
-    const ghost=!!opts.ghost,accent=opts.accent?1:.72,token=++serial;
+    const ghost=!!opts.ghost,accent=opts.accent?1.18:.72,token=++serial;
     const owned=[],sources=[],tuned=[],partials=[];
     const node=x=>{owned.push(x);return x;};
     const source=()=>{const o=node(ctx.createOscillator());sources.push(o);return o;};
@@ -328,13 +417,14 @@ function makePatchEngine(ctx,destination){
     envelope(amp.gain);envelope(raw.gain);
     function envFilter(v,t,attackPhase=true){
       const base=clamp(n(v.cutoff,2000),30,Math.min(20000,ctx.sampleRate*.47));
-      const high=clamp(base*2**n(v.envAmount),30,ctx.sampleRate*.47);
+      const sweep=n(v.envAmount)+(opts.accent?.85:0);
+      const high=clamp(base*2**sweep,30,ctx.sampleRate*.47);
       const f=filter.frequency;f.cancelScheduledValues(t);
-      if(attackPhase&&v.envAmount){
+      if(attackPhase&&sweep){
         put(f,attack>.18?base:high,t);
         const peak=attack>.18?t+attack:t;
         if(peak>t)f.exponentialRampToValueAtTime(high,peak);
-        f.setTargetAtTime(base,peak,Math.max(.002,v.filterDecay/4.6));
+        f.setTargetAtTime(base,peak,Math.max(.002,(v.envAmount?v.filterDecay:.09)/4.6));
       }else soft(f,base,t);
       soft(filter.Q,clamp(n(v.resonance,.7),.1,22),t);
     }
@@ -443,13 +533,16 @@ function makePatchEngine(ctx,destination){
     if(!next){prior?.voice.release(t);l.mono=null;return;}
     if(prior&&next.id===prior.id&&next.m===prior.m)return;
     const overlap=!!prior;
-    if(prior&&(deliberateSlide||(v.legato&&!next.opts.ghost&&!prior.ghost&&next.m!==prior.m))){
+    // A connected pitch can carry its envelope. A ghost or a change of
+    // strike strength asks for a fresh attack, including on overlapping pads.
+    const carry=prior&&!prior.ghost&&!next.opts.ghost&&prior.accent===!!next.opts.accent;
+    if(carry&&(deliberateSlide||(v.legato&&next.m!==prior.m))){
       const d=deliberateSlide?.015:(v.glideMode==='off'?0:n(v.glide));
       prior.voice.pitch(next.m,t,d);l.mono={...prior,m:next.m,id:next.id};
     }else{
       prior?.voice.release(t,true);
       const voice=playVoice(l,v,next.m,next.opts,t,l.last,overlap);
-      l.mono={m:next.m,id:next.id,ghost:next.opts.ghost,voice};
+      l.mono={m:next.m,id:next.id,ghost:!!next.opts.ghost,accent:!!next.opts.accent,voice};
     }
     l.last=next.m;
   }
@@ -474,9 +567,16 @@ function makePatchEngine(ctx,destination){
     });
   }
   function slide(id,midi,at){
-    const entry=held.get(id);if(!entry||!Number.isFinite(midi))return;
+    const entry=held.get(id);if(!entry||!Number.isFinite(midi)||midi===entry.m)return;
     const t=when(at);entry.m=midi;
-    layers.forEach((l,i)=>{if(current.layers[i].mono)refreshMono(l,current.layers[i],t,true);else l.poly.get(id)?.pitch(midi,t,.012);});
+    layers.forEach((l,i)=>{
+      const v=current.layers[i];if(v.enabled===false)return;
+      if(v.mono)refreshMono(l,v,t,true);
+      else if(entry.opts.ghost){
+        l.poly.get(id)?.release(t,true);
+        l.poly.set(id,playVoice(l,v,midi,entry.opts,t));
+      }else l.poly.get(id)?.pitch(midi,t,.012);
+    });
   }
   function clearHeld(t){
     held.clear();layers.forEach(l=>{l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(v=>v.release(t,true));l.poly.clear();l.last=null;});
@@ -521,6 +621,21 @@ function makePatchEngine(ctx,destination){
   return {on,off,slide,mute,setPatch,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
 }
 
+export function tailDuration(p) {
+  function effects(pedals) {
+    return (pedals||[]).reduce((sum,pedal)=>{
+      if(pedal.enabled===false)return sum;
+      if(pedal.type==='reverb')return sum+n(pedal.decay,1.2)+n(pedal.predelay);
+      if(pedal.type==='delay'){
+        const sec=pedal.sync?clamp(60/n(p.bpm,100)*pedal.sync,.012,4):n(pedal.time,.24);
+        return sum+sec*(2+Math.log(.0001)/Math.log(clamp(n(pedal.feedback,.35),.001,.88)));
+      }
+      return sum;
+    },0);
+  }
+  return 1+effects(p.pedals)+Math.max(0,...p.layers.map(v=>n(v.release,.1)*1.4+effects(v.pedals)));
+}
+
 // A recalled instrument gets its own signal path. Held notes, releases and echoes
 // stay attached to their original instrument until their natural end or a hard mute.
 export function makeEngine(ctx, destination=ctx.destination) {
@@ -535,20 +650,6 @@ export function makeEngine(ctx, destination=ctx.destination) {
     return generation;
   }
   let active=create(), disposed=false;
-  function tailDuration(p) {
-    function effects(pedals) {
-      return (pedals||[]).reduce((sum,pedal)=>{
-        if(pedal.enabled===false)return sum;
-        if(pedal.type==='reverb')return sum+n(pedal.decay,1.2)+n(pedal.predelay);
-        if(pedal.type==='delay'){
-          const sec=pedal.sync?clamp(60/n(p.bpm,100)*pedal.sync,.012,4):n(pedal.time,.24);
-          return sum+sec*(2+Math.log(.0001)/Math.log(clamp(n(pedal.feedback,.35),.001,.88)));
-        }
-        return sum;
-      },0);
-    }
-    return 1+effects(p.pedals)+Math.max(0,...p.layers.map(v=>n(v.release,.1)*1.4+effects(v.pedals)));
-  }
   function discard(g) {
     clearTimeout(g.timer);g.engine.dispose();generations.delete(g);
   }

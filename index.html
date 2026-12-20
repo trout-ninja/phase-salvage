@@ -4,9 +4,10 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#132425"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Phase Salvage · Pocket synthesizer</title>
-<meta name="description" content="A playable three-octave pocket synthesizer, sound lab and take recorder.">
+<script defer src="./touch-guard.js"></script>
+<meta name="description" content="A playable pocket synthesizer with an adjustable chromatic grid, sound lab and take recorder.">
 <link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./assets/icon-192.png"><link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-<link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./controls.css"><link rel="stylesheet" href="./tape.css">
+<link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./controls.css"><link rel="stylesheet" href="./tape.css"><link rel="stylesheet" href="./play-loop.css">
 </head>
 <body>
 <main class="console">
@@ -18,16 +19,22 @@
 <div class="glass">
 <section id="play" class="screen" aria-label="Play instrument">
 <div class="transport">
-<button class="track-scope" id="track-open" title="Open waveform, loop points and takes" aria-label="Open waveform and loop editor"><canvas id="wave"></canvas><span class="source-name" id="track-name">Practice loop</span><span class="scope-time" id="scope-time">A–B</span></button>
-<div class="mini-transport"><button id="back-play" aria-label="Play or stop backing loop" title="Play backing loop">▶</button><button id="rec" aria-label="Start or stop take recording" title="Record takes"><span class="rec-dot">●</span> <span>Rec</span></button><button id="keep" title="Keep your take">☆ <span>Keep</span></button></div>
+<button class="track-scope" id="track-open" title="Zoom the backing waveform and edit the loop" aria-label="Edit backing loop"><canvas id="wave"></canvas><span class="track-action">Edit loop ›</span><span class="source-name" id="track-name">Practice loop</span><span class="scope-time" id="scope-time">A–B</span><span id="count-display" hidden></span></button>
+<button class="bass-monitor" id="bass-monitor" type="button" aria-label="Live bass waveform. Switch to spectrum.">
+<span class="bass-caption"><span id="bass-mode">Bass · Waveform</span><span id="bass-scale">60 ms</span><span aria-hidden="true">⇄</span></span>
+<canvas id="bass-trace" aria-hidden="true"></canvas>
+</button>
+<div class="mini-transport"><button id="transport-settings" type="button" aria-haspopup="dialog" title="Take mode and count-in"><span>Take mode</span><strong id="transport-mode-readout">Loop ▾</strong></button><button id="restart-track" type="button" aria-label="Restart track from loop start" title="Restart from A">↶ Restart</button><button id="back-play" aria-label="Play or stop backing loop" title="Play backing loop">▶</button><button id="rec" aria-label="Start or stop take recording" title="Record takes"><span class="rec-dot">●</span> <span>Rec</span></button><button id="keep" title="Finish and save the last played pass on this device">Save pass</button></div>
 </div>
 <div class="playdeck">
-<div class="strike-bank"><button id="ghost" aria-pressed="false" title="Hold for a ghost note">Ghost</button><button id="accent" aria-pressed="false" title="Hold for an accented note">Accent</button><button id="mute" title="Cut sounding synth notes and effects">Mute</button></div>
+<div class="strike-bank"><button id="ghost" aria-pressed="false" title="Hold for a ghost note">Ghost</button><button id="accent" aria-pressed="false" title="Hold for an accented note">Accent</button><button id="mute" aria-pressed="false" title="Cut sounding synth notes and effects">Mute</button></div>
 <div id="pads" class="padgrid" role="group" aria-label="Three-octave chromatic note grid"></div>
 </div>
 <div class="performance-bar">
 <label class="bar-field"><span>Voice</span><select id="voice" aria-label="Playable preset"></select></label>
+<div class="take-review"><button id="hear-take" type="button" disabled>Hear take</button><button id="take-options" type="button" aria-label="Take playback options" title="Take playback options" aria-haspopup="dialog">▾</button></div>
 <button id="keys" aria-haspopup="dialog" title="Keys, favorites and transpose">E minor</button>
+<label class="range-shortcut"><span>Range</span><select id="range-bank" aria-label="Pad range"></select><small id="range-readout"></small></label>
 <div class="favorites" id="favorites" aria-label="Favorite key shortcuts"></div>
 <button id="pins" aria-haspopup="dialog" title="Pinned controls, expression and playing preferences">Controls</button>
 <output aria-live="polite" id="status">Tap a pad to play</output>
@@ -39,13 +46,27 @@
 <section id="manual" class="screen panel" aria-label="Manuals" hidden><div class="panel-body guide-start"><h1>Field manuals</h1><a href="./first-session.html"><strong>Just Play</strong><span>From your first note to a WAV for Ardour.</span></a><a href="./master-manual.html"><strong>Master the Instrument</strong><span>Voicing, recording, lessons and modifying the code.</span></a><a href="./README.md">GitHub setup and source guide</a></div></section>
 </div>
 </main>
+<dialog id="review-dialog" aria-labelledby="review-title"><div class="dialog-title"><h2 id="review-title">Take playback</h2><button data-close aria-label="Close take playback">×</button></div>
+<label>Take <select id="review-take"><option value="">Latest performance</option></select></label>
+<div class="dialog-fields"><label>Listen <select id="review-mix"><option value="guitar">With guitar</option><option value="solo">Bass solo</option></select></label><label><input id="review-repeat" type="checkbox"> Repeat phrase</label></div>
+<button id="review-hear" type="button">Hear take</button> <button id="review-save" type="button">Save selected</button></dialog>
+<dialog id="transport-setup-dialog" aria-labelledby="transport-setup-title"><div class="dialog-title"><h2 id="transport-setup-title">Recording setup</h2></div>
+<div class="recording-fields"><label class="count-choice record-choice"><span>Take mode</span><select id="record-mode" aria-label="Recording mode"><option value="loop" selected>Loop</option><option value="review">One take</option></select></label><label class="count-choice"><span>Count-in</span><select id="count-choice" aria-label="Count-in"><option value="off">Off</option><option value="record" selected>Record</option><option value="both">Play + Rec</option></select></label></div><button type="button" data-close>Done</button></dialog>
+<dialog id="pass-review-dialog" aria-labelledby="pass-review-title" aria-describedby="review-status">
+<div class="dialog-title"><h2 id="pass-review-title">Review your pass</h2><button type="button" id="review-close" aria-label="Exit review" title="Exit review">×</button></div>
+<p id="review-status" aria-live="polite"></p>
+<div class="pass-review-actions"><button type="button" id="review-keep">Keep take</button><button type="button" id="review-again">Retake</button><button type="button" id="review-listen">Hear again</button></div>
+</dialog>
 <dialog id="key-dialog"><div class="dialog-title"><h2>Keys &amp; range</h2><button data-close aria-label="Close keys">×</button></div>
 <div class="dialog-fields"><label>Root <select id="key-root"></select></label><label>Scale <select id="key-scale"></select></label></div>
 <label><input type="checkbox" id="transpose"> Transpose the pads when changing key</label>
 <div class="dialog-fields"><button id="favorite-key">☆ Favorite</button><button id="save-key">Save as default</button></div>
 <div class="dialog-fields"><label>Song tuning (cents) <input id="tuning" type="number" min="-100" max="100" step="1" value="0"></label><button id="reference">Hear tuned A</button></div><p>Tap a favorite to switch. Hold it for a phrase and release to return.</p>
-<div class="dialog-fields"><button id="oct-down">Octave −</button><output id="oct-range"></output><button id="oct-up">Octave +</button></div></dialog>
-<dialog id="pin-dialog"><div class="dialog-title"><h2>Performance controls</h2><button data-close aria-label="Close controls">×</button></div><div id="pin-fields"></div><label class="pin-control">Preset output <output id="level-readout"></output><input id="preset-volume" type="range" min="0" max="1" step=".01" aria-label="Preset output level"></label><label><input type="checkbox" id="mirror"> Put strike controls on the right</label><p>Assign your four controls in Voice Lab. On a keyboard use Z through M and Q through U to play.</p></dialog>
+<fieldset class="range-settings"><legend>Pad range</legend>
+<div class="dialog-fields"><label>Octave rows <select id="range-rows"></select></label><label>Lowest note before transpose <select id="range-low"></select></label></div>
+<div class="dialog-fields"><button id="oct-down">Octave −</button><output id="oct-range"></output><button id="oct-up">Octave +</button></div>
+<div class="dialog-fields"><label>Range name <input id="range-name" maxlength="40" type="text" autocomplete="off"></label><button id="range-save">Save range</button></div></fieldset></dialog>
+<dialog id="pin-dialog"><div class="dialog-title"><h2>Performance controls</h2><button data-close aria-label="Close controls">×</button></div><fieldset id="strike-settings"><legend>Strike controls</legend></fieldset><label class="restart-setting">Restart from <select id="restart-from"><option value="loop">Loop start (A)</option><option value="song">Song beginning (0:00)</option></select></label><div id="pin-fields"></div><div class="pin-control">Preset output (%) <span id="level-editor"></span><input id="preset-volume" type="range" min="0" max="1" step=".01" aria-label="Preset output level"></div><label><input type="checkbox" id="mirror"> Put strike controls on the right</label><p>Assign your four controls in Voice Lab. On a keyboard use Z through M and Q through U to play.</p></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>Enable JavaScript to play Phase Salvage.</noscript>
 <script type="module" src="./app.js"></script>

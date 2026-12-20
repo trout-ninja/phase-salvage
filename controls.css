@@ -12,3 +12,127 @@ dialog::backdrop{background:#020807bc}.dialog-title,.dialog-fields{display:flex;
 .expression-rail label{flex:1;display:flex;align-items:center;gap:8px;min-width:0;color:var(--mint)}.expression-rail label span{font:11px var(--mono)}
 .expression-rail input{flex:1;min-width:42px;touch-action:none;accent-color:var(--amber)}.expression-rail output{min-width:40px}
 .expr-settings{margin:10px 0}.expr-settings label{display:block;margin:4px 0}.expr-settings select{width:100%;max-width:100%}.expr-settings .endpoints{display:flex;gap:8px}.expr-settings input{max-width:6rem}.track-scope .source-name{top:auto}
+.track-scope .track-action {position:absolute;z-index:1;top:2px;left:4px;padding:1px 4px;border-radius:2px;color:var(--mint);background:#091a18df;font:600 10px/1.2 var(--mono)}
+.bass-monitor {display:flex;flex:0 1 34%;flex-direction:column;min-width:0;min-height:0;padding:0;overflow:hidden;background:#101b19;border-color:#61543c;text-align:start}
+.bass-caption {display:flex;align-items:center;gap:5px;width:100%;padding:2px 6px 1px;color:#ffcf89;font:600 11px/1.2 var(--mono);white-space:nowrap}
+#bass-scale {margin-inline-start:auto;font-weight:400;font-size:10px;color:#d6c5a3}
+#bass-trace {display:block;width:100%;min-height:0;flex:1 1 0;height:0;pointer-events:none}
+.expression-rail {flex:0 0 auto}.expression-rail output {text-align:right}
+@media (orientation:landscape) and (max-height:590px) {
+  .bass-caption {font-size:10px;padding:1px 5px}.expression-rail input {min-height:25px}
+}
+@media (orientation:portrait) and (max-width:740px) {
+  #play .transport {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(40px,1fr) 30px;min-height:86px;max-height:108px}
+  #play .track-scope,#play .bass-monitor {width:100%;min-width:0}
+  #play .mini-transport {grid-column:1 / -1}.mini-transport button {flex:1;min-height:0}
+  .bass-caption {padding:2px 4px;gap:2px;font-size:10px}
+}
+@media (max-width:360px) {.bass-caption #bass-scale {display:none}.bass-caption span:last-child{margin-inline-start:auto}}
+.strike-bank button { display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px; }
+.strike-bank button small { font:500 clamp(9px,.85vw,12px)/1 var(--mono);color:var(--muted); }
+.strike-bank button[aria-pressed=true] small { color:#3b3020; }
+#strike-settings { display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:7px 0 14px;padding:6px 9px 9px;border:1px solid var(--rail);border-radius:4px; }
+#strike-settings legend { padding:0 4px;color:var(--mint);font-weight:600; }
+#strike-settings label { display:inline-flex;align-items:center;gap:5px;font:13px var(--mono); }
+#strike-settings select { min-height:34px; }
+.edit-value { font-size:16px; font-variant-numeric:tabular-nums; color:var(--mint); background:#112724; border:1px solid #537466; border-radius:4px; text-align:right; }
+.pin-control .edit-value { float:right; width:5.5em; min-height:32px; }
+.edit-preview-setting { display:inline-flex; align-items:center; gap:.35em; font:inherit; }
+.expression-value { display:inline-flex; gap:3px; align-items:center; color:var(--mint); white-space:nowrap; }
+.expression-rail input.edit-value { flex:none; width:5em; min-width:0; padding:1px 4px; min-height:25px; touch-action:manipulation; }
+.voice-lab .vl-control-head .edit-value { font-size:16px; }
+
+#count-display:not([hidden]) {
+  position:absolute;inset:0;z-index:2;display:grid;place-items:center;
+  background:#11201fed;color:#ffce7d;font:400 clamp(20px,5vh,36px)/1 var(--display);
+}
+
+.take-review {display:inline-flex;align-items:stretch;flex:0 0 auto;gap:1px}
+.take-review button {white-space:nowrap}
+.take-review #hear-take {border-radius:4px 0 0 4px;color:var(--mint)}
+.take-review #take-options {border-radius:0 4px 4px 0;min-width:30px;padding-inline:5px}
+.take-review #hear-take[aria-pressed=true] {color:var(--ink)}
+#review-dialog {width:min(26rem,92vw)}
+#review-dialog>label {display:grid;gap:4px}
+#review-take {width:100%;min-width:0}
+#review-dialog .dialog-fields {align-items:center;gap:14px;margin:12px 0}
+.padgrid {grid-template-rows:repeat(var(--octave-rows,3),minmax(0,1fr));}
+.performance-bar .range-shortcut {display:grid;flex:0 0 auto;grid-template-columns:auto 1fr;grid-template-rows:auto auto;gap:0 3px;align-content:center;width:83px;}
+.range-shortcut>span,.range-shortcut>small {font:600 8px/1.15 var(--mono);white-space:nowrap;}
+.range-shortcut>small {grid-column:2;grid-row:1;text-align:right;color:var(--mint);font-weight:400;}
+.range-shortcut>select {grid-column:1 / -1;grid-row:2;width:100%;min-width:0;min-height:22px;max-width:100%;}
+.range-settings {margin:0;border:1px solid var(--rail);padding:8px;border-radius:4px;}
+.range-settings legend {color:var(--mint);font-weight:600;}
+.range-settings label,.range-settings label input {min-width:0;}
+.range-settings .dialog-fields:last-child {margin:0;}
+.range-settings #range-name {max-width:100%;width:13rem;}
+@media(orientation:portrait) and (max-width:740px){
+  .padgrid {grid-template-rows:repeat(var(--portrait-rows,6),minmax(0,1fr));}
+}
+@media(orientation:landscape) and (max-height:480px) {
+  .performance-bar .range-shortcut {width:76px;}
+  .performance-bar .range-shortcut select {min-height:20px;padding:0 4px;}
+}
+@media (orientation:landscape) {
+  .performance-bar .range-shortcut {width:87px;}
+}
+@media (orientation:landscape) and (max-width:730px) {
+  .performance-bar {gap:3px;}
+  .performance-bar .bar-field>span {display:none;}
+  .performance-bar .bar-field {min-width:0;flex:0 1 119px;}
+  .performance-bar #voice {min-width:0;width:100%;}
+  .performance-bar #status {display:none;}
+  .performance-bar #keys {white-space:nowrap;}
+}
+@media (orientation:landscape) and (max-width:610px) {
+  .performance-bar .bar-field {flex:0 1 93px;}
+  .performance-bar .range-shortcut {width:82px;}
+  #favorites {gap:2px;}
+  #favorites button:nth-child(n+3) {display:none;}
+  #pads .pad {font-size:10px;letter-spacing:-.06em;}
+}
+@media (orientation:landscape) and (max-width:610px) {
+  .bass-caption #bass-scale {display:none;}
+  .bass-caption span:last-child {margin-inline-start:auto;}
+}
+
+#pass-review-dialog {width:min(28rem,92vw);}
+#pass-review-dialog .dialog-title {margin-bottom:3px;}
+#review-status {margin:0 0 16px;line-height:1.45;}
+.pass-review-actions {display:flex;flex-wrap:wrap;gap:8px;}
+.pass-review-actions button {min-height:42px;flex:1 1 auto;}
+#review-keep {background:#e7b761;color:#211d15;border-color:#ffe1a0;font-weight:700;}
+.pass-review-actions button:disabled {opacity:.55;}
+#restart-track {min-width:78px;min-height:44px;white-space:nowrap;color:#ffe19a;border-color:#ad8e58;font-weight:700;}
+#transport-settings {min-width:69px;display:grid;align-content:center;justify-items:start;gap:1px;padding:3px 6px;}
+#transport-settings span {color:var(--mint);font:600 9px/1 var(--mono);}
+#transport-settings strong {color:#f7d89f;font:600 11px/1.2 var(--mono);white-space:nowrap;}
+#transport-setup-dialog {width:min(23rem,92vw);}
+.recording-fields {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 16px;}
+.recording-fields .count-choice {display:grid;gap:4px;color:var(--mint);font:600 13px var(--mono);}
+.recording-fields select {width:100%;padding:8px;border:1px solid #677d70;min-height:40px;background:#213831;font:600 15px var(--mono);}
+#transport-setup-dialog>button {min-height:38px;min-width:64px;}
+@media (orientation:landscape) and (min-width:611px) and (max-width:740px) {
+  #play .bass-monitor {flex-basis:25%;}
+}
+@media (orientation:landscape) and (max-width:610px) {
+  #play .bass-monitor {flex-basis:20%;}
+  .track-scope .scope-time {display:none;}
+  .bass-caption {font-size:9px;padding-inline:2px;gap:2px;}
+  .mini-transport button {padding-inline:5px;}
+}
+@media (orientation:landscape) and (max-height:590px) {
+  .transport {min-height:44px;}
+}
+@media (orientation:portrait) and (max-width:740px) {
+  #play .transport {min-height:93px;max-height:116px;grid-template-rows:minmax(42px,1fr) 44px;}
+  .mini-transport #transport-settings {min-width:60px;}
+}
+.restart-setting {display:flex;align-items:center;gap:10px;margin:4px 0 14px;}
+@media (min-width:611px) {
+  .track-scope .source-name {max-width:calc(100% - 15ch);box-sizing:border-box;}
+}
+@media (orientation:landscape) and (max-width:730px) {
+  .bass-caption #bass-scale {display:none;}
+  .bass-caption span:last-child {margin-inline-start:auto;}
+}

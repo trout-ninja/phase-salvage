@@ -32,11 +32,18 @@ Official instructions: [Create a Pages site](https://docs.github.com/en/pages/ge
 
 For everyday additions, the rhythm is **branch → edit → test → commit → pull request → merge**. Use your current repository for as many features as you want. A fork is useful when you need a separately owned copy or need to contribute to a repository where you lack write access.
 
+### Install an update ZIP on your existing site
+
+1. The v0.3.0 cumulative update includes the earlier waveform and song-analysis update, artist study presets, saved voices, single-pass review, and the transport restart button. Extract the cumulative ZIP in Files. In your GitHub repository, open the branch menu that says **main** and create a branch such as `bass-performance-update` from main.
+2. On that branch, choose **Add file → Upload files**. Put the extracted top-level files beside the existing **index.html** and keep the **assets** files inside the existing **assets** folder. On a phone, you can commit the top-level files first, open **assets** in GitHub and upload its files in a second commit on the same branch.
+3. Open a pull request with **main** as the base and your update branch as the compare branch. Merge it when ready. The existing Pages configuration will publish the new version at the same address.
+4. When the Pages deployment has finished, open your site online once. Close any open instrument tabs and its Home Screen window, then reopen it. On Play, set **Ghost** to **Latch** in **Controls → Strike controls**, tap Ghost once and play a few notes. Tap it again, record a riff, then tap **Save pass** and **Hear take** to hear it back.
+
 GitHub's guides: [Forks and branches](https://docs.github.com/en/pull-requests/reference/forks) · [Create a pull request](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-a-pull-request) · [Manage releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
 
 ## First phone test
 
-In **Play**, tap a low E to unlock audio, then tap **▶** to hear the included practice guitar loop. Double-strike a pad, hold **Ghost** with one thumb while tapping another note, then try **Mute**. Open **? → Just Play** for a guided pass through recording and WAV export. Open **Learn → Beginner** for the first sound-matching challenge.
+In **Play**, tap a low E to unlock audio, then tap **▶** to hear the included practice guitar loop. Double-strike a pad, hold **Ghost** with one thumb while tapping another note, then try **Mute**. Open **? → Just Play** for a guided pass through recording and WAV export. Open **Learn → Beginner** for the first sound-matching challenge. In **Learn → Bass methods**, each artist study includes **Hear preset phrase** and **Use voice on Play**. Try one over the guitar in **Take mode → One take**. Record between A and B, hear the pass back, then choose **Keep take** or **Retake**. Tap **↶ Restart** for a fresh entrance.
 
 ## Run it locally on Fedora
 
@@ -54,10 +61,15 @@ To test a feature branch on your own iPhone before changing the production site,
 
 | Area | Starting files |
 | --- | --- |
-| Playing surface and visual finish | index.html, app.js and theme.css |
-| Voices, signal routing and built-in pedals | engine.js |
+| Playing surface, pad ranges and visual finish | index.html, app.js, pad-range.js and theme.css |
+| Factory voices, families, signal routing and pedals | engine.js, voice-menu.js and voice-storage.js |
+| Hold/latch articulation and input handling | strike-controls.js and touch-guard.js |
+| Audition after adjustments and typed values | adjustment.js |
 | Sound editing and measurement | lab.js |
-| Track looping, recording, versions and exports | recorder.js and tape-tools.js |
+| Song analysis, recording, versions and exports | recorder.js and tape-tools.js |
+| Play waveform, loop highlights, zoom and nudging | play-loop.js and play-loop.css |
+| Hear take controls and recorded note overlay | take-playback.js and bass-line.js |
+| Live bass waveform and spectrum | bass-monitor.js |
 | Live expression and pedal switches | expression.js |
 | Tutorial interactions and lesson content | learn.js and learn-data.js |
 | First session, reference and source links | first-session.html, master-manual.html, manual-source.js |

@@ -48,45 +48,181 @@ export function peaks(buffer,n=320){
     let peak=0;for(let j=a;j<b;j+=Math.max(1,Math.floor((b-a)/100)))peak=Math.max(peak,Math.abs(x[j]));out.push(peak);}
   return out;
 }
-// Windowed pitch-class energy. Use several excerpts, with spectral whitening to limit loud chords.
-export function analyze(buffer,a,b){
-  const sr=buffer.sampleRate,x=buffer.getChannelData(0),h=new Float64Array(12);
-  const count=Math.min(120,Math.max(8,Math.floor((b-a)*4))),n=1536;
-  const hop=Math.max(1,Math.floor(sr/5500)),fs=sr/hop;
-  const powers=new Float64Array(60), win=Float64Array.from({length:n},(_,j)=>.5-.5*Math.cos(2*Math.PI*j/(n-1)));
+// Analyze one section at a time. Separate the evidence for a key from the
+// evidence for a pulse: a sustained chord and a drum loop need different answers.
+export function analyze(buffer,a,b,meter=4){
+  const sr=buffer.sampleRate, startSample=Math.max(0,Math.floor(a*sr)), endSample=Math.min(buffer.length,Math.ceil(b*sr));
+  const samples=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i));
+  const h=new Float64Array(12),n=1536;
+  const count=Math.min(96,Math.max(4,Math.ceil((b-a)*4))),hop=Math.max(1,Math.floor(sr/6000)),fs=sr/hop;
+  const powers=new Float64Array(60),win=Float64Array.from({length:n},(_,j)=>.5-.5*Math.cos(2*Math.PI*j/(n-1)));
   const coeff=Array.from({length:60},(_,i)=>2*Math.cos(2*Math.PI*(440*2**((i+32-69)/12))/fs));
-  let lo=0,hi=0,total=0;
+  const frame=new Float64Array(n);
+  const lowAlpha=1-Math.exp(-2*Math.PI*160/sr),highAlpha=1-Math.exp(-2*Math.PI*1400/sr);
+  let lo=0,hi=0,total=0,peak=0,activeFrames=0,tonalFrames=0;
   for(let k=0;k<count;k++){
-    const start=Math.floor((a+(b-a)*k/count)*sr), frame=new Float64Array(n);
-    for(let j=0;j<n;j++)frame[j]=(x[Math.min(x.length-1,start+j*hop)]||0)*win[j];
+    const start=startSample+Math.floor(k/Math.max(1,count-1)*Math.max(0,endSample-startSample-n*hop));
+    // Use the louder channel for this excerpt, including stereo files with a silent left channel.
+    let loudest=-1,channel=samples[0];
+    for(const ch of samples){
+      let energy=0;
+      for(let j=start;j<Math.min(endSample,start+n*hop);j+=hop*4)energy+=ch[j]*ch[j];
+      if(energy>loudest){loudest=energy;channel=ch;}
+    }
+    for(let j=0;j<n;j++){
+      const idx=start+j*hop,v=idx<endSample?channel[idx]:0;frame[j]=v*win[j];peak=Math.max(peak,Math.abs(v));
+    }
+    if(loudest<.000001)continue;
+    activeFrames++;
+    // Estimate low and upper-band energy from the original stereo PCM. These
+    // two broad bands are independent of which notes the pitch detector finds.
+    const until=Math.min(endSample,start+n*hop);
+    for(const ch of samples){
+      let bass=0,mid=0,lowPass=0,highPass=0;
+      for(let j=start;j<until;j++){
+        const sample=ch[j];lowPass+=lowAlpha*(sample-lowPass);bass+=lowAlpha*(lowPass-bass);
+        mid+=highAlpha*(sample-mid);const hp=sample-mid;highPass+=highAlpha*(hp-highPass);
+        lo+=bass*bass;hi+=(hp-highPass)**2;total+=sample*sample;
+      }
+    }
     for(let i=0;i<60;i++){
       let p=0,q=0,u=0;const c=coeff[i];
       for(let j=0;j<n;j++){u=frame[j]+c*p-q;q=p;p=u;}
       powers[i]=Math.sqrt(Math.max(0,p*p+q*q-c*p*q));
     }
     const max=Math.max(...powers,.01);
+    const tonal=max>.069*powers.reduce((sum,v)=>sum+v,0);
+    if(tonal)tonalFrames++;
     for(let i=1;i<59;i++){
-      if(powers[i]<powers[i-1]||powers[i]<powers[i+1])continue;
+      if(powers[i]<powers[i-1]||powers[i]<powers[i+1]||powers[i]<max*.06)continue;
       const weight=(powers[i]/max)**1.65;
-      h[(i+32)%12]+=weight; total+=powers[i]; if(i+32<55)lo+=powers[i];if(i+32>=70)hi+=powers[i];
+      if(tonal)h[(i+32)%12]+=weight;
+
     }
   }
-  if(total<.001)return {keys:[],low:0,high:0};
+  const rhythm=estimateRhythm(buffer,a,b,meter);
+  const result={keys:[],low:total?lo/total:0,high:total?hi/total:0,audible:peak>.0001||!!rhythm,rhythm};
+  if(tonalFrames<Math.min(3,count)||tonalFrames<activeFrames*.18||!total||h.filter(v=>v>Math.max(...h)*.12).length<3)return result;
   const profiles={major:[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],minor:[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17]};
   const keys=[],mean=h.reduce((m,v)=>m+v)/12;
   for(const [scale,p] of Object.entries(profiles)){const pm=p.reduce((m,v)=>m+v)/12;
     for(let r=0;r<12;r++){let xy=0,xx=0,yy=0;
       for(let j=0;j<12;j++){const v=h[(j+r)%12]-mean,w=p[j]-pm;xy+=v*w;xx+=v*v;yy+=w*w;}
       keys.push({root:r,scale,score:xy/Math.sqrt(xx*yy||1)});}}
-  return {keys:keys.sort((l,r)=>r.score-l.score).slice(0,3),low:lo/total,high:hi/total};
+  keys.sort((l,r)=>r.score-l.score);
+  if(keys[0].score>.42)result.keys=keys.slice(0,3);
+  return result;
+}
+
+export function estimateRhythm(buffer,a,b,meter=4){
+  const sr=buffer.sampleRate,step=Math.max(1,Math.round(sr*.01)),dt=step/sr;
+  const start=Math.max(0,Math.round(a*sr)),end=Math.min(buffer.length,Math.round(b*sr));
+  const frames=Math.min(Math.floor((end-start)/step),Math.floor(90/dt));
+  if(frames*dt<2)return null;
+  const channels=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i));
+  const stride=Math.max(1,Math.floor(sr/10000)),rise=new Float64Array(frames);
+  let prior=0;
+  for(let k=0;k<frames;k++){
+    let power=0,count=0;
+    for(const ch of channels){
+      for(let i=start+k*step;i<start+(k+1)*step;i+=stride){power+=ch[i]*ch[i];count++;}
+    }
+    const level=Math.sqrt(power/count);
+    rise[k]=Math.max(0,level-prior*1.16);
+    prior=level*.7+prior*.3;
+  }
+  const attacks=[];let loudest=0;
+  for(const x of rise)loudest=Math.max(loudest,x);
+  if(loudest<.00015)return null;
+  for(let k=0;k<frames;k++){
+    if(rise[k]<Math.max(.0001,loudest*.045))continue;
+    const local=rise.subarray(Math.max(0,k-4),Math.min(frames,k+5));
+    if(rise[k]!==Math.max(...local))continue;
+    const t=k*dt,last=attacks.at(-1);
+    if(last&&t-last.t<.075){if(rise[k]>last.w){last.w=rise[k];last.t=t;}continue;}
+    attacks.push({t,w:rise[k]});
+  }
+  if(attacks.length<5||attacks.at(-1).t-attacks[0].t<1.7)return null;
+
+  // Fold weighted attacks around each possible beat. Occupancy discourages
+  // double tempo on a sparse pulse; offbeats can still contribute to the fit.
+  const bins=32,hist=new Float64Array(bins),sum=attacks.reduce((v,onset)=>v+onset.w,0);
+  const duration=attacks.at(-1).t-attacks[0].t;
+  function grade(bpm){
+    const beat=60/bpm;hist.fill(0);
+    for(const {t,w} of attacks)hist[Math.round((t/beat%1)*bins)%bins]+=w;
+    let matched=0,phaseBin=0;
+    for(let i=0;i<bins;i++){
+      const subtotal=hist[i]+hist[(i+1)%bins]+hist[(i+bins-1)%bins]+.5*(hist[(i+2)%bins]+hist[(i+bins-2)%bins]);
+      if(subtotal>matched){matched=subtotal;phaseBin=i;}
+    }
+    const phase=phaseBin*beat/bins;
+    let hit=0,offbeatWeight=0,last=-Infinity;
+    for(const {t,w} of attacks){
+      const n=(t-phase)/beat,near=Math.round(n),error=Math.abs(near-n);
+      if(error<.08&&near!==last){hit++;last=near;}
+      if(error>.42)offbeatWeight+=w;
+    }
+    const coverage=Math.min(1,hit/(Math.floor(duration/beat)+1)),alignment=matched/sum;
+    const pulse=(alignment+.24*offbeatWeight/sum)*Math.sqrt(coverage);
+    const score=pulse*(1-.09*Math.abs(Math.log2(bpm/105)));
+    return {bpm,beat,phase,score,coverage,alignment};
+  }
+  // A whole-BPM pass loses alignment over long recordings. The fine pass covers
+  // the full range so a fractional tempo (or a long loop) can win directly.
+  let best=null;
+  for(let i=500;i<=1850;i++){const r=grade(i/10);if(!best||r.score>best.score)best=r;}
+  // A fast eighth-note figure with gaps can be heard at half time. Prefer
+  // that reading when the slower pulse is well supported and the fast grid
+  // is incomplete. Even, fast quarter-note attacks keep their original pace.
+  if(best.bpm>150&&best.coverage<.88){
+    const slower=grade(best.bpm/2);
+    if(slower.score>=best.score*.73&&slower.coverage>=.6)best=slower;
+  }
+  if(best.score<.36||best.alignment<.3||best.coverage<.44)return null;
+  const {beat,phase}=best;
+  const aligned=attacks.filter(e=>Math.abs((e.t-phase)/beat-Math.round((e.t-phase)/beat))<.09);
+  if(aligned.length<5)return null;
+  // Fit a line to inlier attacks for a more accurate period and a sample-relative
+  // phase. Group accents by the chosen meter to propose a downbeat.
+  let count=0,sx=0,sy=0,sxx=0,sxy=0;
+  for(const {t,w} of aligned){const x=Math.round((t-phase)/beat);count+=w;sx+=w*x;sy+=w*t;sxx+=w*x*x;sxy+=w*x*t;}
+  const slope=(count*sxy-sx*sy)/(count*sxx-sx*sx),intercept=(sy-slope*sx)/count;
+  if(!Number.isFinite(slope)||slope<=0)return null;
+  meter=clamp(Math.round(meter)||4,1,12);
+  const strength=new Float64Array(meter),occurrences=new Float64Array(meter);
+  for(const {t,w} of aligned){
+    const beatIndex=Math.round((t-intercept)/slope),barBeat=((beatIndex%meter)+meter)%meter;
+    strength[barBeat]+=w;occurrences[barBeat]++;
+  }
+  const ordered=Array.from(strength,(v,i)=>({i,v:v/Math.max(1,occurrences[i])})).sort((x,y)=>y.v-x.v);
+  const accentClear=meter===1||(occurrences[ordered[0].i]>=2&&ordered[0].v>ordered[1].v*1.22);
+  const firstIndex=Math.round((aligned[0].t-intercept)/slope);
+  const barBeat=accentClear?ordered[0].i:((firstIndex%meter)+meter)%meter;
+  const beatsIn= ((barBeat-firstIndex)%meter+meter)%meter;
+  const downbeat=Math.max(0,intercept+(firstIndex+beatsIn)*slope);
+  return {bpm:+(60/slope).toFixed(2),downbeat:+(a+downbeat).toFixed(3),meter,accentClear,excerpt:frames*dt};
+}
+
+export function suggestRecipes(result){
+  if(!result.audible)return [];
+  const low=clamp(result.low,0,1),high=clamp(result.high,0,1),beat=60/(result.rhythm?.bpm||96);
+  const ms=(fraction)=>Math.round(clamp(beat*fraction,.035,.32)*1000)/1000;
+  return [
+    {role:'Blend',voice:'Round Bass',why:'A rounded attack leaves space for the guitar.',settings:{cutoff:Math.round(1450-720*high),subMix:+(.14-.11*low).toFixed(2),release:ms(.19-.07*low)}},
+    {role:'Fill',voice:low>.35?'Wood Pluck':'Round Bass',why:low>.35?'A short pluck fills the spaces between low notes.':'A deeper layer gives a light low end more weight.',settings:{cutoff:Math.round(920+620*low),subMix:+(.31-.28*low).toFixed(2),release:ms(.42-.3*low)}},
+    {role:'Stand out',voice:'Rubber Bass',why:'A resonant attack gives the line an audible edge.',settings:{cutoff:Math.round(950+960*low+350*high),subMix:+(.10-.08*low).toFixed(2),release:ms(.15),resonance:+(3+3*(1-high)).toFixed(1)}}
+  ];
 }
 export function sorted(events){return events.sort((a,b)=>a.t-b.t);}
-export function noteSpans(take){
+export function noteSpans(take,withSlides=false){
   const active=new Map(),notes=[];
   for(const e of take.events){
     if(e.type==='on'){
       if(active.has(e.id))active.get(e.id).end=e.t;
-      const n={on:e,end:take.duration};active.set(e.id,n);notes.push(n);
+      const n={on:e,end:take.duration};if(withSlides)n.slides=[];active.set(e.id,n);notes.push(n);
+    } else if(withSlides&&e.type==='slide'&&active.has(e.id)){
+      active.get(e.id).slides.push(e);
     } else if(e.type==='off'&&active.has(e.id)){active.get(e.id).end=e.t;active.delete(e.id);}
     else if(e.type==='mute'){for(const n of active.values())n.end=e.t;active.clear();}
   }

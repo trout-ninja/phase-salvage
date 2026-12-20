@@ -7,6 +7,14 @@
 .tape-panel details>*+*{margin-top:.65rem}.tape-panel label{display:inline-flex;align-items:center;gap:.4rem}
 .tape-panel input[type=number]{width:6.4em}.tape-panel input[type=range]{width:7.5em}
 .tape-panel input,.tape-panel select{max-width:100%;min-width:0}
-.tape-panel canvas{width:100%;height:72px;touch-action:none;border:1px solid #567468;border-radius:4px}
+.tape-panel canvas{width:100%;min-width:0;height:72px;touch-action:none;border:1px solid #567468;border-radius:4px}
 .tape-panel select,.tape-panel input[type=file]{max-width:min(100%,21rem)}
 .tape-panel [data-tweaks]{display:flex;flex-wrap:wrap;gap:.6rem}
+.tape-recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.55rem}
+.tape-recipes>div{display:grid;align-content:start;gap:.35rem;padding:.6rem;border:1px solid #45645d;border-radius:4px}
+.tape-recipes small{line-height:1.4}
+.tape-recipes [aria-pressed="true"]{border-color:#ebc183;color:#ffdb9f}
+.tape-panel [data-fit-tools]:not([hidden]){display:grid;gap:.6rem}
+.tape-panel [data-results] p{margin:.65rem 0 .35rem}
+.tape-percent {display:inline-flex;align-items:center;gap:.2rem;font:12px var(--mono);color:var(--muted);}
+.tape-percent input[type=number] {width:4.5em;}

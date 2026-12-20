@@ -21,6 +21,26 @@
   font-family: var(--sans);
 }
 * { box-sizing: border-box }
+/* Cover the glass, labels, scroll panels and open dialogs as well as their buttons.
+   Pad slides and waveform drags set their own stricter touch-action below. */
+:where(html, body, body *) {
+  touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+  -webkit-touch-callout:none;
+  -webkit-user-select:none;
+  user-select:none;
+}
+input:not([type]), input:is([type=text],[type=number],[type=search],[type=email],[type=url],[type=tel],[type=password]),
+textarea, [contenteditable]:not([contenteditable=false]), [contenteditable]:not([contenteditable=false]) * {
+  -webkit-user-select:text;
+  user-select:text;
+  -webkit-touch-callout:default;
+}
+/* Keep Safari's text-entry focus zoom from shifting the controls under a finger. */
+@media (any-pointer:coarse) {
+  input:not([type]), input:is([type=text],[type=number],[type=search],[type=email],[type=url],[type=tel],[type=password]),
+  textarea, [contenteditable]:not([contenteditable=false]) { font-size:max(16px,1em) !important; }
+}
 [hidden] { display: none !important }
 html,body { min-height: 100%; margin: 0 }
 body {

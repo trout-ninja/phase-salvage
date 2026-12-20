@@ -1,6 +1,8 @@
-import { defaultPatch, presets, makePedal, pedalDefs } from './engine.js';
+import {numberField, onRangeCommit} from './adjustment.js';
+import { defaultPatch, makeFactoryPatch, presets, makePedal, pedalDefs } from './engine.js';
+import {savedVoices, saveVoice, saveVoiceDialog} from './voice-storage.js';
+import { voiceOptions } from './voice-menu.js';
 
-const STORE = 'phase-salvage:voices:v1';
 const copy = value => JSON.parse(JSON.stringify(value));
 const bound = (value, low, high) => Math.max(low, Math.min(high, value));
 const parameters = {
@@ -30,7 +32,7 @@ const button = (label, callback, selected) => {
   el.addEventListener('click', callback);
   return el;
 };
-function select(label, choices, value, callback) {
+function select(label, choices, value, callback, groups = []) {
   const field = node('label', 'vl-choice');
   field.append(node('span', '', label));
   const input = node('select');
@@ -40,6 +42,7 @@ function select(label, choices, value, callback) {
     option.value = String(v);
     input.append(option);
   }
+  input.append(...groups);
   input.value = String(value);
   input.addEventListener('change', () => callback(input.value));
   field.append(input);
@@ -50,17 +53,16 @@ function row(...children) {
   element.append(...children);
   return element;
 }
-function control(def, value, change) {
+function control(def, value, change, commit) {
   const [label, min, max, step, unit = ''] = def;
   const wrap = node('div', 'vl-control');
   const head = node('div','vl-control-head');
-  const range = node('input'), number = node('input');
+  const range = node('input');
   range.type = 'range';
-  number.type = 'number';
-  number.inputMode = 'decimal';
   value = Number.isFinite(Number(value)) ? Number(value) : min;
   const logarithmic = min > 0 && max / min > 90 && step < max / 10;
-  number.min = min; number.max = max; number.step = step;
+  const number = numberField({label:label+' numeric value', min, max, step, value,
+    onCommit:n=>{display(n); change(n); commit();}});
   range.min = logarithmic ? 0 : min;
   range.max = logarithmic ? 1000 : max;
   range.step = logarithmic ? 1 : step;
@@ -77,10 +79,7 @@ function control(def, value, change) {
     const n = quantize(logarithmic ? min * (max / min) ** (+range.value / 1000) : +range.value);
     display(n); change(n);
   };
-  number.onchange = () => {
-    if (!Number.isFinite(number.valueAsNumber)) return display(value);
-    const n = quantize(number.valueAsNumber); display(n); change(n);
-  };
+  onRangeCommit(range, commit);
   head.append(node('strong','',label),number,node('span','vl-unit',unit));
   wrap.append(head,range);
   return wrap;
@@ -89,12 +88,6 @@ const noteName = midi => {
   const n = Math.round(midi);
   return ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
 };
-function getSaved() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(STORE) || '[]');
-    return Array.isArray(parsed) ? parsed.filter(item => item && typeof item.name === 'string' && Array.isArray(item.layers) && item.layers.length === 2) : [];
-  } catch { return []; }
-}
 function addStyle() {
   if (document.querySelector('link[data-voice-lab-style]')) return;
   const link = node('link'); link.rel = 'stylesheet'; link.href = new URL('./lab.css', import.meta.url).href;
@@ -120,15 +113,21 @@ export function setupLab(root, api) {
     const patch = copy(api.getPatch());
     patch.layers[store.layer][key] = value; apply(patch,rerender);
   }
+  function preview(key, useTestSignal = false) {
+    if (audition) return;
+    api.adjustments.preview(undefined, {midi:69+12*Math.log2(store.hz/440),
+      glide:['glide','glideMode','glideCurve','legato','priority','mono'].includes(key),
+      alternate:key==='altPan', pureSine:useTestSignal && store.tone==='Pure sine'});
+  }
   function slider(key) {
-    return control(parameters[key],api.getPatch().layers[store.layer][key],v=>changeLayer(key,v));
+    return control(parameters[key],api.getPatch().layers[store.layer][key],v=>changeLayer(key,v),()=>preview(key));
   }
   function enumField(label,key,choices,fallback,asNumber = false) {
-    return select(label,choices,api.getPatch().layers[store.layer][key] ?? fallback,v=>changeLayer(key,asNumber ? +v : v));
+    return select(label,choices,api.getPatch().layers[store.layer][key] ?? fallback,v=>{changeLayer(key,asNumber ? +v : v);preview(key);});
   }
   function flag(label,key,fallback) {
     const l=api.getPatch().layers[store.layer];
-    return button(label,()=>changeLayer(key,!(l[key] ?? fallback),true),l[key] ?? fallback);
+    return button(label,()=>{changeLayer(key,!(l[key] ?? fallback),true);preview(key);},l[key] ?? fallback);
   }
   function accordion(title,items, open = false) {
     const box = node('details','vl-fold'), summary = node('summary','',title), group = node('div','vl-grid');
@@ -141,36 +140,41 @@ export function setupLab(root, api) {
   function bank() {
     const patch = api.getPatch();
     const strip=node('section','vl-bank');
-    const saved=getSaved();
+    const saved=savedVoices();
     const nameInput=node('input','vl-preset-name');
     nameInput.type='text'; nameInput.maxLength=80; nameInput.placeholder='Name this preset';
     nameInput.setAttribute('aria-label','Preset name'); nameInput.value=store.savedName || patch.name || '';
     nameInput.oninput=()=>store.savedName=nameInput.value;
-    const picker=select('Recall', [['','Choose a preset'],['init','New voice · sine'],['default','Factory combination'],...presets.map((v,i)=>['v'+i,v.name]),...saved.map((v,i)=>['u'+i,'Saved · '+v.name])], '',v=>{
+    const picker=select('Recall', [['','Choose a preset'],['init','New voice · sine'],['default','Factory combination']], '',v=>{
       if(!v) return;
       let p=defaultPatch();
       if(v==='init') {
         p.name='New voice'; p.pedals=[]; p.layers=p.layers.map((l,i)=>({...l,name:i?'Layer B':'Sine',waveform:'sine',
           enabled:!i,solo:false,level:.7,offset:0,attack:.007,decay:.1,sustain:1,release:.1,
           resonance:.7,cutoff:16000,envAmount:0,noise:0,detune:0,unison:1,vibrato:0,subMix:0,fm:0,altPan:0,pedals:[]}));
-      } else if(v.startsWith('u')) p=copy(saved[+v.slice(1)]);
-      else if(v.startsWith('v')) { const voice=presets[+v.slice(1)];p.layers[0]=copy(voice);p.layers[1].enabled=false;p.name=voice.name;}
-      store.savedName=p.name; comparePatch=null;baseline=copy(p);apply(p);
-    });
-    const save=button('Save preset',()=>{
+      } else if(v.startsWith('u')) {const name=saved[+v.slice(1)]?.name, live=savedVoices().find(v=>v.name===name);if(!live)return;p={...copy(live),voiceOrigin:'saved'};}
+      else if(v.startsWith('v')) {const voice=presets[+v.slice(1)];p=makeFactoryPatch(voice.name,api.songTempo?.() ?? patch.bpm);}
+      store.savedName=p.name; comparePatch=null;baseline=copy(p);apply(p);preview();
+    },voiceOptions('v',saved,'u'));
+    const save=button('Save preset',async()=>{
       const name=nameInput.value.trim(); if(!name){nameInput.focus();return announce('Give this preset a name.');}
-      const p=copy(api.getPatch());p.name=name;
-      const all=getSaved(); const exists=all.some(v=>v.name===name);
-      if(exists && !window.confirm('Replace your saved version of “'+name+'”?'))return;
+      const p=copy(api.getPatch());save.disabled=true;
       try {
-        localStorage.setItem(STORE,JSON.stringify([p,...all.filter(v=>v.name!==name)]));
-        window.dispatchEvent(new Event('phase-library'));
-        store.savedName=name;baseline=copy(p);comparePatch=null;apply(p);announce('Saved '+name+' on this device.');
-      } catch { announce('Could not save this preset. Device storage may be full.'); }
+        let result=await saveVoice('preset',name,p);
+        if(result.collision){
+          if(!window.confirm('Replace your saved version of “'+name+'”?')) return;
+          result=await saveVoice('preset',name,p,result.collision);
+          if(result.collision)return announce('This preset changed in another tab. Save again to review it.');
+        }
+        store.savedName=name;baseline=copy(result.saved);comparePatch=null;apply(result.saved);
+        announce('Saved '+name+' on this device.');
+      } catch(err) { announce(err.message); }
+      finally {save.disabled=false;}
     });
     strip.append(picker,nameInput,save,button(comparePatch?'Hear edits':'Compare original',()=>{
       if(comparePatch) {const edited=comparePatch;comparePatch=null;apply(edited);}
       else {comparePatch=copy(api.getPatch());apply(copy(baseline));}
+      preview();
     },!!comparePatch));
     return strip;
   }
@@ -184,12 +188,28 @@ export function setupLab(root, api) {
     const layer=api.getPatch().layers[store.layer];
     heading.append(...[0,1].map(i=>button('Layer '+(i?'B':'A'),()=>{store.layer=i;render();},store.layer===i)),
       flag('Enabled','enabled',true),flag('Solo','solo',false));
-    const source=select('Layer voice',[['','Choose a voice'],...presets.map((v,i)=>[i,v.name])],'',id=>{
+    const layers=savedVoices('layer');
+    const source=select('Layer voice',[['','Choose a voice']],'',id=>{
       if(id==='')return;
-      const p=copy(api.getPatch()); const next=copy(presets[+id]);
-      p.layers[store.layer]={...next,level:layer.level??next.level,offset:layer.offset??0,solo:layer.solo??false,enabled:true};apply(p);
+      const p=copy(api.getPatch());
+      if(id.startsWith('l')){
+        const entry=savedVoices('layer').find(v=>v.name===layers[+id.slice(1)]?.name);
+        if(!entry)return;
+        p.layers[store.layer]=copy(entry);
+      }else{
+        const next=copy(presets[+id]);
+        p.layers[store.layer]={...next,level:layer.level??next.level,offset:layer.offset??0,solo:layer.solo??false,enabled:true};
+      }
+      apply(p);preview();
+    },voiceOptions('',layers,'l','Your layer voices'));
+    const saveLayer=button('Save layer voice…',()=>{
+      const selected=store.layer;
+      saveVoiceDialog({kind:'layer',voice:copy(api.getPatch().layers[selected]),trigger:saveLayer,status:announce,
+        onSave:saved=>{
+          const patch=copy(api.getPatch());patch.layers[selected].name=saved.name;apply(patch);
+        }});
     });
-    page.append(heading,source,auditionBar(),node('h3','vl-title',(store.layer?'B':'A')+' · '+layer.name),
+    page.append(heading,row(source,saveLayer),auditionBar(),node('h3','vl-title',(store.layer?'B':'A')+' · '+layer.name),
       accordion('Mix & tuning',[slider('level'),slider('offset'),slider('pan'),slider('altPan')],true),
       accordion('Oscillators',[enumField('Wave','waveform',waves,'sine'),slider('subMix'),enumField('Sub octave','subOctave',[[-1,'−1 octave'],[-2,'−2 octaves']],-1,true),
         enumField('Sub wave','subWaveform',['sine','square'],'sine'),slider('unison'),slider('detune'),slider('spread'),slider('noise'),slider('fm')]),
@@ -224,14 +244,14 @@ export function setupLab(root, api) {
   function movePedal(from,to) {
     const p=copy(api.getPatch()), list=chain(p);
     if(from===to || from<0 || to<0 || from>=list.length || to>=list.length)return;
-    list.splice(to,0,list.splice(from,1)[0]);store.openPedal=to;apply(p);
+    list.splice(to,0,list.splice(from,1)[0]);store.openPedal=to;apply(p);preview();
   }
   function pedalsPage() {
     const p=api.getPatch(), page=node('div','vl-page');
     page.append(row(...['Layer A','Layer B','After mix'].map((s,i)=>button(s,()=>{store.route=i;store.openPedal=-1;render();},store.route===i))));
     const list=chain(copy(p)); let addType='drive';
     page.append(row(select('Add pedal',Object.entries(pedalDefs).map(([id,def])=>[id,def.name]),addType,v=>addType=v),
-      button('Add',()=>{const patch=copy(api.getPatch()),fx=makePedal(addType);fx.enabled=true;const a=chain(patch);a.push(fx);store.openPedal=a.length-1;apply(patch);}),
+      button('Add',()=>{const patch=copy(api.getPatch()),fx=makePedal(addType);fx.enabled=true;const a=chain(patch);a.push(fx);store.openPedal=a.length-1;apply(patch);preview();}),
       button('Link A/B delay',()=>{const patch=copy(api.getPatch());
         patch.linkedDelay=!patch.linkedDelay;
         if(patch.linkedDelay)chain(patch,0).forEach((fx,i)=>{if(fx.type==='delay')Object.entries(fx).forEach(([k,v])=>linkedChanges(patch,0,i,k,v));});
@@ -247,17 +267,17 @@ export function setupLab(root, api) {
       handle.onpointerup=e=>{card.classList.remove('vl-moving');const el=document.elementFromPoint(e.clientX,e.clientY)?.closest('.vl-card');
         if(el && board.contains(el))movePedal(i,+el.dataset.index);};
       const edit=button(def.name,()=>{store.openPedal=store.openPedal===i?-1:i;render();},store.openPedal===i);
-      const toggle=button(fx.enabled===false?'Bypassed':'On',()=>{const patch=copy(api.getPatch());chain(patch)[i].enabled=fx.enabled===false;apply(patch);},fx.enabled!==false);
+      const toggle=button(fx.enabled===false?'Bypassed':'On',()=>{const patch=copy(api.getPatch());chain(patch)[i].enabled=fx.enabled===false;apply(patch);preview();},fx.enabled!==false);
       const up=button('↑',()=>movePedal(i,i-1)),down=button('↓',()=>movePedal(i,i+1));up.disabled=i===0;down.disabled=i===list.length-1;
       up.setAttribute('aria-label','Move '+def.name+' earlier');down.setAttribute('aria-label','Move '+def.name+' later');
-      const remove=button('Remove',()=>{const patch=copy(api.getPatch());chain(patch).splice(i,1);store.openPedal=-1;apply(patch);});
+      const remove=button('Remove',()=>{const patch=copy(api.getPatch());chain(patch).splice(i,1);store.openPedal=-1;apply(patch);preview();});
       card.append(row(handle,edit,toggle,up,down,remove));
       if(i===store.openPedal){
         const knobs=node('div','vl-grid');
         for(const [key,param] of Object.entries(def.params)){
           const [label,min,max,step,initial]=param;
           const change=v=>{const patch=copy(api.getPatch());chain(patch)[i][key]=v;linkedChanges(patch,store.route,i,key,v);apply(patch,false);};
-          knobs.append(control([label,min,max,step],fx[key]??initial,change));
+          knobs.append(control([label,min,max,step],fx[key]??initial,change,()=>preview()));
         }
         card.append(knobs);
       }
@@ -280,7 +300,7 @@ export function setupLab(root, api) {
   }
   let referenceScope;
   async function engage(mode) {
-    const turningOff=audition===mode;stopAudition();
+    const turningOff=audition===mode;api.adjustments.stop();stopAudition();
     if(turningOff){render();return;}
     const token=startToken;
     try {
@@ -311,7 +331,7 @@ export function setupLab(root, api) {
     const freq=control(['Test frequency',16,8000,.01,'Hz'],store.hz,v=>{
       store.hz=v;pitchLabel.textContent=noteName(69+12*Math.log2(v/440));if(oscillator)oscillator.frequency.setTargetAtTime(v,previewContext.currentTime,.01);
       else if(toneId!==undefined)liveEngine.slide(toneId,69+12*Math.log2(v/440));
-    });
+    },()=>preview(null,true));
     const pitchLabel=node('b','vl-readout',noteName(69+12*Math.log2(store.hz/440)));
     page.append(row(toneMenu,pitchLabel,button('Hold tone',()=>engage('Hold'),audition==='Hold'),button('Pulse',()=>engage('Pulse'),audition==='Pulse')),
       freq);
@@ -365,7 +385,7 @@ export function setupLab(root, api) {
       const w=Math.max(120,Math.round(canvas.clientWidth)),h=Math.max(75,Math.round(canvas.clientHeight));
       if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;captureCount=0;}
       if(store.frozen&&captureCount>0)return;
-      const engine=liveEngine;
+      const engine=api.adjustments.engine() || liveEngine;
       const reference=audition && store.tone==='Pure sine';
       const analyser=reference?referenceScope:store.source==='Oscillator'?engine?.rawAnalyser:
         store.source==='Left output'?engine?.stereoAnalysers?.[0]:store.source==='Right output'?engine?.stereoAnalysers?.[1]:store.source==='Layer A'?engine?.layerAnalysers?.[0]:store.source==='Layer B'?engine?.layerAnalysers?.[1]:engine?.analyser;
@@ -434,7 +454,7 @@ export function setupLab(root, api) {
     const tabs=row(...['Voices','Pedals','Bench'].map(s=>button(s,()=>{
       if(s!==store.tab)stopAudition();if(s!=='Bench')store.tone='Current voice';store.tab=s;render();
     },store.tab===s)));
-    tabs.classList.add('vl-tabs');
+    tabs.classList.add('vl-tabs');tabs.append(api.adjustments.toggle());
     element.replaceChildren(bank(),tabs,store.tab==='Voices'?voicePage():store.tab==='Pedals'?pedalsPage():benchPage());
     if(store.tab==='Bench')drawScope();
     viewKey=JSON.stringify(api.getPatch());
