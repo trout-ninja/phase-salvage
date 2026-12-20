@@ -1,0 +1,12 @@
+.tape-panel{display:grid;gap:.7rem;width:min(100%,73rem);margin:auto}
+.tape-panel header,.tape-row{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem .65rem}
+.tape-panel header h2{margin:0 auto 0 0}
+.tape-panel details{padding:.65rem .8rem;border:1px solid #47605d;border-radius:5px;background:#112020}
+.tape-panel summary{cursor:pointer;font-weight:bold;color:#ffcf98;padding:.25rem 0}
+.tape-panel details[open] summary{margin-bottom:.6rem}
+.tape-panel details>*+*{margin-top:.65rem}.tape-panel label{display:inline-flex;align-items:center;gap:.4rem}
+.tape-panel input[type=number]{width:6.4em}.tape-panel input[type=range]{width:7.5em}
+.tape-panel input,.tape-panel select{max-width:100%;min-width:0}
+.tape-panel canvas{width:100%;height:72px;touch-action:none;border:1px solid #567468;border-radius:4px}
+.tape-panel select,.tape-panel input[type=file]{max-width:min(100%,21rem)}
+.tape-panel [data-tweaks]{display:flex;flex-wrap:wrap;gap:.6rem}

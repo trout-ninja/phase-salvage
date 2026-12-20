@@ -1,0 +1,35 @@
+.voice-lab {color:inherit;min-width:0;text-align:left}
+.voice-lab *{box-sizing:border-box}
+.vl-bank,.vl-tabs,.vl-row{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem}
+.vl-bank {border-bottom:1px solid #50635b;padding:.2rem 0 .65rem;margin-bottom:.45rem}
+.vl-tabs {position:relative;padding-bottom:.65rem}
+.vl-tabs .vl-btn{min-width:5rem}
+.vl-btn,.voice-lab select,.voice-lab input[type=number],.voice-lab input[type=text]{font:inherit;line-height:1.2;color:#dfebd9;background:#162c2a;border:1px solid #50645c;border-radius:4px;padding:.45rem .6rem;min-height:36px;min-width:0}
+.vl-btn{touch-action:manipulation;cursor:pointer}
+.vl-btn[aria-pressed=true]{background:#d8a448;color:#14221d;border-color:#f2c873}
+.vl-btn:disabled{opacity:.4;cursor:default}
+.vl-grip{touch-action:none;cursor:grab}
+.vl-card.vl-moving{outline:2px solid #ffc86e}
+.vl-page{display:grid;gap:.6rem;min-width:0}
+.vl-row+.vl-grid {margin-top:.45rem}
+.vl-title,.vl-hint,.vl-caption{margin:.1rem 0;color:inherit}
+.vl-title{font-size:1.05rem;font-weight:600}
+.vl-hint,.vl-caption{font-size:.85rem;color:#b0c3b9}
+.vl-choice {display:inline-flex;gap:.35rem;align-items:center;min-width:0}
+.vl-choice span{font-size:.82rem;color:#c2d1c4}
+.vl-choice select{max-width:100%}
+.vl-bank .vl-preset-name{flex:1 1 9.5rem;max-width:16rem}
+.vl-fold,.vl-card{border:1px solid #405851;border-radius:5px;background:#0c201f;padding:.45rem .6rem}
+.vl-fold summary{padding:.2rem 0;cursor:pointer;color:#d5e5d8;font-weight:600}
+.vl-fold[open] summary{margin-bottom:.45rem}
+.vl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:.55rem .9rem;align-items:start}
+.vl-control{min-width:0;display:grid;gap:3px}
+.vl-control-head{display:flex;align-items:center;gap:.3rem}
+.vl-control-head strong{font-size:.83rem;font-weight:500;margin-right:auto}
+.vl-control-head input[type=number]{max-width:5.3em;min-height:30px;padding:.15rem .35rem;font-variant-numeric:tabular-nums}
+.vl-unit,.vl-readout{color:#91d9b9;font-variant-numeric:tabular-nums}
+.vl-unit{font-size:.75rem}
+.vl-control input[type=range]{width:100%;min-height:22px;accent-color:#7ed3ab;touch-action:pan-y}
+.vl-board{display:grid;gap:.4rem}
+.vl-scope{display:block;width:100%;height:clamp(95px,30vh,220px);background:#071818;border:1px solid #42635a;border-radius:5px}
+.vl-preset-name,.vl-control-head input[type=number]{user-select:text;-webkit-user-select:text}

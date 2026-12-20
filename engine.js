@@ -1,0 +1,601 @@
+// Phase Salvage · stereo Web Audio instrument. Times in seconds; tuning in MIDI notes.
+const baseVoice = {
+  name: 'Initial Voice', enabled: true, solo: false, level: .75, offset: 0,
+  waveform: 'triangle', attack: .005, decay: .15, sustain: .76, release: .08,
+  cutoff: 2100, resonance: .7, envAmount: 0, filterDecay: .15,
+  mono: true, legato: true, priority: 'last', glide: .045, glideMode: 'off',
+  glideCurve: 'exponential', unison: 1, detune: 8, spread: 0, altPan: 0, pan: 0,
+  subMix: 0, subOctave: -1, subWaveform: 'sine', noise: 0, fm: 0,
+  vibrato: 0, vibratoRate: 5, phaseReset: true, pedals: []
+};
+
+export const presets = [
+  {name:'Round Bass', waveform:'triangle', cutoff:1200, subMix:.10},
+  {name:'Rubber Bass', waveform:'sawtooth', cutoff:330, resonance:6, envAmount:2.5, filterDecay:.18, glideMode:'legato', glide:.065, level:.66},
+  {name:'Hollow Reed', waveform:'square', cutoff:1450, resonance:1.1, attack:.03, vibrato:8, release:.13, level:.54},
+  {name:'Wood Pluck', waveform:'triangle', cutoff:1100, envAmount:1.8, noise:.18, attack:.002, decay:.15, sustain:0, release:.07, mono:false},
+  {name:'Glass Bell', waveform:'sine', cutoff:10500, fm:2.6, filterDecay:.24, attack:.004, decay:.7, sustain:.2, release:.9, mono:false},
+  {name:'Slow Bloom', waveform:'sawtooth', cutoff:750, envAmount:1.3, attack:.45, decay:.65, sustain:.74, release:1.2, unison:2, detune:9, spread:.5, mono:false, level:.58}
+].map(v => ({...baseVoice,...v,pedals:[]}));
+
+const clone = v => JSON.parse(JSON.stringify(v));
+export function makeVoice(name) {
+  const found = presets.find(v => v.name === name);
+  return clone(found || baseVoice);
+}
+export function defaultPatch() {
+  return {name:'Round Bass', layers:[makeVoice('Round Bass'),{...makeVoice('Glass Bell'),enabled:false}],
+    pedals:[], linkedDelay:true, bpm:100, volume:.85, tuning:0};
+}
+
+// Each compact definition is [display label, minimum, maximum, step, default].
+export const pedalDefs = {
+  drive:{name:'Drive / Fuzz',params:{amount:['Drive',0,1,.01,.34],mode:['Fuzz (0 off / 1 on)',0,1,1,0],tone:['Tone (Hz)',300,14000,10,4400],mix:['Blend',0,1,.01,.56]}},
+  filter:{name:'Filter / Wah',params:{cutoff:['Toe position (Hz)',100,7000,10,1300],resonance:['Resonance',.5,13,.1,4],env:['Envelope follow',0,1,.01,0]}},
+  compressor:{name:'Compressor',params:{threshold:['Threshold (dB)',-60,0,1,-23],ratio:['Ratio',1,20,.1,4],attack:['Attack (s)',.001,.3,.001,.012],release:['Release (s)',.01,1,.01,.2],output:['Makeup (dB)',0,18,.5,2]}},
+  eq:{name:'Three-band EQ',params:{low:['Low shelf (dB)',-18,18,.5,0],mid:['Mid gain (dB)',-18,18,.5,0],freq:['Mid frequency (Hz)',120,6000,10,800],high:['High shelf (dB)',-18,18,.5,0]}},
+  chorus:{name:'Chorus',params:{rate:['Rate (Hz)',.08,8,.01,.78],depth:['Depth',0,1,.01,.55],mix:['Blend',0,1,.01,.4]}},
+  tremolo:{name:'Tremolo',params:{rate:['Rate (Hz)',.1,18,.1,4],depth:['Depth',0,1,.01,.7],shape:['Square (0 off / 1 on)',0,1,1,0],sync:['Beat length (0 = free)',0,2,.125,0]}},
+  delay:{name:'Delay / Reverse',params:{time:['Time (s)',.012,2,.001,.24],feedback:['Feedback',0,.88,.01,.35],mix:['Echo level',0,1,.01,.35],mode:['Reverse (0 off / 1 on)',0,1,1,0],sync:['Beat length (0 = free)',0,2,.125,0]}},
+  reverb:{name:'Reverb',params:{room:['Hall (0 room / 1 hall)',0,1,1,0],decay:['Decay (s)',.15,5,.05,1.2],predelay:['Pre-delay (s)',0,.24,.001,.019],mix:['Blend',0,1,.01,.25]}}
+};
+export function makePedal(type) {
+  const def=pedalDefs[type];
+  if (!def) throw new Error('Unknown pedal type: '+type);
+  return {type,id:globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2),enabled:true,...Object.fromEntries(Object.entries(def.params).map(([k,v]) => [k,v[4]]))};
+}
+const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
+const n=(v,otherwise=0)=>Number.isFinite(Number(v))?Number(v):otherwise;
+const freq=midi=>440*Math.pow(2,(midi-69)/12);
+const gainAt=(db)=>Math.pow(10,db/20);
+const shape=(v,fb='sine')=>['sine','triangle','square','sawtooth'].includes(v)?v:fb;
+const dbCache=new WeakMap();
+function cache(ctx) {
+  if(!dbCache.has(ctx)) dbCache.set(ctx,{impulses:new Map(),drives:new Map(),noise:null,waves:new Map()});
+  return dbCache.get(ctx);
+}
+function noise(ctx) {
+  const c=cache(ctx);
+  if(c.noise) return c.noise;
+  const buffer=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate), data=buffer.getChannelData(0);
+  let seed=83173;
+  for(let i=0;i<data.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;data[i]=seed/2147483648-1;}
+  return c.noise=buffer;
+}
+function reverbImpulse(ctx,sec,room) {
+  const c=cache(ctx).impulses, key=sec.toFixed(2)+'/'+room;
+  if(c.has(key)) return c.get(key);
+  const samples=Math.ceil(sec*ctx.sampleRate),buffer=ctx.createBuffer(2,samples,ctx.sampleRate);
+  for(let channel=0;channel<2;channel++){
+    const array=buffer.getChannelData(channel);
+    let seed=1851+channel*3171, smooth=0;
+    for(let i=0;i<samples;i++){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+      const white=seed/2147483648-1;
+      smooth+= (room?.36:.62)*(white-smooth);
+      array[i]=smooth*Math.exp(-6.91*i/samples);
+    }
+  }
+  if(c.size>9)c.delete(c.keys().next().value);
+  c.set(key,buffer);
+  return buffer;
+}
+function distortion(ctx,amt,fuzz) {
+  const c=cache(ctx).drives, drive=Math.round(amt*100), key=drive+'/'+fuzz;
+  if(c.has(key))return c.get(key);
+  const curve=new Float32Array(2049), g=1+drive*(fuzz?.72:.20);
+  for(let i=0;i<curve.length;i++){
+    const x=2*i/(curve.length-1)-1;
+    curve[i]=fuzz?clamp(x*g,-1,1):Math.tanh(g*x)/Math.tanh(g);
+  }
+  c.set(key,curve);return curve;
+}
+function gain(ctx,value=1){
+  const g=ctx.createGain();g.gain.value=value;return g;
+}
+function put(p,value,t){p.setValueAtTime(value,t);}
+function soft(p,value,t,k=.008){p.setTargetAtTime(value,t,k);}
+function disconnect(node){try{node.disconnect();}catch{}}
+function stop(node,t){try{node.stop(t);}catch{}}
+function normPedal(p){
+  const defs=pedalDefs[p.type].params, result={...p};
+  for(const [key,[,lo,hi,,d]] of Object.entries(defs)) result[key]=clamp(n(p[key],d),lo,hi);
+  return result;
+}
+function getWave(ctx,kind,phase) {
+  const c=cache(ctx), key=kind+'/'+phase;
+  if(c.waves.has(key))return c.waves.get(key);
+  const real=new Float32Array(65),imag=new Float32Array(65),angle=phase*Math.PI/8;
+  for(let k=1;k<real.length;k++){
+    let b=k===1?1:0;
+    if(kind==='sawtooth') b=(k%2?1:-1)/k;
+    else if(kind==='square') b=k%2?1/k:0;
+    else if(kind==='triangle') b=k%2?Math.sin(Math.PI*k/2)/(k*k):0;
+    real[k]=b*Math.sin(angle*k);imag[k]=b*Math.cos(angle*k);
+  }
+  const wave=ctx.createPeriodicWave(real,imag);c.waves.set(key,wave);return wave;
+}
+
+function buildPedal(ctx,kind,start,retire){
+  const input=gain(ctx),output=gain(ctx),sources=[],owned=[input,output];
+  const node=x=>{owned.push(x);return x;};
+  const osc=(type,rate)=>{const o=node(ctx.createOscillator());o.type=type;o.frequency.value=rate;o.start(start);sources.push(o);return o;};
+  const vol=(v=1)=>node(gain(ctx,v));
+  const mix=(wet)=>{
+    const dry=vol(),blend=vol();input.connect(dry).connect(output);wet.connect(blend).connect(output);
+    return (v,t)=>{soft(dry.gain,1-v,t);soft(blend.gain,v,t);};
+  };
+  let update;
+  if(kind==='drive'){
+    const tone=node(ctx.createBiquadFilter()),trim=vol(.8);
+    tone.type='lowpass';tone.connect(trim);const setMix=mix(trim);
+    // Static transfer curves plus scheduled gain automation preserve the timing of recorded sweeps.
+    const paths=[false,true].map(fuzz=>{
+      const pre=vol(),post=vol(0),shaper=node(ctx.createWaveShaper());
+      shaper.oversample='2x';shaper.curve=distortion(ctx,1,fuzz);
+      input.connect(pre).connect(shaper).connect(post).connect(tone);return {pre,post,fuzz};
+    });
+    update=(p,t)=>{
+      for(const {pre,post,fuzz} of paths){
+        const max=fuzz?73:21,strength=1+p.amount*(max-1);
+        soft(pre.gain,strength/max,t);soft(post.gain,(Boolean(p.mode)===fuzz)?(fuzz?1:1/Math.tanh(strength)):0,t);
+      }
+      soft(tone.frequency,p.tone,t);setMix(p.mix,t);
+    };
+  }else if(kind==='filter'){
+    const filt=node(ctx.createBiquadFilter()),rectify=node(ctx.createWaveShaper()),follow=node(ctx.createBiquadFilter()),amount=vol(0);
+    filt.type='lowpass';rectify.curve=new Float32Array([1,0,1]);follow.type='lowpass';follow.frequency.value=12;follow.Q.value=.6;
+    input.connect(rectify).connect(follow).connect(amount).connect(filt.detune);
+    input.connect(filt).connect(output);
+    update=(p,t)=>{soft(filt.frequency,p.cutoff,t);soft(filt.Q,p.resonance,t);soft(amount.gain,p.env*4200,t);};
+  }else if(kind==='compressor'){
+    const c=node(ctx.createDynamicsCompressor()),makeup=vol();input.connect(c).connect(makeup).connect(output);
+    update=(p,t)=>{for(const key of ['threshold','ratio','attack','release'])soft(c[key],p[key],t);soft(makeup.gain,gainAt(p.output),t);};
+  }else if(kind==='eq'){
+    const bands=['lowshelf','peaking','highshelf'].map(k=>{const b=node(ctx.createBiquadFilter());b.type=k;return b;});
+    bands[0].frequency.value=200;bands[1].Q.value=.85;bands[2].frequency.value=3200;
+    input.connect(bands[0]).connect(bands[1]).connect(bands[2]).connect(output);
+    update=(p,t)=>{['low','mid','high'].forEach((k,i)=>soft(bands[i].gain,p[k],t));soft(bands[1].frequency,p.freq,t);};
+  }else if(kind==='chorus'){
+    const bus=vol(.72), mods=[];
+    for(const side of [-1,1]){
+      const delay=node(ctx.createDelay(.1)),depth=vol(.003),pan=node(ctx.createStereoPanner()),o=osc('sine',1);
+      delay.delayTime.value=side===1?.018:.014;pan.pan.value=side*.8;
+      o.connect(depth).connect(delay.delayTime);input.connect(delay).connect(pan).connect(bus);mods.push({o,depth,side});
+    }
+    const setMix=mix(bus);
+    update=(p,t)=>{for(const {o,depth,side} of mods){soft(o.frequency,p.rate*(side===1?1.037:1),t);soft(depth.gain,.005*p.depth,t);}setMix(p.mix,t);};
+  }else if(kind==='tremolo'){
+    const vca=vol(),lfos=['sine','square'].map(type=>{
+      const source=osc(type,4),depth=vol(0);source.connect(depth).connect(vca.gain);return {source,depth};
+    });
+    input.connect(vca).connect(output);
+    update=(p,t,bpm)=>{
+      lfos.forEach(({source,depth},i)=>{
+        soft(source.frequency,p.sync?bpm/60/p.sync:p.rate,t);
+        soft(depth.gain,(i===Math.round(p.shape)?p.depth:0)*.5,t);
+      });
+      soft(vca.gain,1-p.depth*.5,t);
+    };
+  }else if(kind==='delay'){
+    const send=vol(),normal=node(ctx.createDelay(4.01)),normalGain=vol(0),reverseGain=vol(0),returnBus=vol(),regenerate=vol(0),echoMix=vol(0);
+    input.connect(output);input.connect(send);send.connect(normal).connect(normalGain).connect(returnBus);
+    reverseGain.connect(returnBus);returnBus.connect(regenerate).connect(send);returnBus.connect(echoMix).connect(output);
+    // Two overlapping reverse read heads. A delay-time ramp of 2 s/s reads stored audio backwards.
+    let heads=[];
+    function initHeads(t){
+      for(const phase of [0,.5]){
+        const tap=node(ctx.createDelay(8.05)),window=vol(0),sweep=vol(0);
+        const ramps=ctx.createBuffer(2,2048,ctx.sampleRate),pos=ramps.getChannelData(0),win=ramps.getChannelData(1);
+        for(let i=0;i<pos.length;i++){const x=(i/pos.length+phase)%1;pos[i]=x;win[i]=.5-.5*Math.cos(x*2*Math.PI);}
+        const mod=node(ctx.createBufferSource()),split=node(ctx.createChannelSplitter(2));mod.buffer=ramps;mod.loop=true;
+        mod.connect(split);split.connect(sweep,0);sweep.connect(tap.delayTime);split.connect(window.gain,1);
+        tap.delayTime.value=.001;send.connect(tap).connect(window).connect(reverseGain);
+        mod.start(t);sources.push(mod);heads.push({mod,sweep,length:pos.length});
+      }
+    }
+    update=(p,t,bpm)=>{
+      const sec=clamp(p.sync?60/bpm*p.sync:p.time,.012,4);
+      if(p.mode&&!heads.length)initHeads(t);
+      for(const {mod,sweep,length} of heads){soft(mod.playbackRate,length/ctx.sampleRate/sec,t);soft(sweep.gain,2*sec,t);}
+      soft(normal.delayTime,sec,t);soft(normalGain.gain,p.mode?0:1,t);soft(reverseGain.gain,p.mode?1:0,t);
+      soft(regenerate.gain,p.feedback,t);soft(echoMix.gain,p.mix,t);
+    };
+  }else if(kind==='reverb'){
+    const pred=node(ctx.createDelay(.3)),wet=vol();input.connect(pred);
+    const setMix=mix(wet);let signature='',currentImpulse=null;
+    update=(p,t)=>{
+      const id=p.room+'/'+p.decay;
+      if(id!==signature){
+        const old=currentImpulse,feed=gain(ctx,0),verb=ctx.createConvolver(),out=gain(ctx,0);
+        verb.buffer=reverbImpulse(ctx,p.decay,p.room);
+        pred.connect(feed).connect(verb).connect(out).connect(wet);
+        put(feed.gain,1,t);soft(out.gain,1,t,.005);currentImpulse={feed,verb,out};signature=id;
+        if(old){put(old.feed.gain,0,t);soft(old.out.gain,0,t,.005);retire(()=>{
+          try{pred.disconnect(old.feed);}catch{}
+          [old.feed,old.verb,old.out].forEach(disconnect);
+        },t+.06);}
+      }
+      soft(pred.delayTime,p.predelay,t);setMix(p.mix,t);
+    };
+  }
+  return {input,output,update,dispose(t){sources.forEach(s=>stop(s,t));owned.forEach(disconnect);}};
+}
+function normalPatch(input){
+  const p=input||defaultPatch();
+  return {...p,bpm:clamp(n(p.bpm,100),20,400),tuning:n(p.tuning,0),volume:clamp(n(p.volume,.85),0,1.5),
+    layers:[0,1].map((_,i)=>({...baseVoice,...p.layers?.[i],enabled:p.layers?.[i]?.enabled??(i===0),
+      pedals:(p.layers?.[i]?.pedals||[]).filter(v=>v&&pedalDefs[v.type]).map(normPedal)})),
+    pedals:(p.pedals||[]).filter(v=>v&&pedalDefs[v.type]).map(normPedal)};
+}
+function makeRack(ctx,input,destination,retire){
+  let active=null;
+  const close=(chain,t,hard=false)=>{
+    if(!chain)return;
+    if(hard)put(chain.out.gain,0,t);else soft(chain.out.gain,0,t,.001);
+    retire(()=>{try{input.disconnect(chain.inlet);}catch{}chain.pedals.forEach(p=>p.dispose(ctx.currentTime));chain.gates.forEach(pair=>pair.forEach(disconnect));disconnect(chain.inlet);disconnect(chain.out);},t+.015);
+  };
+  return {set(config,t,bpm,force=false){
+    const signature=config.map(p=>p.type+'/'+(p.id||'')).join(',');
+    if(!active||force||active.signature!==signature){
+      close(active,t);
+      const inlet=gain(ctx,0),out=gain(ctx,0),pedals=config.map(p=>buildPedal(ctx,p.type,t,retire)), gates=[];
+      put(inlet.gain,1,t);input.connect(inlet);let from=inlet;
+      for(const p of pedals){
+        const feed=gain(ctx,0),bypass=gain(ctx,0),sum=gain(ctx);
+        from.connect(feed).connect(p.input);from.connect(bypass).connect(sum);p.output.connect(sum);
+        gates.push([feed,bypass,sum]);from=sum;
+      }
+      from.connect(out).connect(destination);put(out.gain,1,t);
+      active={inlet,out,pedals,gates,signature,settings:[]};
+    }
+    config.forEach((p,i)=>{
+      const id=JSON.stringify([p,bpm]);if(id===active.settings[i])return;active.settings[i]=id;
+      const [feed,bypass]=active.gates[i];soft(feed.gain,p.enabled!==false?1:0,t,.001);soft(bypass.gain,p.enabled!==false?0:1,t,.001);
+      active.pedals[i].update(p,t,bpm);
+    });
+  },close(t,hard=false){close(active,t,hard);active=null;}};
+}
+
+function glideFreq(param,from,to,t,duration,curve){
+  param.cancelScheduledValues(t);
+  if(duration>.0001&&from>0&&from!==to){
+    put(param,from,t);
+    if(curve==='linear')param.linearRampToValueAtTime(to,t+duration);
+    else param.exponentialRampToValueAtTime(Math.max(.001,to),t+duration);
+  }else put(param,to,t);
+}
+
+function makePatchEngine(ctx,destination){
+  let patch=normalPatch(defaultPatch()),disposed=false,serial=0;
+  const offline=typeof ctx.startRendering==='function',garbage=new Set(),timers=new Set();
+  const when=v=>Math.max(ctx.currentTime,n(v,ctx.currentTime));
+  const retire=(fn,t)=>{
+    if(disposed){fn();return;}
+    if(offline){garbage.add(fn);return;}
+    const token=setTimeout(()=>{timers.delete(token);if(ctx.currentTime+.002<t&&!disposed){retire(fn,t);return;}garbage.delete(fn);fn();},
+      Math.max(20,(t-ctx.currentTime)*1000+10));
+    timers.add(token);garbage.add(fn);
+  };
+  const rawAnalyser=ctx.createAnalyser(),analyser=ctx.createAnalyser();
+  const dummy=gain(ctx,0),bus=gain(ctx),main=gain(ctx),limit=ctx.createDynamicsCompressor();
+  analyser.fftSize=4096;rawAnalyser.fftSize=4096;rawAnalyser.connect(dummy).connect(destination);
+  limit.threshold.value=-3;limit.knee.value=2;limit.ratio.value=15;limit.attack.value=.002;limit.release.value=.075;
+  main.connect(limit).connect(analyser).connect(destination);
+  const splitter=ctx.createChannelSplitter(2), stereoAnalysers=[ctx.createAnalyser(),ctx.createAnalyser()];
+  analyser.connect(splitter);
+  stereoAnalysers.forEach((a,i)=>{a.fftSize=4096;splitter.connect(a,i);a.connect(dummy);});
+  const finalRack=makeRack(ctx,bus,main,retire);
+  const held=new Map();
+  const layers=[0,1].map(()=>{
+    const sum=gain(ctx),level=gain(ctx),pan=ctx.createStereoPanner(),meter=ctx.createAnalyser();
+    meter.fftSize=4096;level.connect(pan).connect(meter).connect(bus);
+    return {sum,level,pan,meter,rack:makeRack(ctx,sum,level,retire),poly:new Map(),mono:null,last:null,alternate:0};
+  });
+  let current=patch;
+  function route(p,t,reset=false){
+    const solo=p.layers.some(v=>v.solo&&v.enabled!==false);
+    const linked=p.linkedDelay?p.layers[0].pedals.filter(x=>x.type==='delay'):null;
+    layers.forEach((l,i)=>{
+      const v=p.layers[i];soft(l.level.gain,v.enabled!==false&&(!solo||v.solo)?clamp(v.level,0,2):0,t);
+      soft(l.pan.pan,clamp(v.pan,-1,1),t);let d=0;
+      const pedals=v.pedals.map(x=>{
+        if(i===1&&x.type==='delay'&&linked&&linked[d]){const {mode,sync,feedback,time}=linked[d++];return {...x,mode,sync,feedback,time};}
+        return x;
+      });
+      l.rack.set(pedals,t,p.bpm,reset);
+    });
+    finalRack.set(p.pedals,t,p.bpm,reset);soft(main.gain,p.volume,t);
+  }
+  function playVoice(l,v,midi,opts,t,previous=null,overlap=false){
+    const ghost=!!opts.ghost,accent=opts.accent?1:.72,token=++serial;
+    const owned=[],sources=[],tuned=[],partials=[];
+    const node=x=>{owned.push(x);return x;};
+    const source=()=>{const o=node(ctx.createOscillator());sources.push(o);return o;};
+    const vol=(value=1)=>node(gain(ctx,value));
+    const mix=vol(.48), filter=node(ctx.createBiquadFilter()),amp=vol(0),panner=node(ctx.createStereoPanner()),raw=vol(0);
+    let currentMidi=midi,voice=v,actualFreq=0,ended=false;
+    filter.type='lowpass';mix.connect(filter).connect(amp).connect(panner).connect(l.sum);
+    mix.connect(raw).connect(rawAnalyser);
+    panner.pan.value=(l.alternate++%2===0?-1:1)*clamp(n(v.altPan),0,1);
+    const attack=ghost?.002:Math.max(.001,n(v.attack,.005)),decay=ghost?.05:Math.max(.003,n(v.decay,.15)),
+      sustain=ghost?0:clamp(n(v.sustain,.75),0,1),
+      loud=accent*(ghost?.63:1),peak=t+attack;
+    const envelope=param=>{
+      put(param,0,t);param.linearRampToValueAtTime(loud,peak);
+      param.setTargetAtTime(loud*sustain,peak,decay/4.6);
+    };
+    envelope(amp.gain);envelope(raw.gain);
+    function envFilter(v,t,attackPhase=true){
+      const base=clamp(n(v.cutoff,2000),30,Math.min(20000,ctx.sampleRate*.47));
+      const high=clamp(base*2**n(v.envAmount),30,ctx.sampleRate*.47);
+      const f=filter.frequency;f.cancelScheduledValues(t);
+      if(attackPhase&&v.envAmount){
+        put(f,attack>.18?base:high,t);
+        const peak=attack>.18?t+attack:t;
+        if(peak>t)f.exponentialRampToValueAtTime(high,peak);
+        f.setTargetAtTime(base,peak,Math.max(.002,v.filterDecay/4.6));
+      }else soft(f,base,t);
+      soft(filter.Q,clamp(n(v.resonance,.7),.1,22),t);
+    }
+    envFilter(v,t);
+    const count=clamp(Math.round(n(v.unison,1)),1,3);
+    const vib=source(),vibDepth=vol(clamp(n(v.vibrato),0,200));
+    vib.frequency.value=clamp(n(v.vibratoRate,5),.1,20);vib.connect(vibDepth);
+    const fm=source(),modDepth=vol(0);fm.connect(modDepth);
+    const phase=v.phaseReset!==false?0:(token*7%15+1);
+    const setWave=(o,w)=>{if(phase)o.setPeriodicWave(getWave(ctx,w,phase));else o.type=w;};
+    for(let i=0;i<count;i++){
+      const o=source(),balance=node(ctx.createStereoPanner()),trim=vol(1/count);
+      const side=count===1?0:2*i/(count-1)-1;
+      setWave(o,shape(v.waveform));o.detune.value=side*n(v.detune);
+      balance.pan.value=side*clamp(n(v.spread),0,1);
+      o.connect(trim).connect(balance).connect(mix);modDepth.connect(o.frequency);vibDepth.connect(o.detune);
+      const target={param:o.frequency,ratio:1};tuned.push(target);partials.push({o,balance,side,trim,target});
+    }
+    let sub=source(),subGate=vol();const subGain=vol(clamp(n(v.subMix),0,1));
+    setWave(sub,shape(v.subWaveform));sub.connect(subGate).connect(subGain).connect(mix);vibDepth.connect(sub.detune);
+    const subTarget={param:sub.frequency,ratio:2**clamp(n(v.subOctave,-1),-2,-1)};tuned.push(subTarget);
+    tuned.push({param:fm.frequency,ratio:2.01});
+    function fmEnv(hz,t,initial){
+      modDepth.gain.cancelScheduledValues(t);
+      const d=hz*clamp(n(voice.fm),0,8);
+      if(initial){put(modDepth.gain,d,t);modDepth.gain.setTargetAtTime(d*.28,t+.003,Math.max(.01,n(voice.filterDecay,.15)));}
+      else soft(modDepth.gain,d*.28,t);
+    }
+    function pitch(m,t,duration=0,from=actualFreq){
+      const hz=freq(m+n(voice.offset)+current.tuning/100);
+      tuned.forEach(({param,ratio})=>glideFreq(param,from*ratio,hz*ratio,t,duration,voice.glideCurve));
+      currentMidi=m;actualFreq=hz;fmEnv(hz,t,from===0||t===startTime);
+    }
+    const startTime=t, shouldGlide=previous!==null&&(v.glideMode==='always'||(v.glideMode==='legato'&&overlap));
+    pitch(midi,t,shouldGlide?clamp(n(v.glide),0,4):0,shouldGlide?freq(previous+n(v.offset)+current.tuning/100):0);
+    if(ghost||v.noise>.0001){
+      const hiss=node(ctx.createBufferSource()),noiseGain=vol(0),hp=node(ctx.createBiquadFilter());
+      sources.push(hiss);hiss.buffer=noise(ctx);hiss.loop=true;hp.type='highpass';hp.frequency.value=ghost?650:1100;
+      put(noiseGain.gain,ghost?.85:n(v.noise)*1.8,t);noiseGain.gain.setTargetAtTime(0,t+.001,ghost?.009:.014);
+      hiss.connect(hp).connect(noiseGain).connect(mix);
+    }
+    sources.forEach(s=>s.start(t));
+    let releaseAt=Infinity,releaseValue=0,releaseTau=.01;
+    function valAt(at){
+      if(at>=releaseAt)return releaseValue*Math.exp(-(at-releaseAt)/releaseTau);
+      if(at<=peak)return loud*clamp((at-t)/attack,0,1);
+      return loud*(sustain+(1-sustain)*Math.exp(-(at-peak)/(decay/4.6)));
+    }
+    function release(at,hard=false){
+      if(ended&&!hard)return;
+      const value=valAt(at);
+      releaseAt=at;releaseValue=value;releaseTau=hard?.001:Math.max(.001,Math.min(8,n(voice.release,.1))/6.91);
+      for(const param of [amp.gain,raw.gain]){
+        param.cancelScheduledValues(at);
+        if(at<peak && at>t) param.linearRampToValueAtTime(value,at);
+        else put(param,value,at);
+        param.setTargetAtTime(0,at,releaseTau);
+      }
+      const end=at+Math.max(.012,releaseTau*8.5);
+      sources.forEach(s=>stop(s,end));ended=true;
+      retire(()=>owned.forEach(disconnect),end+.02);
+    }
+    if(ghost)release(t+.065);
+    return {
+      release,
+      pitch(m,t,duration){if(!ended)pitch(m,t,duration);},
+      change(next,old,t){
+        if(ended)return;
+        voice=next;
+        if(next.cutoff!==old.cutoff||next.envAmount!==old.envAmount||next.resonance!==old.resonance)envFilter(next,t,false);
+        // OscillatorNode.type is unschedulable. Replace the source at the event time so
+        // editing a take cannot retrospectively change its earlier waveform.
+        if(next.waveform!==old.waveform)partials.forEach(partial=>{
+          put(partial.trim.gain,0,t);stop(partial.o,t+.002);
+          const o=source(),trim=vol(1/count);
+          setWave(o,shape(next.waveform));put(o.frequency,actualFreq,t);put(o.detune,partial.side*n(next.detune),t);
+          o.connect(trim).connect(partial.balance);modDepth.connect(o.frequency);vibDepth.connect(o.detune);
+          partial.o=o;partial.trim=trim;partial.target.param=o.frequency;o.start(t);
+        });
+        if(next.subWaveform!==old.subWaveform){
+          put(subGate.gain,0,t);stop(sub,t+.002);sub=source();subGate=vol();
+          setWave(sub,shape(next.subWaveform));put(sub.frequency,actualFreq*subTarget.ratio,t);
+          sub.connect(subGate).connect(subGain);vibDepth.connect(sub.detune);subTarget.param=sub.frequency;sub.start(t);
+        }
+        for(const {o,balance,side} of partials){
+          if(next.detune!==old.detune)soft(o.detune,side*n(next.detune),t);
+          if(next.spread!==old.spread)soft(balance.pan,side*clamp(n(next.spread),0,1),t);
+        }
+        soft(subGain.gain,clamp(n(next.subMix),0,1),t);
+        soft(vib.frequency,clamp(n(next.vibratoRate,5),.1,20),t);soft(vibDepth.gain,clamp(n(next.vibrato),0,200),t);
+        subTarget.ratio=2**clamp(n(next.subOctave,-1),-2,-1);
+        if(next.offset!==old.offset||next.subOctave!==old.subOctave||current.tuning!==patch.tuning)pitch(currentMidi,t,.005);
+        if(next.fm!==old.fm)fmEnv(actualFreq,t,false);
+      }
+    };
+  }
+  const select=(v)=>{
+    const a=[...held.values()];
+    if(!a.length)return null;
+    if(v.priority==='low')return a.reduce((a,b)=>a.m<b.m?a:b);
+    if(v.priority==='high')return a.reduce((a,b)=>a.m>b.m?a:b);
+    return a[a.length-1];
+  };
+  function refreshMono(l,v,t,deliberateSlide=false){
+    const next=select(v),prior=l.mono;
+    if(!next){prior?.voice.release(t);l.mono=null;return;}
+    if(prior&&next.id===prior.id&&next.m===prior.m)return;
+    const overlap=!!prior;
+    if(prior&&(deliberateSlide||(v.legato&&!next.opts.ghost&&!prior.ghost&&next.m!==prior.m))){
+      const d=deliberateSlide?.015:(v.glideMode==='off'?0:n(v.glide));
+      prior.voice.pitch(next.m,t,d);l.mono={...prior,m:next.m,id:next.id};
+    }else{
+      prior?.voice.release(t,true);
+      const voice=playVoice(l,v,next.m,next.opts,t,l.last,overlap);
+      l.mono={m:next.m,id:next.id,ghost:next.opts.ghost,voice};
+    }
+    l.last=next.m;
+  }
+  function on(id,midi,opts={},at){
+    if(disposed||!Number.isFinite(midi))return;
+    const t=when(at);
+    if(held.has(id))off(id,t);
+    const entry={id,m:midi,opts};held.set(id,entry);
+    layers.forEach((l,i)=>{
+      const v=current.layers[i];if(v.enabled===false)return;
+      if(v.mono)refreshMono(l,v,t);
+      else {l.poly.set(id,playVoice(l,v,midi,opts,t,l.last,l.poly.size>0));l.last=midi;}
+    });
+  }
+  function off(id,at){
+    if(!held.delete(id))return;
+    const t=when(at);
+    layers.forEach((l,i)=>{
+      const v=current.layers[i];if(v.enabled===false)return;
+      if(v.mono)refreshMono(l,v,t);
+      else{l.poly.get(id)?.release(t);l.poly.delete(id);}
+    });
+  }
+  function slide(id,midi,at){
+    const entry=held.get(id);if(!entry||!Number.isFinite(midi))return;
+    const t=when(at);entry.m=midi;
+    layers.forEach((l,i)=>{if(current.layers[i].mono)refreshMono(l,current.layers[i],t,true);else l.poly.get(id)?.pitch(midi,t,.012);});
+  }
+  function clearHeld(t){
+    held.clear();layers.forEach(l=>{l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(v=>v.release(t,true));l.poly.clear();l.last=null;});
+  }
+  function mute(at){
+    if(disposed)return;
+    const t=when(at);clearHeld(t);
+    // Old oscillator releases and delay/convolution tails belong to old paths only.
+    layers.forEach(l=>{
+      const old=l.sum;l.rack.close(t,true);l.sum=gain(ctx);l.rack=makeRack(ctx,l.sum,l.level,retire);
+      retire(()=>disconnect(old),t+.02);
+    });
+    finalRack.close(t,true);route(current,t,true);
+  }
+  function setPatch(p,at){
+    if(disposed)return;
+    const t=when(at),next=normalPatch(p);
+    patch=current;current=next;
+    layers.forEach((l,i)=>{
+      const previous=patch.layers[i],v=next.layers[i];
+      if(previous.mono!==v.mono||previous.enabled!==v.enabled){
+        l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(x=>x.release(t,true));l.poly.clear();
+        if(v.enabled!==false){
+          if(v.mono)refreshMono(l,v,t);
+          else for(const {id,m,opts} of held.values())l.poly.set(id,playVoice(l,v,m,opts,t));
+        }
+      }else{
+        l.mono?.voice.change(v,previous,t);l.poly.forEach(x=>x.change(v,previous,t));
+      }
+    });
+    route(next,t);
+  }
+  function dispose(){
+    if(disposed)return;
+    disposed=true;const t=ctx.currentTime;clearHeld(t);
+    layers.forEach(l=>{l.rack.close(t);[l.sum,l.level,l.pan,l.meter].forEach(disconnect);});
+    finalRack.close(t);timers.forEach(clearTimeout);timers.clear();
+    garbage.forEach(f=>f());garbage.clear();
+    [main,bus,limit,analyser,dummy,rawAnalyser,splitter,...stereoAnalysers].forEach(disconnect);
+  }
+  route(current,ctx.currentTime);
+  return {on,off,slide,mute,setPatch,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
+}
+
+// A recalled instrument gets its own signal path. Held notes, releases and echoes
+// stay attached to their original instrument until their natural end or a hard mute.
+export function makeEngine(ctx, destination=ctx.destination) {
+  const generations=new Set(), owner=new Map(), offline=typeof ctx.startRendering==='function';
+  const mixed=ctx.createAnalyser();
+  mixed.fftSize=4096;
+  mixed.connect(destination);
+  function create() {
+    const generation={engine:makePatchEngine(ctx,mixed), patch:defaultPatch(), held:new Set(),
+      used:false, timer:0};
+    generations.add(generation);
+    return generation;
+  }
+  let active=create(), disposed=false;
+  function tailDuration(p) {
+    function effects(pedals) {
+      return (pedals||[]).reduce((sum,pedal)=>{
+        if(pedal.enabled===false)return sum;
+        if(pedal.type==='reverb')return sum+n(pedal.decay,1.2)+n(pedal.predelay);
+        if(pedal.type==='delay'){
+          const sec=pedal.sync?clamp(60/n(p.bpm,100)*pedal.sync,.012,4):n(pedal.time,.24);
+          return sum+sec*(2+Math.log(.0001)/Math.log(clamp(n(pedal.feedback,.35),.001,.88)));
+        }
+        return sum;
+      },0);
+    }
+    return 1+effects(p.pedals)+Math.max(0,...p.layers.map(v=>n(v.release,.1)*1.4+effects(v.pedals)));
+  }
+  function discard(g) {
+    clearTimeout(g.timer);g.engine.dispose();generations.delete(g);
+  }
+  function retire(g,t,hard=false) {
+    if(g===active||g.held.size||offline)return;
+    clearTimeout(g.timer);
+    const end=t+(hard?.03:tailDuration(g.patch));
+    function check() {
+      if(disposed||g.held.size)return;
+      if(ctx.currentTime+.005>=end){discard(g);return;}
+      g.timer=setTimeout(check,Math.max(100,(end-ctx.currentTime)*1000));
+    }
+    check();
+  }
+  function setPatch(p,t=ctx.currentTime) {
+    if(disposed)return;
+    const old=active;
+    const recall=old.patch.name!==p.name||old.patch.layers.some((v,i)=>v.name!==p.layers[i]?.name);
+    if(recall&&old.used){
+      active=create();
+      retire(old,t);
+    }
+    active.patch=normalPatch(p);active.engine.setPatch(p,t);
+  }
+  function off(id,t=ctx.currentTime) {
+    const g=owner.get(id);if(!g)return;
+    g.engine.off(id,t);g.held.delete(id);owner.delete(id);retire(g,t);
+  }
+  function on(id,m,opts,t=ctx.currentTime) {
+    if(disposed)return;
+    if(owner.has(id))off(id,t);
+    active.used=true;active.held.add(id);owner.set(id,active);active.engine.on(id,m,opts,t);
+  }
+  return {
+    on,off,setPatch,analyser:mixed,
+    slide(id,m,t){owner.get(id)?.engine.slide(id,m,t);},
+    mute(t=ctx.currentTime){
+      if(disposed)return;owner.clear();
+      for(const g of generations){g.held.clear();g.engine.mute(t);retire(g,t,true);}
+    },
+    get layerAnalysers(){return active.engine.layerAnalysers;},
+    get rawAnalyser(){return active.engine.rawAnalyser;},
+    get stereoAnalysers(){return active.engine.stereoAnalysers;},
+    dispose(){
+      if(disposed)return;disposed=true;owner.clear();
+      for(const g of generations)discard(g);
+      disconnect(mixed);
+    }
+  };
+}

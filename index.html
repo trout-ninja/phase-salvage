@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#132425"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Phase Salvage · Pocket synthesizer</title>
+<meta name="description" content="A playable three-octave pocket synthesizer, sound lab and take recorder.">
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./assets/icon-192.png"><link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+<link rel="stylesheet" href="./theme.css"><link rel="stylesheet" href="./controls.css"><link rel="stylesheet" href="./tape.css">
+</head>
+<body>
+<main class="console">
+<header class="chrome">
+<div class="brand"><span class="brand-mark" aria-hidden="true">ϟ</span><span>PHASE SALVAGE</span></div>
+<nav aria-label="Instrument screens"><button data-tab="play" class="active" aria-current="page">Play</button><button data-tab="lab">Lab</button><button data-tab="takes">Takes</button><button data-tab="learn">Learn</button></nav>
+<button id="help" data-tab="manual" aria-label="Manuals" title="Manuals">?</button>
+</header>
+<div class="glass">
+<section id="play" class="screen" aria-label="Play instrument">
+<div class="transport">
+<button class="track-scope" id="track-open" title="Open waveform, loop points and takes" aria-label="Open waveform and loop editor"><canvas id="wave"></canvas><span class="source-name" id="track-name">Practice loop</span><span class="scope-time" id="scope-time">A–B</span></button>
+<div class="mini-transport"><button id="back-play" aria-label="Play or stop backing loop" title="Play backing loop">▶</button><button id="rec" aria-label="Start or stop take recording" title="Record takes"><span class="rec-dot">●</span> <span>Rec</span></button><button id="keep" title="Keep your take">☆ <span>Keep</span></button></div>
+</div>
+<div class="playdeck">
+<div class="strike-bank"><button id="ghost" aria-pressed="false" title="Hold for a ghost note">Ghost</button><button id="accent" aria-pressed="false" title="Hold for an accented note">Accent</button><button id="mute" title="Cut sounding synth notes and effects">Mute</button></div>
+<div id="pads" class="padgrid" role="group" aria-label="Three-octave chromatic note grid"></div>
+</div>
+<div class="performance-bar">
+<label class="bar-field"><span>Voice</span><select id="voice" aria-label="Playable preset"></select></label>
+<button id="keys" aria-haspopup="dialog" title="Keys, favorites and transpose">E minor</button>
+<div class="favorites" id="favorites" aria-label="Favorite key shortcuts"></div>
+<button id="pins" aria-haspopup="dialog" title="Pinned controls, expression and playing preferences">Controls</button>
+<output aria-live="polite" id="status">Tap a pad to play</output>
+</div>
+</section>
+<section id="lab" class="screen panel" aria-label="Voice Lab" hidden><div class="panel-body" id="lab-content"></div></section>
+<section id="takes" class="screen panel" aria-label="Takes and loop editor" hidden><div class="panel-body" id="takes-content"></div></section>
+<section id="learn" class="screen panel" aria-label="Tutorial game" hidden><div class="panel-body" id="learn-content"></div></section>
+<section id="manual" class="screen panel" aria-label="Manuals" hidden><div class="panel-body guide-start"><h1>Field manuals</h1><a href="./first-session.html"><strong>Just Play</strong><span>From your first note to a WAV for Ardour.</span></a><a href="./master-manual.html"><strong>Master the Instrument</strong><span>Voicing, recording, lessons and modifying the code.</span></a><a href="./README.md">GitHub setup and source guide</a></div></section>
+</div>
+</main>
+<dialog id="key-dialog"><div class="dialog-title"><h2>Keys &amp; range</h2><button data-close aria-label="Close keys">×</button></div>
+<div class="dialog-fields"><label>Root <select id="key-root"></select></label><label>Scale <select id="key-scale"></select></label></div>
+<label><input type="checkbox" id="transpose"> Transpose the pads when changing key</label>
+<div class="dialog-fields"><button id="favorite-key">☆ Favorite</button><button id="save-key">Save as default</button></div>
+<div class="dialog-fields"><label>Song tuning (cents) <input id="tuning" type="number" min="-100" max="100" step="1" value="0"></label><button id="reference">Hear tuned A</button></div><p>Tap a favorite to switch. Hold it for a phrase and release to return.</p>
+<div class="dialog-fields"><button id="oct-down">Octave −</button><output id="oct-range"></output><button id="oct-up">Octave +</button></div></dialog>
+<dialog id="pin-dialog"><div class="dialog-title"><h2>Performance controls</h2><button data-close aria-label="Close controls">×</button></div><div id="pin-fields"></div><label class="pin-control">Preset output <output id="level-readout"></output><input id="preset-volume" type="range" min="0" max="1" step=".01" aria-label="Preset output level"></label><label><input type="checkbox" id="mirror"> Put strike controls on the right</label><p>Assign your four controls in Voice Lab. On a keyboard use Z through M and Q through U to play.</p></dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>Enable JavaScript to play Phase Salvage.</noscript>
+<script type="module" src="./app.js"></script>
+</body></html>
