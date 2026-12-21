@@ -185,7 +185,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       <div role="group" aria-label="Nudge selected target"><button data-loop-op="earlier" aria-label="Nudge earlier">−</button>
       <select data-loop-step aria-label="Nudge step"><option value="0.001">1 ms</option><option value="0.01" selected>10 ms</option><option value="0.1">100 ms</option><option value="beat">1 beat</option><option value="bar">1 bar</option></select>
       <button data-loop-op="later" aria-label="Nudge later">+</button></div>
-      <button data-loop-op="hear-line" hidden>Hear take</button><button data-loop-op="audition">Play loop</button>
+      <button data-loop-op="undo" aria-label="Undo loop change">↶ Undo</button><button data-loop-op="redo" aria-label="Redo loop change">↷ Redo</button><button data-loop-op="hear-line" hidden>Hear take</button><button data-loop-op="audition">Play loop</button>
     </div>
     <div class="loop-footer"><span data-line-caption hidden></span><p data-loop-hint id="loop-time-hint" role="status"></p></div>`;
   host.append(panel);
@@ -419,6 +419,9 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       try { await recorder.toggleBassLineAudio(); } catch (error) { errorMessage = error.message; }
     }
     else if (op === 'takes') { close(false); openTakes(); return; }
+    else if (op === 'undo' || op === 'redo') {
+      try { await (op === 'undo' ? recorder.undoLoop() : recorder.redoLoop()); } catch (error) { errorMessage = error.message; }
+    }
     else if (op === 'audition') {
       try { await recorder.quickPlay(); } catch (error) { errorMessage = error.message; }
     } else if (op === 'earlier' || op === 'later') {

@@ -68,14 +68,37 @@ async function audio(){
   return engine;
 }
 function recordEvent(e){if(ctx) recorder?.event({...e,time:ctx.currentTime});}
+// Undo history for sound changes. A slider drag or expression sweep counts as one step:
+// edits arriving less than 0.7 s apart join the step that is already open.
+const history={undo:[],redo:[],stamp:0,restoring:false};
+function noteHistory(next){
+  if(history.restoring)return;
+  if(JSON.stringify({...next,tuning:songTuning})===JSON.stringify(patch))return;
+  const now=performance.now();
+  // Picking another voice is always its own step; quick edits to the same voice merge.
+  if(now-history.stamp>700||next.name!==patch.name||!history.undo.length){history.undo.push(clone(patch));if(history.undo.length>80)history.undo.shift();}
+  history.stamp=now;history.redo.length=0;
+}
+function stepHistory(direction){
+  const from=direction<0?history.undo:history.redo, to=direction<0?history.redo:history.undo;
+  if(!from.length){status(direction<0?'Nothing to undo':'Nothing to redo');return false;}
+  to.push(clone(patch));history.restoring=true;
+  try{setPatch(from.pop());}finally{history.restoring=false;}
+  history.stamp=0;api.adjustments?.preview();
+  status((direction<0?'Undo: ':'Redo: ')+(patch.name||'sound change'));
+  window.dispatchEvent(new CustomEvent('phase-history'));
+  return true;
+}
 function setPatch(next){
   if(!next || !Array.isArray(next.layers) || next.layers.length!==2) return;
+  noteHistory(next);
   patch=clone(next);patch.tuning=songTuning;
   engine?.setPatch(patch);
   recordEvent({type:'patch',patch:clone(patch)});
   clearTimeout(persistTimer);persistTimer=setTimeout(()=>store('phase:current-patch',patch),250);
   updateVoicePicker();
   for(const fn of patchSubs) fn(clone(patch));
+  window.dispatchEvent(new CustomEvent('phase-history'));
 }
 const api = {
   isMuted:()=>strikes.active('mute'),
@@ -105,7 +128,9 @@ const api = {
   setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
   songTempo:()=>recorder?.trackInfo()?.bpm ?? patch.bpm,
   view: name=>show(name),
-  subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)}
+  subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)},
+  undo:()=>stepHistory(-1), redo:()=>stepHistory(1),
+  canUndo:()=>history.undo.length>0, canRedo:()=>history.redo.length>0
 };
 api.adjustments = editPreviews(api, () => {
   const tape=recorder?.trackInfo();
@@ -272,6 +297,12 @@ document.addEventListener('keydown',e=>{
  if(e.code==='Escape')silence();
 });
 document.addEventListener('keyup',e=>{if(held.has(e.code))stopNote(e.code)});
+document.addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)||e.altKey||e.target.closest?.('input,textarea,[contenteditable]'))return;
+  const key=e.key.toLowerCase();
+  if(key==='z'){e.preventDefault();stepHistory(e.shiftKey?1:-1);}
+  else if(key==='y'){e.preventDefault();stepHistory(1);}
+});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInputs()});
 window.addEventListener('blur',releaseInputs);
 
@@ -337,6 +368,9 @@ $('#pin-fields').before(api.adjustments.toggle());
 outputSlider.oninput=()=>{const p=clone(patch);p.volume=+outputSlider.value;outputField.value=Math.round(p.volume*100);setPatch(p);};
 onRangeCommit(outputSlider,()=>api.adjustments.preview());
 $('#pins').onclick=()=>{drawPins();expression.configure();outputSlider.value=patch.volume??.85;outputField.value=Math.round(+outputSlider.value*100);$('#pin-dialog').showModal();};
+document.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>stepHistory(b.dataset.history==='undo'?-1:1));
+function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=>{b.disabled=!(b.dataset.history==='undo'?history.undo.length:history.redo.length);});}
+window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
@@ -375,7 +409,7 @@ function transportDisplay(){
   if(playButton.textContent!==glyph)playButton.textContent=glyph;
   playLoop.drawOverview(t);
   if(countChoice.value!==t.countMode)countChoice.value=t.countMode;
-  const loopLength=$('#scope-time'),lengthLabel=t.b?('A–B  '+(t.b-t.a).toFixed(1)+' s'):'A–B';
+  const loopLength=$('#scope-time'),lengthLabel=t.recording&&t.passNumber?('REC take '+t.passNumber+(t.keeping?' ★':'')+' · '+Math.round((t.progress||0)*100)+'%'):t.b?('A–B  '+(t.b-t.a).toFixed(1)+' s'):'A–B';
   if(loopLength.textContent!==lengthLabel)loopLength.textContent=lengthLabel;
 }
 transportDisplay();setInterval(transportDisplay,120);

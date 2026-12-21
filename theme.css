@@ -42,6 +42,7 @@ textarea, [contenteditable]:not([contenteditable=false]), [contenteditable]:not(
   textarea, [contenteditable]:not([contenteditable=false]) { font-size:max(16px,1em) !important; }
 }
 [hidden] { display: none !important }
+html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
 html,body { min-height: 100%; margin: 0 }
 body {
   background: radial-gradient(ellipse at 48% 25%, #203032, #101818 55%, #090e0f 88%);

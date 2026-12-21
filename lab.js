@@ -455,6 +455,10 @@ export function setupLab(root, api) {
       if(s!==store.tab)stopAudition();if(s!=='Bench')store.tone='Current voice';store.tab=s;render();
     },store.tab===s)));
     tabs.classList.add('vl-tabs');tabs.append(api.adjustments.toggle());
+    const undo=button('↶ Undo',()=>api.undo?.()),redo=button('↷ Redo',()=>api.redo?.());
+    undo.dataset.history='undo';redo.dataset.history='redo';undo.classList.add('vl-history');redo.classList.add('vl-history');
+    undo.setAttribute('aria-label','Undo last sound change');redo.setAttribute('aria-label','Redo sound change');
+    undo.disabled=!api.canUndo?.();redo.disabled=!api.canRedo?.();tabs.append(undo,redo);
     element.replaceChildren(bank(),tabs,store.tab==='Voices'?voicePage():store.tab==='Pedals'?pedalsPage():benchPage());
     if(store.tab==='Bench')drawScope();
     viewKey=JSON.stringify(api.getPatch());
@@ -475,6 +479,7 @@ export function setupLab(root, api) {
       render();
     }
   });
+  window.addEventListener('phase-history',()=>element.querySelectorAll('.vl-history').forEach(b=>{b.disabled=!(b.dataset.history==='undo'?api.canUndo?.():api.canRedo?.());}));
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stopAudition();});
   window.addEventListener('pagehide',stopAudition);
   render();return {stopAudition,refresh:render};

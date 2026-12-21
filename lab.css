@@ -31,5 +31,7 @@
 .vl-unit{font-size:.75rem}
 .vl-control input[type=range]{width:100%;min-height:22px;accent-color:#7ed3ab;touch-action:pan-y}
 .vl-board{display:grid;gap:.4rem}
-.vl-scope{display:block;width:100%;height:clamp(95px,30vh,220px);background:#071818;border:1px solid #42635a;border-radius:5px}
+.vl-scope{display:block;contain:size;min-width:0;width:100%;height:clamp(95px,30vh,220px);background:#071818;border:1px solid #42635a;border-radius:5px}
 .vl-preset-name,.vl-control-head input[type=number]{user-select:text;-webkit-user-select:text}
+.vl-tabs .vl-history{min-width:0}
+.vl-tabs [data-history=undo]{margin-inline-start:auto}
