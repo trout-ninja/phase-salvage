@@ -84,7 +84,10 @@ export function setupRecorder(root,api){
   const status=s=>{if(q('[data-feedback]'))q('[data-feedback]').textContent=s;api.status?.(s);};
   const q=sel=>$(root,sel);
   const btn=(id,label,extras='')=>'<button type="button" data-r="'+id+'" '+extras+'>'+label+'</button>';
-  let song={name:'Wire & wood · demo',sourceKey:'demo',a:0,b:240/84,bpm:84,meter:4,downbeat:0,breather:false,countIn:true,snap:'free',regions:[],takes:[]};
+  const blankSong=()=>({name:'Wire & wood · demo',sourceKey:'demo',a:0,b:240/84,bpm:84,meter:4,downbeat:0,breather:false,countIn:true,snap:'free',regions:[],takes:[]});
+  let song=blankSong();
+  // Song folders: each folder is one song project (guitar track, sections, takes). 'song' is the open one.
+  let folders={list:[],active:''};
   let inputBuffer=null,backingBlob=null,overview=[],trackLength=16*60/84,ctx=null,session=null,interval=null,saveTimer;
   let focused='',selectedNote=0,sourceNodes=new Set(),renders=new Map(),fit=null,gen=0,liveCurrent=null;
   let auditionId=0,auditionNodes=[],zoomStart=0,zoomEnd=trackLength,drag=null,matchA=null,matchB=null;
@@ -127,12 +130,20 @@ export function setupRecorder(root,api){
     pendingBackup=job.catch(()=>{});
     return job;
   }
+  const folderName=()=>song.folderName||song.name||'Song';
+  function syncFolderIndex(){
+    if(!song.folderId)song.folderId=UID();
+    const entry={id:song.folderId,name:folderName(),updated:Date.now()},i=folders.list.findIndex(f=>f.id===song.folderId);
+    if(i<0)folders.list.push(entry);else folders.list[i]=entry;folders.active=song.folderId;
+  }
+  function songWrites(snapshot){syncFolderIndex();return [['song',snapshot],['song:'+snapshot.folderId,snapshot],['folders',clone(folders)]];}
   function scheduleSave(){
     if(!storageReady)return;
     clearTimeout(saveTimer);
-    saveTimer=setTimeout(()=>{void queueWrite(()=>store('put','song',clone(song)))
+    saveTimer=setTimeout(()=>{void queueWrite(()=>store('batch',songWrites(clone(song))))
       .catch(()=>status('Project settings could not be written to this device.'));},250);
   }
+  async function flushSave(){clearTimeout(saveTimer);if(storageReady)await queueWrite(()=>store('batch',songWrites(clone(song))));}
   async function openAudio(){
     const activation=api.audio();await restored;liveEngine=await activation;ctx=api.ctx();
     if(!ctx)throw Error('Tap to enable sound first.');
@@ -191,8 +202,10 @@ export function setupRecorder(root,api){
   function refreshInputs(){
     for(const k of ['a','b','bpm','meter','downbeat','snap'])if(q('[data-set="'+k+'"]'))q('[data-set="'+k+'"]').value=['a','b','downbeat'].includes(k)?Number(song[k]).toFixed(3):song[k];
     q('[data-set="breather"]').checked=song.breather;q('[data-set="countIn"]').checked=countMode()!=='off';
-    q('[data-name]').textContent=song.name;
-    q('[data-regions]').innerHTML='<option value="">Saved loops</option>'+song.regions.map((r,i)=>'<option value="'+i+'">'+safe(r.name)+'</option>').join('');
+    q('[data-name]').textContent=folderName();
+    const cur=currentSection(),len=song.b-song.a;
+    q('[data-take-len]').innerHTML='Each take is one trip from <b>A '+clock(song.a)+'</b> to <b>B '+clock(song.b)+'</b> ('+fmt(len)+' s'+(cur?' · '+safe(cur.name):'')+')'+(len<trackLength-.05?'. To record longer, widen A–B or tap <b>Whole track</b> in Sections.':', the whole track.');
+    q('[data-set="leadIn"]').checked=!!song.leadIn;renderSections();
     const barDuration=60/song.bpm*song.meter;
     const available=Math.max(0,Math.ceil((trackLength-song.downbeat)/barDuration-1e-7));
     const from=q('[data-bar-from]'),through=q('[data-bar-through]');
@@ -323,15 +336,27 @@ export function setupRecorder(root,api){
     const request=++startRequest;await ready();if(request!==startRequest)return;stopAudition();await api.startLiveCapture?.();if(request!==startRequest){if(!session)api.stopLiveCapture?.();return;}
     const onePass=record&&!base&&!punch&&recordMode()==='review';
     const gap=song.breather&&!onePass?60/song.bpm*song.meter:0;
-    const firstCount=!resuming&&(record?countMode()!=='off':countMode()==='both');
-    const lead=firstCount||(record&&punch)?60/song.bpm*song.meter:0;
+    // Lead-in: play the guitar from the previous section with its chosen take, then arrive at A.
+    let leadIn=null;
+    if(song.leadIn&&!base&&!punch&&!resuming){
+      const prev=picked().filter(x=>x.r.a<song.a-.02).pop();
+      if(prev){const span=Math.min(song.a-prev.r.a,32);
+        if(span>.05){const buf=await getRendered(prev.take).catch(()=>null);
+          if(request!==startRequest){if(!session)api.stopLiveCapture?.();return;}
+          if(buf)leadIn={prev,span,buf};}}
+    }
+    const firstCount=!leadIn&&!resuming&&(record?countMode()!=='off':countMode()==='both');
+    const lead=leadIn?leadIn.span:firstCount||(record&&punch)?60/song.bpm*song.meter:0;
     const firstBeat=ctx.currentTime+.06,origin=firstBeat+lead;
     session={record,onePass,preroll:onePass,origin,firstCount,passStart:origin,gap:record?gap:0,next:origin,number:0,held:new Map(),automationBase:base};
     if(firstCount)metronome(firstBeat);
+    if(leadIn){const from=song.a-leadIn.span,t=leadIn.prev.take;source(inputBuffer,firstBeat,from,leadIn.span);
+      const s0=Math.max(from,t.start),s1=Math.min(song.a,t.start+leadIn.buf.duration);
+      if(s1>s0)source(leadIn.buf,firstBeat+(s0-from),s0-t.start,s1-s0);}
     if(punch&&lead){const pre=Math.min(lead,song.a);if(pre>.01)source(inputBuffer,origin-pre,song.a-pre,pre);}
     liveCurrent=freshTake(origin,api.getPatch(),session.held);
     session.replayIndex=0;
-    interval=setInterval(tick,24);tick();decisionChanged();status(onePass?'Recording one take. It plays back when the loop reaches B, then you choose Keep or Retake.':record?'Recording. Each trip from A to B is one take. Tap ★ Keep to save the whole one you are playing.':'Playing the guitar loop. Tap ● Rec when you are ready.');
+    interval=setInterval(tick,24);tick();decisionChanged();if(leadIn){status('Lead-in: '+leadIn.prev.r.name+' plays with your take, then '+(record?'recording starts':'the loop starts')+' at '+(currentSection()?.name||clock(song.a))+'.');return;}status(onePass?'Recording one take. It plays back when the loop reaches B, then you choose Keep or Retake.':record?'Recording. Each trip from A to B is one take. Tap ★ Keep to save the whole one you are playing.':'Playing the guitar loop. Tap ● Rec when you are ready.');
   }
   function stop(){
     startRequest++;stopFullPlayback();if(!session)return;
@@ -396,7 +421,7 @@ export function setupRecorder(root,api){
       const snapshot=clone(owner);
       snapshot.takes.push(clone(t));
       snapshot.lastSaved=t.id;
-      const writes=[['song',snapshot],['audio:'+t.id,audio]];
+      const writes=[...songWrites(snapshot),['audio:'+t.id,audio]];
       if(original)writes.push(['live:'+t.id,original]);
       const key=owner.sourceKey,needsSource=key!=='demo'&&!storedSources.has(key);
       if(needsSource){
@@ -410,7 +435,8 @@ export function setupRecorder(root,api){
       originalAudio.set(t.id,audio);renders.delete(t.id);
       recent=recent.filter(v=>v.id!==t.id);
       if(!takeHistory.restoring)noteTake({kind:'keep',take:t});
-      status('Saved '+t.name+' on this device. Tap Hear take to replay.');
+      const sec=assignSection(t);
+      status('Saved '+t.name+(sec?'. It is now the take for '+sec.name+'.':' on this device.')+' Tap Hear take to replay.');
     }).catch(error=>{
       if(owner!==song)return;
       if(!recent.some(v=>v.id===t.id))recent.unshift(t);
@@ -425,7 +451,7 @@ export function setupRecorder(root,api){
     const i=song.takes.findIndex(v=>v.id===t.id);if(i<0)return false;
     song.takes.splice(i,1);if(song.lastSaved===t.id)song.lastSaved=song.takes.at(-1)?.id;
     originalAudio.delete(t.id);renders.delete(t.id);
-    await queueWrite(()=>store('batch',[['song',clone(song)]]));
+    await queueWrite(()=>store('batch',songWrites(clone(song))));
     await queueWrite(()=>store('delete','audio:'+t.id)).catch(()=>{});
     return true;
   }
@@ -451,6 +477,148 @@ export function setupRecorder(root,api){
       focused=t.id;reviewChoice=t.id;renderTakes();
     }finally{takeHistory.restoring=false;}
     return true;
+  }
+
+  /* ---------- sections: the parts of the song you practise, each with its chosen take ---------- */
+  const near=(x,y)=>Math.abs(x-y)<.02;
+  const clock=t=>{t=Math.max(0,t);const m=Math.floor(t/60),r=t-m*60;return m+':'+(r<10?'0':'')+r.toFixed(1);};
+  function ensureSectionIds(){song.regions=Array.isArray(song.regions)?song.regions:[];for(const r of song.regions)if(!r.id)r.id=UID();}
+  function sectionLabel(a,b){
+    const bar=60/song.bpm*song.meter,f=(a-song.downbeat)/bar,l=(b-song.downbeat)/bar;
+    if(f>-.01&&Math.abs(f-Math.round(f))<.03&&Math.abs(l-Math.round(l))<.03&&Math.round(l)>Math.round(f)){
+      const x=Math.round(f)+1,y=Math.round(l);return x===y?'Bar '+x:'Bars '+x+'–'+y;}
+    return clock(a)+'–'+clock(b);
+  }
+  const orderedSections=()=>song.regions.slice().sort((x,y)=>x.a-y.a||x.b-y.b);
+  const sectionAt=(a,b)=>song.regions.find(r=>near(r.a,a)&&near(r.b,b));
+  const currentSection=()=>sectionAt(song.a,song.b);
+  function ensureSection(a,b,name){let r=sectionAt(a,b);if(!r){r={id:UID(),a,b,name:(name||sectionLabel(a,b)).slice(0,100)};song.regions.push(r);}return r;}
+  const takesIn=r=>song.takes.filter(t=>t.sourceKey===song.sourceKey&&near(t.start,r.a)&&near(t.duration,r.b-r.a));
+  const pickOf=r=>r.pick?song.takes.find(t=>t.id===r.pick&&t.sourceKey===song.sourceKey):undefined;
+  const picked=()=>orderedSections().map(r=>({r,take:pickOf(r)})).filter(x=>x.take);
+  // A newly kept take files itself under its section; the first one kept there becomes the section's take.
+  function assignSection(t){
+    if(t.sourceKey!==song.sourceKey||t.name.includes('· FX'))return null;
+    const r=ensureSection(t.start,t.start+t.duration);let chosen=null;
+    if(!pickOf(r)){r.pick=t.id;chosen=r;}
+    scheduleSave();renderSections();return chosen;
+  }
+  function renderSections(){
+    const box=q('[data-sections]'),map=q('[data-map]');if(!box||!map)return;
+    const list=orderedSections(),cur=currentSection(),len=Math.max(trackLength,.001);
+    map.innerHTML=list.map(r=>'<button type="button" data-r="sec-go" data-sec="'+r.id+'" class="'+(pickOf(r)?'picked':'')+(r===cur?' current':'')+'" style="left:'+(r.a/len*100).toFixed(2)+'%;width:'+Math.max(.8,(r.b-r.a)/len*100).toFixed(2)+'%" title="'+safe(r.name)+'"><span>'+safe(r.name)+'</span></button>').join('')+
+      '<i style="left:'+(song.a/len*100).toFixed(2)+'%;width:'+Math.max(.5,(song.b-song.a)/len*100).toFixed(2)+'%"></i>';
+    box.innerHTML=list.length?list.map((r,i)=>{const takes=takesIn(r),p=pickOf(r);
+      return '<div class="tape-sec'+(r===cur?' current':'')+'"><button type="button" data-r="sec-go" data-sec="'+r.id+'">'+(i+1)+'. '+safe(r.name)+'</button><small>'+clock(r.a)+'–'+clock(r.b)+'</small>'+
+        '<select data-sec-pick="'+r.id+'" aria-label="Take for '+safe(r.name)+'"><option value="">'+(takes.length?'No take chosen':'No kept takes yet')+'</option>'+
+        takes.map(t=>'<option value="'+safe(t.id)+'"'+(p&&p.id===t.id?' selected':'')+'>★ '+safe(t.name)+'</option>').join('')+'</select>'+
+        btn('sec-del','✕','data-sec="'+r.id+'" aria-label="Forget section '+safe(r.name)+'"')+'</div>';}).join(''):
+      '<p>No sections yet. Keep a take and its loop becomes a section, or tap <b>Save loop as section</b>.</p>';
+    const n=picked().length;q('[data-song-sum]').textContent=list.length?n+' of '+list.length+' sections have a take.':'';
+  }
+  async function goSection(r){await setPlayRegion(r.a,r.b);status(r.name+' · '+fmt(r.b-r.a)+' s loop.'+(pickOf(r)?' Its take: '+pickOf(r).name+'.':' No take kept here yet.'));}
+  async function stepSection(dir){
+    const list=orderedSections(),len=song.b-song.a;
+    let r=dir>0?list.find(x=>x.a>=song.b-.02):list.filter(x=>x.b<=song.a+.02).pop();
+    if(!r){
+      const a=dir>0?song.b:Math.max(0,song.a-len),b=dir>0?Math.min(trackLength,song.b+len):song.a;
+      if(b-a<.05){status(dir>0?'That is the end of the track.':'That is the start of the track.');return;}
+      r=ensureSection(a,b);scheduleSave();
+    }
+    await goSection(r);renderSections();
+  }
+  async function takeBuffers(list){status('Preparing your takes…');return Promise.all(list.map(x=>getRendered(x.take)));}
+  // Each section's take plays from its start until the next chosen section begins.
+  function placements(list,bufs){
+    return list.map((x,i)=>{const start=x.take.start,next=list.slice(i+1).find(y=>y.take.start>start+.02),
+      end=Math.min(start+bufs[i].duration,next?next.take.start:Infinity);return {x,buf:bufs[i],start,end};}).filter(p=>p.end>p.start);
+  }
+  async function playAssembled(fromLead){
+    stop();stopAudition();
+    const request=++startRequest;await ready();if(request!==startRequest)return;
+    const list=picked();let from=0;
+    if(fromLead){const prev=list.filter(x=>x.r.a<song.a-.02).pop();from=prev?prev.r.a:Math.max(0,song.a-60/song.bpm*song.meter);}
+    const bufs=await takeBuffers(list);if(request!==startRequest)return;
+    const origin=ctx.currentTime+.08-from,nodes=[source(inputBuffer,origin+from,from,trackLength-from)];
+    for(const p of placements(list,bufs)){if(p.end<=from)continue;const off=Math.max(0,from-p.start);nodes.push(source(p.buf,origin+p.start+off,off,p.end-p.start-off));}
+    const preview={origin,passStart:origin,firstCount:false,gap:0,nodes};
+    fullPlayback=preview;
+    const update=()=>{if(fullPlayback!==preview)return;api.showCount?.('');q('[data-clock]').textContent='SONG '+fmt(fullHead())+' s';draw();};
+    preview.timer=setInterval(update,100);update();
+    nodes[0].addEventListener('ended',()=>{if(fullPlayback===preview)stopFullPlayback();},{once:true});
+    status(list.length?'Playing the song with your '+list.length+' section take'+(list.length>1?'s':'')+(from?' from '+clock(from):'')+'.':'No section has a take yet, so this is the guitar alone. Keep a take first.');
+  }
+  async function exportSong(){
+    await ready();const list=picked();if(!list.length)throw Error('Keep a take in at least one section first.');
+    const bufs=await takeBuffers(list),parts=placements(list,bufs),sr=44100,end=Math.max(...parts.map(p=>p.end));
+    const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,Math.ceil(end*sr),sr);
+    for(const p of parts){const s2=oc.createBufferSource();s2.buffer=p.buf;s2.connect(oc.destination);s2.start(p.start,0,p.end-p.start);}
+    const out=await oc.startRendering();
+    download(wav(out,0,out.length),'Phase-Salvage_'+folderName().replace(/[^a-zA-Z0-9_-]/g,'-')+'_song-bass.wav');
+    status('Exported the whole bass part ('+fmt(end)+' s). It starts at 0:00, so it lines up with the song in Ardour.');
+  }
+
+  /* ---------- folders ---------- */
+  function resetSessionState(){
+    clearDecision();stop();stopAudition();
+    recent=[];focused='';latestPerformance='';reviewChoice='';renders.clear();originalAudio.clear();livePassAudio.clear();
+    matchA=matchB=null;regionHistory.undo.length=regionHistory.redo.length=0;takeHistory.undo.length=0;resetAnalysis();
+  }
+  async function openSong(s){
+    ++gen;song=s;ensureSectionIds();
+    trackLength=Math.max(Number.isFinite(song.duration)?song.duration:song.b,.025);inputBuffer=null;overview=[];backingBlob=null;
+    if(song.sourceKey!=='demo'){backingBlob=await store('get','source:'+song.sourceKey).catch(()=>null);if(backingBlob)storedSources.add(song.sourceKey);}
+    zoomStart=0;zoomEnd=trackLength;focused=song.lastSaved||song.takes.at(-1)?.id||'';
+    syncFolderIndex();refreshInputs();renderTakes();renderFolders();draw();api.setTempo?.(song.bpm);
+    try{await ready();refreshInputs();draw();}catch(error){status(error.message);}
+  }
+  function renderFolders(){
+    const sel=q('[data-folders]');if(!sel)return;
+    sel.innerHTML=folders.list.slice().sort((x,y)=>x.name.localeCompare(y.name)).map(f=>'<option value="'+safe(f.id)+'"'+(f.id===song.folderId?' selected':'')+'>'+safe(f.name)+'</option>').join('');
+    q('[data-name]').textContent=folderName();
+    q('[data-folder-sum]').textContent=song.takes.length+' kept take'+(song.takes.length===1?'':'s')+' · '+song.regions.length+' section'+(song.regions.length===1?'':'s')+' · track: '+song.name;
+  }
+  const unkeptWarning=()=>recent.length?' The '+recent.length+' unkept pass'+(recent.length>1?'es':'')+' in Recent will be dropped.':'';
+  async function newFolder(file){
+    const typed=q('[data-folder-name]').value.trim();
+    if(recent.length&&!confirm('Start a new folder?'+unkeptWarning()))return;
+    await flushSave();resetSessionState();
+    const s=blankSong();s.folderId=UID();s.folderName=(typed||(file?file.name.replace(/\.[^.]+$/,''):'Song '+(folders.list.length+1))).slice(0,80);
+    await openSong(s);if(file)await loadTrack(file);await flushSave();renderFolders();q('[data-folder-name]').value='';
+    status('Folder "'+folderName()+'" is ready'+(file?' with '+file.name:' with the practice loop. Import your song below')+'.');
+  }
+  async function switchFolder(id){
+    if(id===song.folderId)return;
+    if(recent.length&&!confirm('Open another folder?'+unkeptWarning())){renderFolders();return;}
+    await flushSave();const s=await store('get','song:'+id);if(!s){renderFolders();throw Error('That folder could not be read on this device.');}
+    resetSessionState();await openSong(s);await flushSave();status('Opened "'+folderName()+'".');
+  }
+  async function deleteAudio(ids){for(const id of ids){await queueWrite(()=>store('delete','audio:'+id)).catch(()=>{});await queueWrite(()=>store('delete','live:'+id)).catch(()=>{});}}
+  async function clearFolder(){
+    const n=song.takes.length;
+    if(!confirm('Remove all '+n+' kept take'+(n===1?'':'s')+' from "'+folderName()+'"? Sections and the guitar track stay. This cannot be undone.'))return;
+    const ids=song.takes.map(t=>t.id);stop();stopAudition();
+    song.takes=[];delete song.lastSaved;for(const r of song.regions)delete r.pick;
+    recent=[];focused='';latestPerformance='';reviewChoice='';renders.clear();originalAudio.clear();takeHistory.undo.length=0;
+    await flushSave();await deleteAudio(ids);renderTakes();renderFolders();status('Cleared the takes in "'+folderName()+'".');
+  }
+  async function deleteFolder(){
+    if(!confirm('Delete the folder "'+folderName()+'" with its '+song.takes.length+' takes and sections? This cannot be undone.'))return;
+    const gone=song,ids=gone.takes.map(t=>t.id);resetSessionState();
+    folders.list=folders.list.filter(f=>f.id!==gone.folderId);
+    await deleteAudio(ids);await queueWrite(()=>store('delete','song:'+gone.folderId)).catch(()=>{});
+    if(gone.sourceKey!=='demo'){let shared=false;for(const f of folders.list){const o=await store('get','song:'+f.id).catch(()=>null);if(o?.sourceKey===gone.sourceKey)shared=true;}
+      if(!shared){await queueWrite(()=>store('delete','source:'+gone.sourceKey)).catch(()=>{});storedSources.delete(gone.sourceKey);}}
+    const next=folders.list.slice().sort((x,y)=>y.updated-x.updated)[0];
+    const s=next?await store('get','song:'+next.id).catch(()=>null):null;
+    if(s)await openSong(s);else{const b=blankSong();b.folderId=UID();b.folderName='Song 1';await openSong(b);}
+    await flushSave();status('Deleted "'+(gone.folderName||gone.name)+'". Now in "'+folderName()+'".');
+  }
+  async function eraseEverything(){
+    if(!confirm('Erase every folder, take, section and imported track on this device and start a new project? Saved voices and sound settings stay. Download a project backup first if you want to keep anything.'))return;
+    stop();stopAudition();clearTimeout(saveTimer);storageReady=false;await pendingBackup;
+    await new Promise(resolve=>{const r=indexedDB.deleteDatabase('phase-salvage-tape-v1');r.onsuccess=r.onerror=r.onblocked=()=>resolve();});
+    status('Erased. Starting a fresh project…');setTimeout(()=>location.reload(),400);
   }
   function quickKeep(){
     if(decision)return passAction('keep');
@@ -666,6 +834,7 @@ export function setupRecorder(root,api){
     const previous=q('[data-donor]').value,donors=all.filter(t=>t.id!==focused);
     q('[data-donor]').innerHTML=donors.length?donors.map(t=>'<option value="'+safe(t.id)+'">'+name(t)+'</option>').join(''):'<option value="">Need a second pass</option>';
     if(donors.some(t=>t.id===previous))q('[data-donor]').value=previous;
+    renderSections();renderFolders();
     q('[data-focused]').textContent=current()?current().name+' · '+fmt(current().duration)+' s · '+(current().patch.name||'Custom voice')+(current().unassignedAutomation?.length?' · '+current().unassignedAutomation.length+' unassigned motion events':''):'Recent holds the last 12 passes. Keep saves the performance and its synth audio.';
     renderNotes();
   }
@@ -734,23 +903,24 @@ export function setupRecorder(root,api){
     const lives=Object.entries(data.live||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     const audios=Object.entries(data.audio||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     if(token!==gen)return;clearDecision();stop();stopAudition();await pendingBackup;if(token!==gen)return;
-    song=data.song;song.duration=buffer.duration;backingBlob=blob;inputBuffer=buffer;trackLength=buffer.duration;zoomStart=0;zoomEnd=trackLength;overview=peaks(buffer);resetAnalysis();matchA=matchB=null;
+    await flushSave().catch(()=>{});
+    song=data.song;song.folderId=UID();song.folderName=(data.song.folderName||data.song.name||'Restored project').slice(0,80);ensureSectionIds();song.duration=buffer.duration;backingBlob=blob;inputBuffer=buffer;trackLength=buffer.duration;zoomStart=0;zoomEnd=trackLength;overview=peaks(buffer);resetAnalysis();matchA=matchB=null;
     recent=[];focused='';latestPerformance='';reviewChoice='';renders.clear();originalAudio.clear();
     if(blob){await store('put','source:'+song.sourceKey,blob);storedSources.add(song.sourceKey);}
     livePassAudio.clear();for(const [id,ba] of lives){livePassAudio.set(id,Promise.resolve(ba));await store('put','live:'+id,ba);}
     for(const [id,ba] of audios){originalAudio.set(id,ba);await store('put','audio:'+id,ba);}
-    if(data.voice)api.setPatch(data.voice);api.restoreSettings?.(data.settings);api.setTempo?.(song.bpm);renderTakes();refreshInputs();draw();scheduleSave();status('Project restored.');
+    if(data.voice)api.setPatch(data.voice);api.restoreSettings?.(data.settings);api.setTempo?.(song.bpm);renderTakes();refreshInputs();draw();scheduleSave();renderFolders();status('Project restored as the folder "'+folderName()+'".');
   }
   async function loadTrack(file){
     const token=++gen;await openAudio();status('Decoding '+file.name+'…');
     const b=await ctx.decodeAudioData(await file.arrayBuffer());if(token!==gen)return;
     clearDecision();stop();stopAudition();inputBuffer=b;trackLength=b.duration;overview=peaks(b);backingBlob=file;
     song.name=file.name;song.sourceKey=UID();song.duration=trackLength;song.regions=[];song.downbeat=0;zoomStart=0;zoomEnd=trackLength;resetAnalysis();
-    setRegion(0,Math.min(trackLength,60/song.bpm*song.meter));
+    setRegion(0,trackLength);
     const key=song.sourceKey;
     try{
       await store('put','source:'+key,file);storedSources.add(key);
-      if(token===gen){scheduleSave();status('Imported '+file.name+' on this device.');}
+      if(token===gen){scheduleSave();status('Imported '+file.name+'. The loop is the whole track ('+fmt(trackLength)+' s); narrow A–B or use Sections to practise a part.');}
     }catch{
       if(token===gen)status('Backing loaded in this session. Keep take can retry device storage.');
     }
@@ -857,51 +1027,71 @@ export function setupRecorder(root,api){
   const row=(...x)=>'<div class="tape-row">'+x.join(' ')+'</div>';
   const number=(key,label,step,min,max)=>'<label>'+label+' <input type="number" data-set="'+key+'" step="'+step+'" min="'+min+'" max="'+max+'"></label>';
   const section=(name,parts,open=false)=>'<details '+(open?'open':'')+'><summary>'+name+'</summary>'+parts.join('')+'</details>';
+  const cat=(id,name,parts,open=false)=>'<details data-cat="'+id+'" '+(open?'open':'')+'><summary>'+name+'</summary>'+parts.join('')+'</details>';
+  const audioTypes='audio/*,.wav,.mp3,.m4a,.aiff,.flac';
   root.innerHTML='<div class="tape-panel"><header><h2>Loop deck</h2><strong data-name></strong> <output data-clock>STOP</output></header>'+
-    row(btn('play','▶ Loop'),btn('rec','● Record takes'),btn('stop','■ Stop'),btn('keep','★ Keep take'),btn('prev','★ Keep previous take'),btn('take-undo','↶ Undo take change'))+
-    '<p class="tape-explain">Each trip from A to B is one take. ★ Keep take saves the whole trip you are playing when the loop reaches B; just after A it keeps the take you just finished. Unkept takes wait in Recent (last 12).</p>'+
-    '<label>Import audio <input type="file" accept="audio/*,.wav,.mp3,.m4a,.aiff,.flac" data-track></label>'+
-    section('Analyze & fit',[
-      row(btn('analyze-track','Analyze track'),btn('analyze-loop','Analyze loop')),
-      '<div data-results>Analyze a recording to estimate its pulse, key and bass settings.</div>',
-      '<div data-fit-tools hidden>'+row('<label><input data-lock="0" type="checkbox"> Lock A</label>','<label><input data-lock="1" type="checkbox"> Lock B</label>',btn('fit','Fit'),btn('explore','Explore'))+
-      '<p data-fit-name></p><div data-tweaks></div>'+row(btn('original','Hear original'),btn('fitted','Hear fitted'),btn('stop','Stop comparison'),btn('load-fit','Load fitted in Lab'))+'</div>'],true)+
-    '<canvas width="960" height="80" data-wave aria-label="Loop start and end handles; use the numeric inputs below for keyboard access"></canvas>'+
-    '<small data-view></small>'+row(btn('zoom','Zoom to loop'),btn('all','Full track'),btn('listen','Show waveform'),btn('set-a','Set A here'),btn('set-b','Set B here'))+
-    section('Guitar track & loop',[
-      row(number('a','A · seconds','.001',0,86400),number('b','B · seconds','.001',0,86400),
-      '<label>Snap <select data-set="snap"><option value="free">Free</option><option value="beat">Beat</option><option value="bar">Bar</option></select></label>'),
+    row(btn('play','▶ Loop'),btn('rec','● Rec'),btn('stop','■ Stop'),btn('keep','★ Keep'),btn('take-undo','↶ Undo'))+
+    '<p class="tape-explain" data-take-len></p>'+
+    '<canvas width="960" height="80" data-wave aria-label="Loop start and end handles; use the numeric inputs in Loop & recording setup for keyboard access"></canvas>'+
+    '<div class="tape-map" data-map aria-label="Sections along the song. Tap one to loop it."></div>'+
+    '<p data-feedback role="status"></p>'+
+    cat('folder','Song folder <small data-folder-sum></small>',[
+      '<p>A folder holds one song: its guitar track, its sections and every take you keep.</p>',
+      row('<label>Open <select data-folders aria-label="Song folders"></select></label>'),
+      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
+      '<label>New folder from a song file <input type="file" accept="'+audioTypes+'" data-new-track></label>',
+      '<label>Replace this folder’s guitar track <input type="file" accept="'+audioTypes+'" data-track></label>',
+      row(btn('folder-clear','Clear this folder’s takes','class="tape-danger"'),btn('folder-delete','Delete this folder','class="tape-danger"')),
+      row(btn('backup','Download this folder as a project'),'<label>Restore a project (opens as a new folder) <input type="file" accept=".json" data-backup></label>'),
+      row(btn('erase-all','Erase everything and start fresh','class="tape-danger"'))])+
+    cat('sections','Sections &amp; whole song <small data-song-sum></small>',[
+      '<p>A section is one part of the song you practise. Keep a take and it files itself under its section. The first take you keep there becomes the section’s take. Change it in the list.</p>',
+      row(btn('sec-prev','◂ Previous section'),btn('sec-next','Next section ▸'),btn('sec-whole','Whole track')),
       row('<label>From bar <input data-bar-from type="number" min="1" step="1" value="1"></label>',
         '<label>Through bar <input data-bar-through type="number" min="1" step="1" value="1"></label>',btn('loop-bars','Loop bars')),
+      row('<input data-region-name placeholder="Section name" aria-label="Section name" maxlength="100">',btn('region','Save loop as section'),btn('sec-rename','Rename this section')),
+      '<div class="tape-secs" data-sections></div>',
+      row('<label><input type="checkbox" data-set="leadIn"> Lead in: before each recording, play the previous section with its take</label>'),
+      row(btn('song-play','▶ Song with my takes'),btn('song-lead','▶ From the previous section'),btn('stop','■ Stop')),
+      row(btn('song-wav','Export the whole bass part (WAV)'))],true)+
+    cat('setup','Loop &amp; recording setup',[
+      row(number('a','A · seconds','.001',0,86400),number('b','B · seconds','.001',0,86400),
+      '<label>Snap <select data-set="snap"><option value="free">Free</option><option value="beat">Beat</option><option value="bar">Bar</option></select></label>'),
+      '<small data-view></small>'+row(btn('zoom','Zoom to loop'),btn('all','Full track'),btn('listen','Show waveform'),btn('set-a','Set A here'),btn('set-b','Set B here')),
       row(number('bpm','BPM','.01',30,300),number('meter','Beats/bar',1,1,12),number('downbeat','Bar 1 starts (s)','.001',0,86400)),
       row('<label><input data-set="countIn" type="checkbox" checked> First count-in</label>','<label><input data-set="breather" type="checkbox"> Bar between passes</label>'),
       row(btn('loop-undo','↶ Undo A–B'),btn('loop-redo','↷ Redo A–B')),
       '<label>Guitar monitor <input type="range" min="0" max="1" step=".01" value=".65" data-backing-gain></label>',
-      row('<input data-region-name placeholder="Loop name" aria-label="Loop name">',btn('region','Save region'),'<select data-regions aria-label="Saved loops"></select>')],true)+
-    section('Passes & versions',[
-      row('<select aria-label="Takes" data-takes></select>',btn('keep-select','Save selected'),btn('hear','Hear with guitar'),btn('solo','Hear solo'),btn('stop','Stop')),
+      '<p>For one take with a Keep or Retake choice, open <b>Play → Take mode</b>.</p>'])+
+    cat('takes','Takes',[
+      '<p class="tape-explain">While recording, ★ Keep saves the whole take you are playing when the loop reaches B. Just after A, it keeps the take you just finished. Takes you don’t keep wait in Recent (the last 12).</p>',
+      row('<select aria-label="Takes" data-takes></select>',btn('keep-select','Keep selected'),btn('prev','★ Keep previous take')),
       '<p data-focused></p>',
+      row(btn('hear','Hear with guitar'),btn('solo','Hear solo'),btn('stop','Stop')),
       row('<input data-take-name placeholder="Take name" aria-label="Take name">',btn('rename','Rename'),btn('remove-take','Remove take'),btn('take-undo','↶ Undo')),
-      row(btn('recall','Recall sound'),btn('voice-version','New version with live sound'),btn('automation','Record FX pass')),
-      row(btn('aa','Set compare A'),btn('ab','Set compare B'),btn('hear-a','Hear A'),btn('hear-b','Hear B')),
-      row(btn('wav-loop','Export exact loop WAV'),btn('wav-stem','Export Ardour stem WAV')),row(btn('hear-live','Hear live original'),btn('wav-live','Export live original WAV'))],true)+
-    section('Edit a note',[
-      '<p>Times are seconds from the start of the take. Every edit makes a new version.</p>',
+      row(btn('recall','Recall sound'),btn('aa','Set compare A'),btn('ab','Set compare B'),btn('hear-a','Hear A'),btn('hear-b','Hear B')),
+      row(btn('wav-loop','Export exact loop WAV'),btn('wav-stem','Export Ardour stem WAV')),row(btn('hear-live','Hear live original'),btn('wav-live','Export live original WAV'))])+
+    cat('edit','Edit &amp; fix a take',[
+      '<p>Every change makes a new version of the take selected in Takes. Times are seconds from the start of the take.</p>',
       '<select data-notes aria-label="Recorded notes"></select>',
       row('<label>Start <input data-note-start type="number" min="0" step=".01"></label>',
       '<label>Length <input data-note-length type="number" min=".01" step=".01"></label>',
       '<label>MIDI pitch <input data-note-pitch type="number" min="0" max="127"></label>'),
       row('<label><input type="checkbox" data-note-ghost> Ghost</label>','<label><input type="checkbox" data-note-accent> Accent</label>',btn('edit','Save edited version'),btn('remove-note','Remove note in new version')),
-      row('<label>Sixteenth timing <input type="range" min="0" max="1" step=".05" value=".5" data-quant></label>',btn('quantize','Keep timing variation'))])+
-    section('Borrow a phrase',[
-      '<p>Choose the source take. The selected take above receives the phrase as a new version.</p>',
+      row('<label>Sixteenth timing <input type="range" min="0" max="1" step=".05" value=".5" data-quant></label>',btn('quantize','Keep timing variation')),
+      '<p><b>Borrow a phrase</b> from another take into the selected one.</p>',
       row('<select data-donor aria-label="Phrase source"></select>','<label>From (s) <input type="number" step=".01" min="0" value="0" data-ca></label>',
       '<label>Through (s) <input type="number" step=".01" min="0" value="1" data-cb></label>'),
-      row('<label><input type="checkbox" data-comp-sound> Use source sound & pedal moves</label>',btn('comp','Keep comp'),btn('punch','Punch this range'))])+
-    section('Portable project',[
-      '<p>Downloads contain your guitar track, kept takes, sound settings and rendered bass. Recent passes must be kept first.</p>',
-      row(btn('backup','Download project'),'<label>Restore project <input type="file" accept=".json" data-backup></label>')])+
-    '<p data-feedback role="status"></p></div>';
+      row('<label><input type="checkbox" data-comp-sound> Use source sound & pedal moves</label>',btn('comp','Keep comp'),btn('punch','Punch this range')),
+      row(btn('voice-version','New version with live sound'),btn('automation','Record FX pass'))])+
+    cat('analyze','Analyze &amp; fit',[
+      row(btn('analyze-track','Analyze track'),btn('analyze-loop','Analyze loop')),
+      '<div data-results>Analyze a recording to estimate its pulse, key and bass settings.</div>',
+      '<div data-fit-tools hidden>'+row('<label><input data-lock="0" type="checkbox"> Lock A</label>','<label><input data-lock="1" type="checkbox"> Lock B</label>',btn('fit','Fit'),btn('explore','Explore'))+
+      '<p data-fit-name></p><div data-tweaks></div>'+row(btn('original','Hear original'),btn('fitted','Hear fitted'),btn('stop','Stop comparison'),btn('load-fit','Load fitted in Lab'))+'</div>'])+
+    '</div>';
+  // Only one category open at a time keeps the panel short.
+  root.addEventListener('toggle',e=>{const d=e.target;if(d.matches?.('details[data-cat]')&&d.open)root.querySelectorAll('details[data-cat]').forEach(o=>{if(o!==d)o.open=false;});},true);
   // These percentages share their slider's native scale while accepting typed values.
   function percentControl(range,label){
     const field=numberField({label:label+' percent',min:0,max:100,step:+range.step*100,
@@ -929,12 +1119,16 @@ export function setupRecorder(root,api){
   refreshInputs();renderTakes();draw();
   root.addEventListener('change',async ev=>{const el=ev.target;
     try{
-      if(el.matches('[data-track]')&&el.files[0]){await loadTrack(el.files[0]);el.value='';}
+      if(el.matches('[data-track]')&&el.files[0]){await loadTrack(el.files[0]);el.value='';renderFolders();}
+      if(el.matches('[data-new-track]')&&el.files[0]){const f=el.files[0];el.value='';await newFolder(f);}
+      if(el.matches('[data-folders]')&&el.value)await switchFolder(el.value);
+      if(el.matches('[data-sec-pick]')){const r=song.regions.find(x=>x.id===el.dataset.secPick);if(r){if(el.value)r.pick=el.value;else delete r.pick;scheduleSave();renderSections();status(el.value?(getTake(el.value)?.name||'Take')+' is now the take for '+r.name+'.':r.name+' has no chosen take.');}}
       if(el.matches('[data-backup]')&&el.files[0]){await restoreProject(el.files[0]);el.value='';}
       if(el.matches('[data-set]')){
         const k=el.dataset.set;
         if(k==='a'||k==='b')await setPlayRegion(k==='a'?grid(+el.value):song.a,k==='b'?grid(+el.value):song.b);
         else if(k==='countIn')setCountMode(el.checked?(song.countPlayback?'both':'record'):'off');
+        else if(k==='leadIn'){song.leadIn=el.checked;scheduleSave();status(el.checked?'Lead-in on: each recording starts at the previous section, with its take playing.':'Lead-in off.');}
         else{if(session)stop();
           if(k==='breather')song[k]=el.checked;
           else if(k==='snap')song.snap=el.value;
@@ -942,7 +1136,6 @@ export function setupRecorder(root,api){
           api.setTempo?.(song.bpm);refreshInputs();draw();scheduleSave();}
       }
       if(el.matches('[data-lock]')&&fit)fitPanel(fit.explore,fit.recipe);
-      if(el.matches('[data-regions]')&&el.value!==''){const r=song.regions[+el.value];await setPlayRegion(r.a,r.b);}
       if(el.matches('[data-takes]')){await configureReview(el.value,repeatTake,reviewWithGuitar);}
       if(el.matches('[data-notes]')){selectedNote=+el.value;renderNotes();}
     }catch(e){status(e.message);}
@@ -981,7 +1174,19 @@ export function setupRecorder(root,api){
           status('Estimated grid applied. Adjust BPM, Beats/bar or Bar 1 starts by ear.');break;}
         case 'all':zoomStart=0;zoomEnd=trackLength;refreshInputs();draw();break;
         case 'zoom':{const d=song.b-song.a;zoomStart=clamp(song.a-d*.15,0,trackLength);zoomEnd=clamp(song.b+d*.15,0,trackLength);refreshInputs();draw();break;}
-        case 'region':song.regions.push({a:song.a,b:song.b,name:(q('[data-region-name]').value.trim()||'Loop '+(song.regions.length+1)).slice(0,100)});refreshInputs();scheduleSave();break;
+        case 'region':{const nm=q('[data-region-name]').value.trim(),r=ensureSection(song.a,song.b,nm);if(nm)r.name=nm.slice(0,100);q('[data-region-name]').value='';refreshInputs();scheduleSave();status('Saved '+r.name+' as a section.');break;}
+        case 'sec-rename':{const nm=q('[data-region-name]').value.trim(),r=currentSection();if(!r)throw Error('Loop a section first (tap one in the list or the strip).');if(!nm)throw Error('Type the new name first.');r.name=nm.slice(0,100);q('[data-region-name]').value='';renderSections();refreshInputs();scheduleSave();break;}
+        case 'sec-go':{const r=song.regions.find(x=>x.id===el.dataset.sec);if(r)await goSection(r);break;}
+        case 'sec-del':{const r=song.regions.find(x=>x.id===el.dataset.sec);if(r&&confirm('Forget the section "'+r.name+'"? Its takes stay in Takes.')){song.regions=song.regions.filter(x=>x!==r);scheduleSave();renderSections();}break;}
+        case 'sec-prev':case 'sec-next':await stepSection(op==='sec-next'?1:-1);break;
+        case 'sec-whole':await ready();await setPlayRegion(0,trackLength);status('The loop is the whole track: '+fmt(trackLength)+' s.');break;
+        case 'song-play':case 'song-lead':await playAssembled(op==='song-lead');break;
+        case 'song-wav':await exportSong();break;
+        case 'folder-new':await newFolder(null);break;
+        case 'folder-rename':{const nm=q('[data-folder-name]').value.trim();if(!nm)throw Error('Type the new folder name first.');song.folderName=nm.slice(0,80);q('[data-folder-name]').value='';scheduleSave();renderFolders();status('Renamed this folder "'+song.folderName+'".');break;}
+        case 'folder-clear':await clearFolder();break;
+        case 'folder-delete':await deleteFolder();break;
+        case 'erase-all':await eraseEverything();break;
         case 'hear':case 'solo':await audition(current(),null,op==='hear');break;
         case 'rename':{const t=current(),nm=q('[data-take-name]').value.trim();if(t&&nm){t.name=nm.slice(0,100);renderTakes();scheduleSave();}break;}
         case 'recall':if(current())api.setPatch(clone(current().patch));break;
@@ -1061,9 +1266,12 @@ export function setupRecorder(root,api){
     if(armed&&latestPerformance!==previous&&justPlayed?.id===latestPerformance&&justPlayed.name.endsWith('partial'))keep(justPlayed);
   });
   const restored=(async()=>{try{
+    folders=await store('get','folders').catch(()=>null)||{list:[],active:''};if(!Array.isArray(folders.list))folders={list:[],active:''};
     const s=await store('get','song');if(s?.takes&&s.regions){song=s;trackLength=Math.max(Number.isFinite(song.duration)?song.duration:song.b,.025);zoomEnd=trackLength;
       if(song.sourceKey!=='demo'){inputBuffer=null;overview=[];backingBlob=await store('get','source:'+song.sourceKey);if(backingBlob)storedSources.add(song.sourceKey);}else{trackLength=inputBuffer?.duration||trackLength;zoomEnd=trackLength;}
-      focused=song.lastSaved||song.takes.at(-1)?.id||'';refreshInputs();renderTakes();draw();}
+      focused=song.lastSaved||song.takes.at(-1)?.id||'';}
+    ensureSectionIds();const isNew=!song.folderId;syncFolderIndex();refreshInputs();renderTakes();draw();
+    storageReady=true;if(isNew)await flushSave();
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=true;api.setTempo?.(song.bpm);decisionChanged();}})();
   return {event,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>inputBuffer,prepareTrack:ready,snapTime:grid,
     setPlayRegion,quickRecord:()=>start(true),quickPlay:()=>start(false),trackInfo:()=>({...state(),duration:trackLength}),

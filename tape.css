@@ -18,3 +18,26 @@
 .tape-panel [data-results] p{margin:.65rem 0 .35rem}
 .tape-percent {display:inline-flex;align-items:center;gap:.2rem;font:12px var(--mono);color:var(--muted);}
 .tape-percent input[type=number] {width:4.5em;}
+/* Takes is grouped into categories; one opens at a time. */
+.tape-panel details[data-cat]>summary{font-size:1rem}
+.tape-panel details[data-cat]>summary small{font:400 12px var(--mono);color:var(--muted);margin-left:.5rem}
+.tape-panel [data-take-len]{margin:0;color:#cfe0d6;font-size:.92rem}
+.tape-panel [data-take-len] b{color:#ffcf98;font-weight:600}
+.tape-panel [data-feedback]{margin:0;min-height:1.3em;color:#ffe4a3;font-size:.9rem}
+/* Song map: sections along the track, the current loop as a bracket. */
+.tape-map{position:relative;height:34px;border:1px solid #4a6660;border-radius:4px;background:#0b1819;overflow:hidden}
+.tape-map button{position:absolute;top:3px;bottom:3px;min-width:6px;min-height:0;padding:0 3px;border-radius:3px;border:1px solid #5d7f76;background:#1d3533;color:#cfe6da;font:11px var(--mono);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;box-shadow:none}
+.tape-map button.picked{background:#2f6b58;border-color:#8fe0bd;color:#f2fff8}
+.tape-map button.current{outline:2px solid #ffc060;outline-offset:-1px}
+.tape-map i{position:absolute;top:0;bottom:0;border-left:2px solid #ffc060;border-right:2px solid #ffc060;background:#ffc06014;pointer-events:none}
+.tape-secs{display:grid;gap:.4rem}
+.tape-sec{display:grid;grid-template-columns:minmax(0,1.2fr) auto minmax(0,1.4fr) auto;gap:.45rem;align-items:center;padding:.35rem .45rem;border:1px solid #39524d;border-radius:4px}
+.tape-sec.current{border-color:#ebc183;background:#1d2a20}
+.tape-sec>button:first-child{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tape-sec small{font:12px var(--mono);color:var(--muted)}
+.tape-sec select{width:100%;max-width:none}
+@media (max-width:520px){.tape-sec{grid-template-columns:minmax(0,1fr) auto}.tape-sec select{grid-column:1/2}.tape-sec small{grid-column:2/3;grid-row:1}}
+.tape-panel label{flex-wrap:wrap;max-width:100%}
+.tape-panel input[type=file]{max-width:100%;min-width:0}
+.tape-panel input[type=text],.tape-panel input:not([type]){background:#0b1718;color:#e2ede4;border:1px solid #4d6862;border-radius:4px;padding:.4em .55em;min-height:36px}
+.tape-panel .tape-danger{border-color:#8a4a40;color:#ffd0c6}
