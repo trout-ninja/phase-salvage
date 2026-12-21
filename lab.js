@@ -459,7 +459,7 @@ export function setupLab(root, api) {
     undo.dataset.history='undo';redo.dataset.history='redo';undo.classList.add('vl-history');redo.classList.add('vl-history');
     undo.setAttribute('aria-label','Undo last sound change');redo.setAttribute('aria-label','Redo sound change');
     undo.disabled=!api.canUndo?.();redo.disabled=!api.canRedo?.();tabs.append(undo,redo);
-    element.replaceChildren(bank(),tabs,store.tab==='Voices'?voicePage():store.tab==='Pedals'?pedalsPage():benchPage());
+    element.replaceChildren(...(api.labExtras?[api.labExtras]:[]),bank(),tabs,store.tab==='Voices'?voicePage():store.tab==='Pedals'?pedalsPage():benchPage());
     if(store.tab==='Bench')drawScope();
     viewKey=JSON.stringify(api.getPatch());
   }

@@ -185,6 +185,7 @@ export function setupLearn(root, api){
     if(study&&studyVariant){
       if(study.method==='Rhythmic echo')p.layers[0].pedals=p.layers[0].pedals.filter(fx=>fx.type!=='delay');
       if(study.method==='Filter movement')p.layers[0].cutoff=3200;
+      if(study.method==='Unison weight'){p.layers[0].unison=1;p.layers[0].subMix=0;}
     }
     if(lesson.id==='build-layers'&&!study&&soloMode!=='all')p.layers[soloMode==='a'?1:0].enabled=false;
     return p;
@@ -476,7 +477,8 @@ export function setupLearn(root, api){
     const found=studies.filter(s=>selectedFilter==='All'||(browseBy==='genre'?s.genre.split(' / '):[s.method]).includes(selectedFilter));if(!found.includes(study))study=found[0];
     const picker=select(found.map((s,i)=>[i,s.artist+' · '+s.title]),i=>{resetSelection();study=found[Number(i)];renderStudies()});picker.value=found.indexOf(study);picker.setAttribute('aria-label','Artist and method');
     nav.append(by,filters,picker);shell.append(nav);
-    const card=element('section',undefined,'learn-card');card.append(element('h2',study.title),element('p',study.artist+' · '+study.genre));
+    const card=element('section',undefined,'learn-card');card.append(element('h2',study.title),element('p',study.artist+' · '+study.genre+' · '+study.method));
+    if(study.bio){const bio=element('p',undefined,'study-bio');bio.append(element('strong',(study.wizard?'Synth wizard':'Legend')+' · '+study.artist+'. '),document.createTextNode(study.bio));card.append(bio);}
     const voiceGroup=element('div',undefined,'study-voice');
     const voiceLabel=element('p','Factory voice · ');
     voiceLabel.append(element('strong',study.voice));

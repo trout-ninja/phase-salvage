@@ -1,0 +1,63 @@
+/* Salvage character: thicker weathered bezel, panes of dusty glass, and the sideways hint. */
+
+/* Twice the bezel. Sideways on a phone it is a little under twice, so the pads keep most of their height. */
+main.console { --rim: clamp(36px, 5vw, 76px); }
+@media (max-width: 980px) { main.console { --rim: clamp(26px, 4vw, 44px); } }
+@media (orientation: portrait) and (max-width: 740px) { main.console { --rim: clamp(18px, 5vw, 32px); } }
+@media (orientation: landscape) and (max-height: 590px) { main.console { --rim: clamp(18px, 5vh, 28px); } }
+
+/* The old speckle layer is replaced by the panes below. */
+.salvage-on .glass::after { display: none; }
+
+.salvage-pane {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 9; border-radius: inherit;
+}
+.salvage-pane.hidden { display: none; }
+.salvage-pane.enter { animation: salvage-pane-in .55s cubic-bezier(.2, .75, .25, 1) both; }
+.salvage-pane.leave { animation: salvage-pane-out .5s ease-in both; }
+@keyframes salvage-pane-in { from { opacity: 0; transform: translateX(8%) scale(1.012); } to { opacity: 1; transform: none; } }
+@keyframes salvage-pane-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(-6%) scale(.995); } }
+
+/* A glint of light crosses the new pane as it slides in. Learn gets a brighter one. */
+.salvage-glint {
+  position: absolute; inset: 0; pointer-events: none; z-index: 10; opacity: 0;
+  background: linear-gradient(105deg, transparent 36%, rgba(225, 245, 255, .09) 45%, rgba(255, 255, 255, .17) 50%, rgba(225, 245, 255, .07) 55%, transparent 64%);
+  background-size: 260% 100%; background-position: 125% 0;
+}
+.salvage-glint.run { animation: salvage-glint .65s ease-out; }
+.salvage-glint.run.strong {
+  animation: salvage-glint .8s ease-out;
+  background: linear-gradient(105deg, transparent 32%, rgba(255, 236, 200, .12) 42%, rgba(255, 255, 250, .28) 50%, rgba(255, 236, 200, .1) 58%, transparent 68%);
+  background-size: 260% 100%;
+}
+@keyframes salvage-glint { 0% { opacity: 0; background-position: 125% 0; } 18% { opacity: 1; } 100% { opacity: 0; background-position: -25% 0; } }
+
+/* Rust, dried paint and dust on the metal bezel. */
+.salvage-frame { position: absolute; pointer-events: none; z-index: 20; }
+
+/* Portrait Play: a reminder that sideways is the full instrument. */
+.chrome { position: relative; }
+.rotate-hint { display: none; }
+@media (orientation: portrait) and (max-width: 740px) {
+  .chrome .brand { font-size: 16px; } .chrome .brand::before { flex-basis: 30px; height: 20px; }
+}
+@media (orientation: portrait) {
+  body[data-view=play] .rotate-hint {
+    display: flex; align-items: center; gap: 6px;
+    position: absolute; top: 6px; right: 8px;
+    font: 600 8.5px/1.15 var(--mono); color: #d8c99b; letter-spacing: .02em; text-transform: uppercase;
+    padding: 3px 7px 3px 5px; border: 1px dashed #8d8160; border-radius: 4px; background: #121c1bcc;
+  }
+  .rotate-hint b { display: block; color: #a8e9cc; font-weight: 600; }
+  .rotate-phone {
+    width: 10px; height: 16px; border: 1.5px solid #d8c99b; border-radius: 2.5px; position: relative; flex: 0 0 auto;
+    animation: salvage-rotate 5s ease-in-out infinite;
+  }
+  .rotate-phone::after { content: ""; position: absolute; left: 50%; bottom: 1px; width: 2px; height: 2px; margin-left: -1px; border-radius: 50%; background: #d8c99b; }
+}
+@keyframes salvage-rotate { 0%, 55% { transform: rotate(0); } 70%, 92% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .salvage-pane.enter, .salvage-pane.leave, .salvage-glint.run, .rotate-phone { animation: none !important; }
+}

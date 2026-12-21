@@ -93,7 +93,19 @@ const factoryVoices = [
     sustain:.20, release:.042, cutoff:680, resonance:2.1, envAmount:1.9, filterDecay:.085, legato:false,
     pedals:[{type:'delay', id:'disco-eighth-echo', enabled:true, time:.3, sync:.5, feedback:0, mix:.55, mode:0}]},
   {family:studies, name:'Phuture · Acid Sweep', waveform:'square', level:.56, attack:.002, decay:.19,
-    sustain:.46, release:.07, cutoff:650, resonance:7, envAmount:2, filterDecay:.16, glide:.072, glideMode:'legato'}
+    sustain:.46, release:.07, cutoff:650, resonance:7, envAmount:2, filterDecay:.16, glide:.072, glideMode:'legato'},
+  {family:studies, name:'Worrell · Stacked Moogs', waveform:'sawtooth', level:.6, attack:.004, decay:.32,
+    sustain:.62, release:.1, cutoff:880, resonance:2.2, envAmount:1.6, filterDecay:.22, unison:3, detune:9, spread:.2,
+    subMix:.2, glide:.05, glideMode:'legato'},
+  {family:studies, name:'Kashif · Round Minimoog', waveform:'sawtooth', level:.66, attack:.003, decay:.36,
+    sustain:.55, release:.12, cutoff:520, resonance:1.4, envAmount:1.1, filterDecay:.2, subMix:.25, legato:false},
+  {family:studies, name:'Eaves · Prophet Thunder', waveform:'sawtooth', level:.6, attack:.002, decay:.22,
+    sustain:.4, release:.07, cutoff:700, resonance:1.8, envAmount:2.2, filterDecay:.14, unison:2, detune:6, spread:.15,
+    subMix:.3, legato:false},
+  {family:studies, name:'TONTO · Bass Under Clav', waveform:'triangle', level:.8, attack:.004, decay:.25,
+    sustain:.45, release:.08, cutoff:700, resonance:1.3, envAmount:1, filterDecay:.16, fm:.15, subMix:.15, legato:false},
+  {family:studies, name:'Matsutake · MC-8 Pulse', waveform:'square', level:.55, attack:.001, decay:.09,
+    sustain:.25, release:.03, cutoff:1200, resonance:2.5, envAmount:1.6, filterDecay:.06, legato:false}
 ];
 const familyByName = new Map(factoryVoices.map(voice => [voice.name, voice.family]));
 export const voiceFamily = name => familyByName.get(name);

@@ -30,3 +30,5 @@
 .academy-door a{display:block;text-decoration:none;color:#b5e3c7;padding:10px 12px;border:1px solid #6a8a62;border-radius:5px;background:linear-gradient(#1b3130,#132322)}
 .academy-door a strong{display:block;color:var(--amber);font:400 15px var(--display);letter-spacing:.04em}
 .academy-door a span{display:block;color:#b0bfb3;font-size:.82rem;margin-top:2px}
+.learn-card .study-bio{border-left:3px solid #f0b35a;padding:4px 0 4px 10px;background:#0f2a2d;color:#e8dcc0}
+.learn-card .study-bio strong{color:#ffd79a}
