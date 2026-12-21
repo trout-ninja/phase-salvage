@@ -2,6 +2,7 @@ import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
 import { setupExpression } from './expression.js';
 import { setupStrikeControls } from './strike-controls.js';
 import { setupPadRange } from './pad-range.js';
+import { setupSavedKeys } from './saved-keys.js';
 import {savedVoices, saveVoiceDialog} from './voice-storage.js';
 import { voiceOptions } from './voice-menu.js';
 import { setupBassMonitor } from './bass-monitor.js';
@@ -25,8 +26,8 @@ const read = (id, fallback) => {
   catch { return fallback; }
 };
 function store(id, value) {
-  try { localStorage.setItem(id, JSON.stringify(value)); }
-  catch { status('Storage is full. Export your project before closing.'); }
+  try { localStorage.setItem(id, JSON.stringify(value)); return true; }
+  catch { status('Storage is full. Export your project before closing.'); return false; }
 }
 const names = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
 const scales = {
@@ -36,8 +37,7 @@ const scales = {
 const noteName = n => names[((n%12)+12)%12] + (Math.floor(n/12)-1);
 let songTuning=clamp(Number(read('phase:tuning',0))||0,-100,100);
 let selection = read('phase:key',{root:4,scale:'minor'});
-if (!scales[selection.scale] || !Number.isInteger(selection.root)) selection={root:4,scale:'minor'};
-let keyFavorites = read('phase:favorites',[{root:4,scale:'minor'},{root:9,scale:'minor'}]);
+if (!Object.hasOwn(scales,selection?.scale) || !Number.isInteger(selection.root) || selection.root<0 || selection.root>11) selection={root:4,scale:'minor'};
 let transpose = false, shift = 0, transposeOrigin = selection.root;
 let previousBase=null,previousRows=0;
 const padRange=setupPadRange({read,store,noteName,onRemap:updateGrid,status});
@@ -202,13 +202,12 @@ function silence(){
 }
 function setKey(k){
   const root=Number(k.root),scale=String(k.scale||'minor').toLowerCase();
-  if(!Number.isInteger(root)||root<0||root>11||!scales[scale])return;
+  if(!Number.isInteger(root)||root<0||root>11||!Object.hasOwn(scales,scale))return;
   selection={root,scale};
   if(transpose)shift=((root-transposeOrigin+18)%12)-6;
   updateGrid();$('#key-root').value=root;$('#key-scale').value=scale;
   $('#keys').textContent=keyLabel(selection)+(transpose?' ↗':'');
-  $('#favorite-key').textContent=keyFavorites.some(k=>keyLabel(k)===keyLabel(selection))?'★ Remove favorite':'☆ Favorite';
-  for(const b of $('#favorites').children)b.setAttribute('aria-pressed',String(b.dataset.key===keyLabel(selection)));
+  savedKeys.reflectSelection();
 }
 function boundedRoot(value,fallback) {
   return Number.isInteger(value)&&value>=0&&value<12?value:clamp(Number(fallback)||0,0,11);
@@ -232,19 +231,6 @@ function updateGrid(){
     const on=[...activeNotes.values()].includes(midi);pad.classList.toggle('down',on);pad.setAttribute('aria-pressed',String(on));
   });
   padRange.showExtent(base);
-}
-function favoritesUI(){
-  const bar=$('#favorites');bar.replaceChildren();
-  for(const k of keyFavorites){
-    const b=document.createElement('button');b.type='button';b.textContent=names[k.root]+(k.scale==='minor'?'m':k.scale==='major'?'': '·');b.dataset.key=keyLabel(k);
-    b.title=keyLabel(k)+' · tap to switch, hold for a phrase';b.setAttribute('aria-label',b.title);
-    let prior,start,down;
-    b.onpointerdown=e=>{if(down)return;down=true;prior={...selection};start=performance.now();b.setPointerCapture(e.pointerId);setKey(k)};
-    b.onpointerup=()=>{if(down && performance.now()-start>300)setKey(prior);down=false};
-    b.onpointercancel=()=>{if(down)setKey(prior);down=false};
-    b.onclick=e=>{if(e.detail===0)setKey(k)};
-    bar.append(b);
-  }
 }
 function createPad(i){
   const pad=document.createElement('button');pad.type='button';pad.className='pad';
@@ -303,12 +289,10 @@ for(const [i,n] of names.entries())$('#key-root').add(new Option(n,i));
 for(const s of Object.keys(scales))$('#key-scale').add(new Option(s,s));
 $('#key-root').onchange=$('#key-scale').onchange=()=>setKey({root:$('#key-root').value,scale:$('#key-scale').value});
 $('#transpose').onchange=e=>{transpose=e.target.checked;transposeOrigin=selection.root;shift=0;setKey(selection)};
-$('#favorite-key').onclick=()=>{
-  const idx=keyFavorites.findIndex(k=>keyLabel(k)===keyLabel(selection));
-  if(idx>=0)keyFavorites.splice(idx,1);else keyFavorites.push({...selection});
-  store('phase:favorites',keyFavorites);favoritesUI();setKey(selection);
+const savedKeys=setupSavedKeys({names,scales,keyLabel,selected:()=>selection,switchKey:setKey});
+$('#save-key').onclick=()=>{
+  $('#key-feedback').textContent=store('phase:key',selection) ? keyLabel(selection)+' saved as your opening key.' : 'Could not save the opening key on this device.';
 };
-$('#save-key').onclick=()=>{store('phase:key',selection);status(keyLabel(selection)+' saved as default')};
 const tuningField=numberField({label:'Song tuning in cents',min:-100,max:100,step:1,value:songTuning,
   onCommit:cents=>{songTuning=cents;store('phase:tuning',cents);setPatch(patch);api.adjustments.preview();}});
 tuningField.id='tuning';$('#tuning').replaceWith(tuningField);
@@ -353,7 +337,7 @@ $('#pin-fields').before(api.adjustments.toggle());
 outputSlider.oninput=()=>{const p=clone(patch);p.volume=+outputSlider.value;outputField.value=Math.round(p.volume*100);setPatch(p);};
 onRangeCommit(outputSlider,()=>api.adjustments.preview());
 $('#pins').onclick=()=>{drawPins();expression.configure();outputSlider.value=patch.volume??.85;outputField.value=Math.round(+outputSlider.value*100);$('#pin-dialog').showModal();};
-favoritesUI();setKey(selection);updateVoicePicker();
+setKey(selection);updateVoicePicker();
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);

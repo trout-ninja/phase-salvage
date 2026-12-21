@@ -33,9 +33,9 @@
 <div class="performance-bar">
 <label class="bar-field"><span>Voice</span><select id="voice" aria-label="Playable preset"></select></label>
 <div class="take-review"><button id="hear-take" type="button" disabled>Hear take</button><button id="take-options" type="button" aria-label="Take playback options" title="Take playback options" aria-haspopup="dialog">▾</button></div>
-<button id="keys" aria-haspopup="dialog" title="Keys, favorites and transpose">E minor</button>
+<button id="keys" aria-haspopup="dialog" title="Choose, save and edit keys">E minor</button>
 <label class="range-shortcut"><span>Range</span><select id="range-bank" aria-label="Pad range"></select><small id="range-readout"></small></label>
-<div class="favorites" id="favorites" aria-label="Favorite key shortcuts"></div>
+<div class="favorites" id="favorites" role="group" aria-label="Saved key shortcuts"></div>
 <button id="pins" aria-haspopup="dialog" title="Pinned controls, expression and playing preferences">Controls</button>
 <output aria-live="polite" id="status">Tap a pad to play</output>
 </div>
@@ -57,15 +57,22 @@
 <p id="review-status" aria-live="polite"></p>
 <div class="pass-review-actions"><button type="button" id="review-keep">Keep take</button><button type="button" id="review-again">Retake</button><button type="button" id="review-listen">Hear again</button></div>
 </dialog>
-<dialog id="key-dialog"><div class="dialog-title"><h2>Keys &amp; range</h2><button data-close aria-label="Close keys">×</button></div>
+<dialog id="key-dialog" aria-labelledby="key-title"><div class="dialog-title"><h2 id="key-title">Keys &amp; range</h2><button data-close aria-label="Close keys">×</button></div>
 <div class="dialog-fields"><label>Root <select id="key-root"></select></label><label>Scale <select id="key-scale"></select></label></div>
 <label><input type="checkbox" id="transpose"> Transpose the pads when changing key</label>
-<div class="dialog-fields"><button id="favorite-key">☆ Favorite</button><button id="save-key">Save as default</button></div>
-<div class="dialog-fields"><label>Song tuning (cents) <input id="tuning" type="number" min="-100" max="100" step="1" value="0"></label><button id="reference">Hear tuned A</button></div><p>Tap a favorite to switch. Hold it for a phrase and release to return.</p>
+<div class="key-actions"><button type="button" id="favorite-key">Save key</button><button type="button" id="save-key">Save as default</button></div>
+<section class="saved-key-bank" aria-labelledby="saved-keys-title"><h3 id="saved-keys-title">Saved keys</h3><ul id="saved-keys"></ul><p id="saved-keys-empty" hidden>No saved keys yet. Choose a root and scale, then tap Save key.</p><p class="key-feedback" id="key-feedback" role="status"></p></section>
+<div class="dialog-fields"><label>Song tuning (cents) <input id="tuning" type="number" min="-100" max="100" step="1" value="0"></label><button id="reference">Hear tuned A</button></div>
 <fieldset class="range-settings"><legend>Pad range</legend>
 <div class="dialog-fields"><label>Octave rows <select id="range-rows"></select></label><label>Lowest note before transpose <select id="range-low"></select></label></div>
 <div class="dialog-fields"><button id="oct-down">Octave −</button><output id="oct-range"></output><button id="oct-up">Octave +</button></div>
 <div class="dialog-fields"><label>Range name <input id="range-name" maxlength="40" type="text" autocomplete="off"></label><button id="range-save">Save range</button></div></fieldset></dialog>
+<dialog id="key-edit" aria-labelledby="edit-key-title"><form id="edit-key-form">
+<div class="dialog-title"><h2 id="edit-key-title">Edit saved key</h2></div>
+<div class="dialog-fields"><label>Root <select id="edit-key-root"></select></label><label>Scale <select id="edit-key-scale"></select></label></div>
+<p class="key-feedback" id="edit-key-feedback" role="status"></p>
+<div class="key-actions"><button type="submit" id="edit-key-apply">Save changes</button><button type="button" id="edit-key-cancel">Cancel</button></div>
+</form></dialog>
 <dialog id="pin-dialog"><div class="dialog-title"><h2>Performance controls</h2><button data-close aria-label="Close controls">×</button></div><fieldset id="strike-settings"><legend>Strike controls</legend></fieldset><label class="restart-setting">Restart from <select id="restart-from"><option value="loop">Loop start (A)</option><option value="song">Song beginning (0:00)</option></select></label><div id="pin-fields"></div><div class="pin-control">Preset output (%) <span id="level-editor"></span><input id="preset-volume" type="range" min="0" max="1" step=".01" aria-label="Preset output level"></div><label><input type="checkbox" id="mirror"> Put strike controls on the right</label><p>Assign your four controls in Voice Lab. On a keyboard use Z through M and Q through U to play.</p></dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>Enable JavaScript to play Phase Salvage.</noscript>
