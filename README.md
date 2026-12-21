@@ -4,6 +4,7 @@ A landscape touch synthesizer for playing and recording parts against a guitar t
 
 - [Just Play — first session](first-session.html) walks through playing a note, looping a recording and exporting a bass take.
 - [Master the Instrument](master-manual.html) explains voice design, performance, learning, recording and editing.
+- [Academy](academy.html) teaches sound synthesis with live scopes (lessons, Pedal School, Chord Grid, Drone Lab, practice games and workshop tools). It is linked from **Learn** and from the manuals.
 - [MIT License](LICENSE) covers the original software and documentation. You can modify, redistribute and sell copies. Keep the copyright and license notices with distributed copies or substantial portions.
 
 ## Put your own copy on GitHub Pages
@@ -34,10 +35,12 @@ For everyday additions, the rhythm is **branch → edit → test → commit → 
 
 ### Install an update ZIP on your existing site
 
-1. The v0.3.0 cumulative update includes the earlier waveform and song-analysis update, artist study presets, saved voices, single-pass review, and the transport restart button. Extract the cumulative ZIP in Files. In your GitHub repository, open the branch menu that says **main** and create a branch such as `bass-performance-update` from main.
+**v0.4 (Academy) note.** On GitHub, the icons, font and pictures belong in an **assets** folder and `refresh-offline.py` in a **tools** folder. If they sit at the top level of your repository, the instrument loses its font and icons, and the offline copy fails to install. To make the folder in the GitHub app or website, choose **Add file → Create new file**, type `assets/` (the slash makes the folder) and a name such as `assets/.keep`, then commit. Open the new **assets** folder and upload the files from the ZIP's assets folder there. Do the same for `tools/refresh-offline.py`. Then delete the old copies at the top level.
+
+1. The v0.4.0 cumulative update adds the Academy (lessons, Pedal School, Chord Grid, Drone Lab, games, tools), undo and redo for sounds, takes and A–B edits, whole-take keeping, and the landscape resize fix. It also includes everything in v0.3 (waveform and song analysis, artist study presets, saved voices, single-pass review, the transport restart button). Extract the cumulative ZIP in Files. In your GitHub repository, open the branch menu that says **main** and create a branch such as `bass-performance-update` from main.
 2. On that branch, choose **Add file → Upload files**. Put the extracted top-level files beside the existing **index.html** and keep the **assets** files inside the existing **assets** folder. On a phone, you can commit the top-level files first, open **assets** in GitHub and upload its files in a second commit on the same branch.
 3. Open a pull request with **main** as the base and your update branch as the compare branch. Merge it when ready. The existing Pages configuration will publish the new version at the same address.
-4. When the Pages deployment has finished, open your site online once. Close any open instrument tabs and its Home Screen window, then reopen it. On Play, set **Ghost** to **Latch** in **Controls → Strike controls**, tap Ghost once and play a few notes. Tap it again, record a riff, then tap **Save pass** and **Hear take** to hear it back.
+4. When the Pages deployment has finished, open your site online once. Close any open instrument tabs and its Home Screen window, then reopen it. On Play, set **Ghost** to **Latch** in **Controls → Strike controls**, tap Ghost once and play a few notes. Tap it again, record a riff, then tap **★ Keep** (it saves the whole take when the loop reaches B) and **Hear take** to hear it back.
 
 GitHub's guides: [Forks and branches](https://docs.github.com/en/pull-requests/reference/forks) · [Create a pull request](https://docs.github.com/en/pull-requests/how-tos/create-pull-requests/creating-a-pull-request) · [Manage releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository).
 
@@ -73,6 +76,12 @@ To test a feature branch on your own iPhone before changing the production site,
 | Live expression and pedal switches | expression.js |
 | Tutorial interactions and lesson content | learn.js and learn-data.js |
 | First session, reference and source links | first-session.html, master-manual.html, manual-source.js |
+| Academy shell, lesson path, Pedal School pages, Send to Play | academy.html, academy-app.js, academy.css |
+| Academy sound engine (synth, drums, plucks, WAV recorder) and pedals | academy-engine.js, academy-pedals.js |
+| Academy scopes, spectra and plots; controls, pads and lesson bench | academy-viz.js, academy-ui.js |
+| Academy lessons, pedal lessons, glossary, riffs, AD-01 cards | academy-content.js |
+| Chord Grid and chord sequencer | academy-chords.js |
+| Drone Lab, practice games, workshop tools | academy-drone.js, academy-games.js, academy-workshop.js |
 
 The manuals' source buttons resolve to the owning repository on ordinary GitHub project Pages URLs. For a custom domain, set `customRepository` in manual-source.js to the repository URL. For a local copy, start here and look beside this README for the source files.
 

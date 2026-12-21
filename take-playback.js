@@ -8,12 +8,15 @@ export function setupTakePlayback(recorder, status) {
   const repeat = document.querySelector('#review-repeat');
   const mix = document.querySelector('#review-mix');
   const play = document.querySelector('#review-hear');
+  const undoTake = document.querySelector('#review-undo');
   let previousList;
 
   function refresh() {
     const state = recorder.reviewState();
-    const saveLabel = state.saving ? 'Saving…' : 'Save pass';
+    const saveLabel = state.saving ? 'Saving…' : state.keeping ? '★ At B' : '★ Keep';
     if (save.textContent !== saveLabel) save.textContent = saveLabel;
+    save.setAttribute('aria-pressed', String(!!state.keeping));
+    if (undoTake) undoTake.disabled = !state.canUndoTake;
     saveSelected.disabled = !state.target;
     const label = state.active ? 'Stop take' : 'Hear take';
     for (const button of [hear, play]) {
@@ -44,6 +47,7 @@ export function setupTakePlayback(recorder, status) {
   };
   hear.onclick = play.onclick = () => run(() => recorder.hearTake());
   saveSelected.onclick = () => run(() => recorder.saveReview());
+  if (undoTake) undoTake.onclick = () => run(() => recorder.undoTake());
   options.onclick = () => { dialog.showModal(); refresh(); };
   selection.onchange = repeat.onchange = mix.onchange = () =>
     run(() => recorder.configureReview(selection.value, repeat.checked, mix.value === 'guitar'));

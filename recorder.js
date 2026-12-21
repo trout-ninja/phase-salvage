@@ -27,6 +27,7 @@ async function store(op,key,value){
       tx.onabort=tx.onerror=()=>reject(tx.error||new Error('Device storage unavailable'));
       try{
         if(op==='batch'){for(const [name,data] of key)records.put(data,name);}
+        else if(op==='delete')records.delete(key);
         else {
           const request=op==='get'?records.get(key):records.put(value,key);
           request.onsuccess=()=>{result=request.result;};
@@ -120,7 +121,7 @@ export function setupRecorder(root,api){
   }
   const state=()=>({name:song.name,auditioning:isAuditioning(),recording:!!session?.record,playing:!!session||!!fullPlayback,playhead:fullHead(),a:song.a,b:song.b,
     bpm:song.bpm,meter:song.meter,downbeat:song.downbeat,snap:song.snap,sourceKey:song.sourceKey,progress:session?clamp((ctx.currentTime-session.passStart)/(song.b-song.a),0,1):0,
-    ...countStatus(),countMode:countMode(),peaks:overview,armed:!!session?.record});
+    ...countStatus(),countMode:countMode(),peaks:overview,armed:!!session?.record,keeping:!!session?.keepNext,passNumber:session?session.number:0});
   function queueWrite(operation){
     const job=pendingBackup.then(operation);
     pendingBackup=job.catch(()=>{});
@@ -151,8 +152,30 @@ export function setupRecorder(root,api){
     inputBuffer=decoded;trackLength=decoded.duration;song.duration=trackLength;
     overview=peaks(decoded);zoomStart=0;zoomEnd=trackLength;setRegion(song.a,song.b);
   }
+  // Undo history for loop edits. A drag or a run of nudges within 0.8 s is one step.
+  const regionHistory={undo:[],redo:[],stamp:0,restoring:false};
+  function noteRegion(a,b){
+    if(regionHistory.restoring||(Math.abs(a-song.a)<1e-6&&Math.abs(b-song.b)<1e-6))return;
+    const now=performance.now();
+    if(now-regionHistory.stamp>800||!regionHistory.undo.length){
+      regionHistory.undo.push({a:song.a,b:song.b,key:song.sourceKey});if(regionHistory.undo.length>60)regionHistory.undo.shift();
+    }
+    regionHistory.stamp=now;regionHistory.redo.length=0;
+  }
+  async function stepRegion(direction){
+    if(session?.record)throw Error('Stop recording to change the loop.');
+    const from=direction<0?regionHistory.undo:regionHistory.redo,to=direction<0?regionHistory.redo:regionHistory.undo;
+    while(from.length&&from.at(-1).key!==song.sourceKey)from.pop();
+    const step=from.pop();
+    if(!step){status(direction<0?'No loop change to undo.':'No loop change to redo.');return false;}
+    to.push({a:song.a,b:song.b,key:song.sourceKey});regionHistory.restoring=true;regionHistory.stamp=0;
+    try{await setPlayRegion(step.a,step.b);}finally{regionHistory.restoring=false;}
+    status((direction<0?'Undo: ':'Redo: ')+'loop is now '+fmt(song.a)+'–'+fmt(song.b)+' s.');
+    return true;
+  }
   function setRegion(a,b){
     if(!Number.isFinite(a+b))return;
+    noteRegion(a,b);
     if(session||fullPlayback)stop();
     const minimum=Math.min(.025,trackLength);
     song.a=clamp(Math.min(a,b),0,trackLength-minimum);song.b=clamp(Math.max(a,b),song.a+minimum,trackLength);
@@ -308,7 +331,7 @@ export function setupRecorder(root,api){
     if(punch&&lead){const pre=Math.min(lead,song.a);if(pre>.01)source(inputBuffer,origin-pre,song.a-pre,pre);}
     liveCurrent=freshTake(origin,api.getPatch(),session.held);
     session.replayIndex=0;
-    interval=setInterval(tick,24);tick();decisionChanged();status(onePass?'Recording one take. It will play back at the end of the selection.':record?'Recording passes. Save pass finishes and saves the last phrase.':'Playing guitar loop. Play a phrase, then tap Save pass.');
+    interval=setInterval(tick,24);tick();decisionChanged();status(onePass?'Recording one take. It plays back when the loop reaches B, then you choose Keep or Retake.':record?'Recording. Each trip from A to B is one take. Tap ★ Keep to save the whole one you are playing.':'Playing the guitar loop. Tap ● Rec when you are ready.');
   }
   function stop(){
     startRequest++;stopFullPlayback();if(!session)return;
@@ -386,6 +409,7 @@ export function setupRecorder(root,api){
       owner.takes.push(t);owner.lastSaved=t.id;
       originalAudio.set(t.id,audio);renders.delete(t.id);
       recent=recent.filter(v=>v.id!==t.id);
+      if(!takeHistory.restoring)noteTake({kind:'keep',take:t});
       status('Saved '+t.name+' on this device. Tap Hear take to replay.');
     }).catch(error=>{
       if(owner!==song)return;
@@ -395,16 +419,56 @@ export function setupRecorder(root,api){
       .finally(()=>{saving.delete(t.id);if(owner===song)renderTakes();});
     saving.set(t.id,job);return job;
   }
+  const takeHistory={undo:[],restoring:false};
+  function noteTake(step){if(takeHistory.restoring)return;takeHistory.undo.push(step);if(takeHistory.undo.length>40)takeHistory.undo.shift();}
+  async function unkeep(t){
+    const i=song.takes.findIndex(v=>v.id===t.id);if(i<0)return false;
+    song.takes.splice(i,1);if(song.lastSaved===t.id)song.lastSaved=song.takes.at(-1)?.id;
+    originalAudio.delete(t.id);renders.delete(t.id);
+    await queueWrite(()=>store('batch',[['song',clone(song)]]));
+    await queueWrite(()=>store('delete','audio:'+t.id)).catch(()=>{});
+    return true;
+  }
+  async function removeTake(t){
+    if(!t)throw Error('Choose a take to remove.');
+    const wasKept=song.takes.some(v=>v.id===t.id);
+    if(wasKept)await unkeep(t);
+    noteTake({kind:'remove',take:t,wasKept,live:livePassAudio.get(t.id)});
+    recent=recent.filter(v=>v.id!==t.id);if(focused===t.id)focused='';if(reviewChoice===t.id)reviewChoice='';if(latestPerformance===t.id)latestPerformance='';
+    renderTakes();status('Removed '+t.name+'. ↶ Undo brings it back.');
+  }
+  async function undoTake(){
+    const step=takeHistory.undo.pop();
+    if(!step){status('No take change to undo.');return false;}
+    const t=step.take;takeHistory.restoring=true;
+    try{
+      if(step.kind==='keep'){await unkeep(t);if(!recent.some(v=>v.id===t.id))recent.unshift(t);status('Undo: '+t.name+' is back in Recent, not kept.');}
+      else{
+        if(step.live)livePassAudio.set(t.id,step.live);
+        if(step.kind==='remove'&&step.wasKept){await keep(t);status('Undo: '+t.name+' is kept again.');}
+        else{if(!recent.some(v=>v.id===t.id))recent.unshift(t);status('Undo: '+t.name+' is back in Recent. Tap ★ Keep to save it.');}
+      }
+      focused=t.id;reviewChoice=t.id;renderTakes();
+    }finally{takeHistory.restoring=false;}
+    return true;
+  }
   function quickKeep(){
     if(decision)return passAction('keep');
     if(session?.onePass){status('This pass will play back before you choose Keep or Retake.');return;}
     if(session){
-      tick();
-      if(!liveCurrent?.events.some(e=>e.type==='on')&&!session.lastPlayed){
-        status('Play a note first. The current pass is still running.');return;
+      tick();if(!session)return;
+      const len=song.b-song.a,into=ctx.currentTime-session.passStart,playing=liveCurrent?.events.some(e=>e.type==='on');
+      // Mid-loop with notes: mark this take and save all of it when the loop reaches B.
+      // Just past A (under a second) or nothing played yet: the take you just finished is the one you meant.
+      if(playing&&into>=Math.min(1,len*.25)&&into<len){
+        session.keepNext=!session.keepNext;
+        status(session.keepNext?'★ Keeping this whole take. It saves when the loop reaches B, in '+fmt(len-into)+' s. Keep playing.':'Keep canceled. This take stays in Recent.');
+        renderTakes();return;
       }
-      stop();
-      return keep(getTake(latestPerformance));
+      const previous=getTake(session.lastPlayed);
+      if(previous){status('Keeping '+previous.name+', the take you just finished. Recording continues.');return keep(previous);}
+      if(playing){session.keepNext=true;status('★ Keeping this take when the loop reaches B.');return;}
+      status('Play a note first. Each trip from A to B is one take.');return;
     }
     return keep(getTake(reviewing?.id)||getTake(latestPerformance)||recent[0]||reviewTarget());
   }
@@ -462,6 +526,7 @@ export function setupRecorder(root,api){
     decision=null;stopAudition();
     const t=old.take;
     if(t&&!song.takes.some(stored=>stored.id===t.id)){
+      noteTake({kind:'discard',take:t,live:livePassAudio.get(t.id)});
       recent=recent.filter(candidate=>candidate.id!==t.id);livePassAudio.delete(t.id);renders.delete(t.id);
       if(reviewChoice===t.id)reviewChoice='';
       renderTakes();
@@ -532,7 +597,7 @@ export function setupRecorder(root,api){
   }
   function reviewState(){
     const target=reviewTarget();
-    return {list:reviewList,choice:reviewChoice,target:target?.name||'',active:!!reviewing,
+    return {keeping:!!session?.keepNext,recordingTake:session?.record?session.number:0,canUndoTake:takeHistory.undo.length>0,list:reviewList,choice:reviewChoice,target:target?.name||'',active:!!reviewing,
       available:!!target||!!session?.record||!!liveCurrent?.events.length,saving:saving.size>0,repeat:repeatTake,withGuitar:reviewWithGuitar};
   }
   function getBassLine(){
@@ -687,7 +752,7 @@ export function setupRecorder(root,api){
       await store('put','source:'+key,file);storedSources.add(key);
       if(token===gen){scheduleSave();status('Imported '+file.name+' on this device.');}
     }catch{
-      if(token===gen)status('Backing loaded in this session. Save pass can retry device storage.');
+      if(token===gen)status('Backing loaded in this session. Keep take can retry device storage.');
     }
   }
   function currentDemoTake(){
@@ -793,7 +858,8 @@ export function setupRecorder(root,api){
   const number=(key,label,step,min,max)=>'<label>'+label+' <input type="number" data-set="'+key+'" step="'+step+'" min="'+min+'" max="'+max+'"></label>';
   const section=(name,parts,open=false)=>'<details '+(open?'open':'')+'><summary>'+name+'</summary>'+parts.join('')+'</details>';
   root.innerHTML='<div class="tape-panel"><header><h2>Loop deck</h2><strong data-name></strong> <output data-clock>STOP</output></header>'+
-    row(btn('play','▶ Loop'),btn('rec','● Record passes'),btn('stop','■ Stop'),btn('keep','Save pass'),btn('save-at-end','Save at loop end'),btn('prev','Save last completed'))+
+    row(btn('play','▶ Loop'),btn('rec','● Record takes'),btn('stop','■ Stop'),btn('keep','★ Keep take'),btn('prev','★ Keep previous take'),btn('take-undo','↶ Undo take change'))+
+    '<p class="tape-explain">Each trip from A to B is one take. ★ Keep take saves the whole trip you are playing when the loop reaches B; just after A it keeps the take you just finished. Unkept takes wait in Recent (last 12).</p>'+
     '<label>Import audio <input type="file" accept="audio/*,.wav,.mp3,.m4a,.aiff,.flac" data-track></label>'+
     section('Analyze & fit',[
       row(btn('analyze-track','Analyze track'),btn('analyze-loop','Analyze loop')),
@@ -809,12 +875,13 @@ export function setupRecorder(root,api){
         '<label>Through bar <input data-bar-through type="number" min="1" step="1" value="1"></label>',btn('loop-bars','Loop bars')),
       row(number('bpm','BPM','.01',30,300),number('meter','Beats/bar',1,1,12),number('downbeat','Bar 1 starts (s)','.001',0,86400)),
       row('<label><input data-set="countIn" type="checkbox" checked> First count-in</label>','<label><input data-set="breather" type="checkbox"> Bar between passes</label>'),
+      row(btn('loop-undo','↶ Undo A–B'),btn('loop-redo','↷ Redo A–B')),
       '<label>Guitar monitor <input type="range" min="0" max="1" step=".01" value=".65" data-backing-gain></label>',
       row('<input data-region-name placeholder="Loop name" aria-label="Loop name">',btn('region','Save region'),'<select data-regions aria-label="Saved loops"></select>')],true)+
     section('Passes & versions',[
       row('<select aria-label="Takes" data-takes></select>',btn('keep-select','Save selected'),btn('hear','Hear with guitar'),btn('solo','Hear solo'),btn('stop','Stop')),
       '<p data-focused></p>',
-      row('<input data-take-name placeholder="Take name" aria-label="Take name">',btn('rename','Rename')),
+      row('<input data-take-name placeholder="Take name" aria-label="Take name">',btn('rename','Rename'),btn('remove-take','Remove take'),btn('take-undo','↶ Undo')),
       row(btn('recall','Recall sound'),btn('voice-version','New version with live sound'),btn('automation','Record FX pass')),
       row(btn('aa','Set compare A'),btn('ab','Set compare B'),btn('hear-a','Hear A'),btn('hear-b','Hear B')),
       row(btn('wav-loop','Export exact loop WAV'),btn('wav-stem','Export Ardour stem WAV')),row(btn('hear-live','Hear live original'),btn('wav-live','Export live original WAV'))],true)+
@@ -893,7 +960,11 @@ export function setupRecorder(root,api){
         case 'stop':stop();stopAudition();status('Stopped.');break;
         case 'keep':await quickKeep();break;
         case 'save-at-end':markAtEnd();break;
-        case 'prev':await keep(getTake(latestPerformance)||recent[0]);break;
+        case 'prev':await keep(getTake(session?.lastPlayed)||getTake(latestPerformance)||recent[0]);break;
+        case 'take-undo':await undoTake();break;
+        case 'remove-take':await removeTake(current());break;
+        case 'loop-undo':await stepRegion(-1);break;
+        case 'loop-redo':await stepRegion(1);break;
         case 'keep-select':await keep(current());break;
         case 'loop-bars':{
           const first=Number(q('[data-bar-from]').value),last=Number(q('[data-bar-through]').value);
@@ -995,5 +1066,6 @@ export function setupRecorder(root,api){
       focused=song.lastSaved||song.takes.at(-1)?.id||'';refreshInputs();renderTakes();draw();}
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=true;api.setTempo?.(song.bpm);decisionChanged();}})();
   return {event,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>inputBuffer,prepareTrack:ready,snapTime:grid,
-    setPlayRegion,quickRecord:()=>start(true),quickPlay:()=>start(false),trackInfo:()=>({...state(),duration:trackLength})};
+    setPlayRegion,quickRecord:()=>start(true),quickPlay:()=>start(false),trackInfo:()=>({...state(),duration:trackLength}),
+    undoLoop:()=>stepRegion(-1),redoLoop:()=>stepRegion(1),undoTake,canUndoLoop:()=>regionHistory.undo.some(s=>s.key===song.sourceKey)};
 }

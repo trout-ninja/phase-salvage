@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#132425"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Phase Salvage · Academy</title>
+<meta name="description" content="Learn sound synthesis by ear, eye and thumb: lessons with live scopes, a pedal school, a drone lab, practice games and workshop tools.">
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./assets/icon-192.png"><link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
+<link rel="stylesheet" href="./academy.css">
+</head>
+<body>
+<noscript><p style="padding:2rem">The Academy needs JavaScript to make sound.</p></noscript>
+<script src="./academy-engine.js"></script>
+<script src="./academy-viz.js"></script>
+<script src="./academy-pedals.js"></script>
+<script src="./academy-content.js"></script>
+<script src="./academy-ui.js"></script>
+<script src="./academy-app.js"></script>
+<script src="./academy-drone.js"></script>
+<script src="./academy-chords.js"></script>
+<script src="./academy-games.js"></script>
+<script src="./academy-workshop.js"></script>
+<script>
+  window.PSA.app.start();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+</script>
+</body>
+</html>

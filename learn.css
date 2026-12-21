@@ -11,7 +11,7 @@
 .learn-shell .learn-hold{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .learn-shell .learn-knob{display:grid;grid-template-columns:minmax(72px,auto) minmax(80px,1fr) auto;align-items:center;gap:12px;max-width:630px;margin:12px 0}
 .learn-knob input{width:100%;min-height:28px;accent-color:#dda956}
-.learn-shell canvas{display:block;width:100%;height:72px;max-width:760px;border:1px solid #365052;margin:8px 0}
+.learn-shell canvas{display:block;contain:size;min-width:0;width:100%;height:72px;max-width:760px;border:1px solid #365052;margin:8px 0}
 .learn-card .learn-row{margin:8px 0}
 .study-voice {border-block:1px solid var(--rail);padding:6px 0;margin:8px 0 12px}
 .study-voice p {margin:3px 0;color:var(--muted)}
@@ -25,3 +25,8 @@
   .learn-shell .learn-knob{grid-template-columns:minmax(0,1fr) 6.5em;gap:4px 10px}
   .learn-knob>span{grid-column:1/-1}
 }
+/* Door to the Academy (academy.html): lessons, chords, drones. */
+.academy-door{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;padding:clamp(12px,1.6vw,24px) clamp(12px,1.6vw,24px) 0}
+.academy-door a{display:block;text-decoration:none;color:#b5e3c7;padding:10px 12px;border:1px solid #6a8a62;border-radius:5px;background:linear-gradient(#1b3130,#132322)}
+.academy-door a strong{display:block;color:var(--amber);font:400 15px var(--display);letter-spacing:.04em}
+.academy-door a span{display:block;color:#b0bfb3;font-size:.82rem;margin-top:2px}
