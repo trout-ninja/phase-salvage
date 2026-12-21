@@ -12,6 +12,8 @@ import { makeEngine, presets, defaultPatch, makeFactoryPatch, pedalDefs } from '
 import { setupLab } from './lab.js';
 import { setupRecorder } from './recorder.js';
 import { setupLearn } from './learn.js';
+import { setupPlayExtras } from './play-extras.js';
+import { setupSalvage } from './salvage-fx.js';
 
 const $ = selector => document.querySelector(selector);
 const countDisplay=$('#count-display');
@@ -44,13 +46,14 @@ const padRange=setupPadRange({read,store,noteName,onRemap:updateGrid,status});
 let patch = read('phase:current-patch',null) || defaultPatch();
 if(!Array.isArray(patch.layers) || patch.layers.length!==2) patch=defaultPatch();
 patch.tuning=songTuning;
-let captureService, captureJob;
-let ctx, engine, recorder, lab, currentView = 'play', toastTimer, persistTimer;
+let captureService, captureJob, extrasCapture, extrasJob;
+let ctx, engine, recorder, lab, extras, currentView = 'play', toastTimer, persistTimer;
+const chordPads = new Map();   // pad id → midi while a chord preset plays the pads
 const held = new Map(), activeNotes = new Map();
 const patchSubs = new Set();
 const keyLabel = k => names[k.root]+' '+k.scale;
 function status(message) {
-  $('#status').textContent=message;
+  $('#status').textContent=message;$('#status').title=message;
   $('#toast').textContent=message; $('#toast').hidden=false;
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,2300);
 }
@@ -114,9 +117,16 @@ const api = {
       if(!captureJob)captureJob=import('./capture.js').then(m=>m.createCapture(ctx,live.analyser)).catch(()=>null);
       captureService=await captureJob;await captureService?.start();
     } catch {captureService=null;}
+    try {
+      if(extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);
+      extrasCapture=extrasJob?await extrasJob:null;await extrasCapture?.start();
+    } catch {extrasCapture=null;}
   },
-  stopLiveCapture:()=>captureService?.stop(),
+  stopLiveCapture:()=>{captureService?.stop();extrasCapture?.stop();},
   getLiveCapture:(start,duration)=>captureService?.slice(start,duration)??Promise.resolve(null),
+  // Drones, chords and the beat are captured on their own bus so a take can carry them.
+  extrasSounding:t0=>!!extras?.sounding?.(t0),
+  getExtrasCapture:(start,duration)=>extrasCapture?.slice(start,duration)??Promise.resolve(null),
   getSettings:()=>({key:{...selection},transpose,transposeOrigin,shift,range:padRange.snapshot(),tuning:songTuning}),
   restoreSettings:s=>{
     if(!s?.key)return;
@@ -128,6 +138,7 @@ const api = {
   setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
   songTempo:()=>recorder?.trackInfo()?.bpm ?? patch.bpm,
   view: name=>show(name),
+  livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id);else if(e.type==='slide')engine.slide(e.id,e.midi);},
   subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)},
   undo:()=>stepHistory(-1), redo:()=>stepHistory(1),
   canUndo:()=>history.undo.length>0, canRedo:()=>history.redo.length>0
@@ -189,9 +200,19 @@ function light(id,midi){
   const pad=$('#pads [data-midi="'+midi+'"]');pad?.classList.add('down');pad?.setAttribute('aria-pressed','true');
   $('#status').textContent=noteName(midi);
 }
+function chordPad(midi){
+  if(!extras?.chordActive())return false;
+  return extras.chordZone(Math.floor((midi-padRange.soundingBase(shift))/12));
+}
 function startNote(id,midi){
   if(strikes.active('mute'))return;
   api.adjustments?.stop();
+  if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
+  if(chordPad(midi)){
+    const begin=()=>{chordPads.set(id,midi);light(id,midi);extras.chordDown(id,midi);};
+    if(engine&&ctx.state==='running')begin();else audio().then(begin).catch(err=>status(err.message));
+    if(!extras.chordWithBass())return;
+  }
   if(held.has(id))stopNote(id);
   const entry={midi,started:false,ghost:strikes.active('ghost'),accent:strikes.active('accent')};
   held.set(id,entry);light(id,midi);
@@ -204,10 +225,12 @@ function startNote(id,midi){
   audio().then(play).catch(err=>{stopNote(id);status(err.message);});
 }
 function stopNote(id){
+  if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(held.get(id)?.started){engine?.off(id);recordEvent({type:'off',id});}
   held.delete(id);clearPad(id);
 }
 function moveNote(id,midi){
+  if(chordPads.has(id)){if(chordPads.get(id)!==midi)startNote(id,midi);return;}
   const entry=held.get(id);if(!entry||entry.midi===midi)return;
   if(entry.ghost || entry.accent!==strikes.active('accent') || entry.ghost!==strikes.active('ghost')){
     startNote(id,midi);return;
@@ -216,7 +239,7 @@ function moveNote(id,midi){
   if(entry.started){engine.slide(id,midi);recordEvent({type:'slide',id,midi});}
 }
 function releaseNotes(){
-  for(const id of [...held.keys()])stopNote(id);
+  for(const id of [...new Set([...held.keys(),...chordPads.keys()])])stopNote(id);
 }
 function releaseInputs(){
   releaseNotes();strikes.releaseFingers();
@@ -233,12 +256,23 @@ function setKey(k){
   updateGrid();$('#key-root').value=root;$('#key-scale').value=scale;
   $('#keys').textContent=keyLabel(selection)+(transpose?' ↗':'');
   savedKeys.reflectSelection();
+  window.dispatchEvent(new CustomEvent('phase-key',{detail:{...selection}}));
 }
 function boundedRoot(value,fallback) {
   return Number.isInteger(value)&&value>=0&&value<12?value:clamp(Number(fallback)||0,0,11);
 }
 function updateGrid(){
   const grid=$('#pads'),rows=padRange.rows,base=padRange.soundingBase(shift);
+  if(rows===previousRows&&previousBase!=null&&base!==previousBase){
+    // Transposed key change while a pad is held: the held note glides to its new pitch instead of cutting out.
+    const moved=base-previousBase;
+    for(const [id,entry] of held){
+      entry.midi+=moved;activeNotes.set(id,entry.midi);
+      if(entry.started){engine?.slide(id,entry.midi);recordEvent({type:'slide',id,midi:entry.midi});}
+    }
+    previousBase=base;
+    grid.setAttribute('aria-label',rows+' octave chromatic note grid, '+noteName(base)+' to '+noteName(base+rows*12-1));
+  }
   if(base!==previousBase||rows!==previousRows){
     releaseNotes();
     while(grid.children.length>12*rows)grid.lastElementChild.remove();
@@ -265,7 +299,7 @@ function createPad(i){
     try{pad.setPointerCapture?.(e.pointerId);}catch{/* The touch has already ended. */}
     startNote('pad'+e.pointerId,Number(pad.dataset.midi));
   };
-  pad.onpointermove=e=>{const id='pad'+e.pointerId;if(!held.has(id))return;
+  pad.onpointermove=e=>{const id='pad'+e.pointerId;if(!held.has(id)&&!chordPads.has(id))return;
     const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.pad');
     if(hit)moveNote(id,Number(hit.dataset.midi));
   };
@@ -309,12 +343,12 @@ window.addEventListener('blur',releaseInputs);
 function show(name){
   if(!['play','lab','takes','learn','manual'].includes(name))return;
   releaseInputs();if(currentView==='lab')lab?.stopAudition?.();
-  currentView=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
+  currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
   document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep']])
+for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
 for(const [i,n] of names.entries())$('#key-root').add(new Option(n,i));
 for(const s of Object.keys(scales))$('#key-scale').add(new Option(s,s));
@@ -372,6 +406,8 @@ document.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>stepHistory
 function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=>{b.disabled=!(b.dataset.history==='undo'?history.undo.length:history.redo.length);});}
 window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
+api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
+extras=setupPlayExtras({api,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
@@ -396,6 +432,7 @@ const playLoop=setupPlayLoop({trigger:$('#track-open'),host:$('#play'),recorder,
   analyze.focus({preventScroll:true});
 }});
 setupLearn($('#learn-content'),api);
+try{setupSalvage();}catch(error){console.warn('Glass effects are off:',error);}
 show('play');
 function transportDisplay(){
   const t=recorder?.trackInfo?.();if(currentView!=='play'||!t)return;

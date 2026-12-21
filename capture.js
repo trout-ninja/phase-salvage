@@ -2,7 +2,7 @@
 const memoryBudget = 64 * 1024 * 1024;
 const loaded = new WeakMap();
 
-export async function createCapture(ctx, analyser) {
+export async function createCapture(ctx, analyser, budget = memoryBudget) {
   if (!ctx?.audioWorklet || !analyser || typeof AudioWorkletNode !== 'function') return null;
   let captureNode;
   try {
@@ -36,7 +36,7 @@ export async function createCapture(ctx, analyser) {
     }
     if (data.op !== 'pcm' || !(data.pcm instanceof Int16Array) || !data.count) return;
     blocks.push(data); bytes += data.pcm.byteLength;
-    while (bytes > memoryBudget) bytes -= blocks.shift().pcm.byteLength;
+    while (bytes > budget) bytes -= blocks.shift().pcm.byteLength;
   };
   captureNode.onprocessorerror = () => {
     failed = true; running = false;
@@ -74,7 +74,7 @@ export async function createCapture(ctx, analyser) {
     if (!epoch || !Number.isFinite(startTime) || !Number.isFinite(duration) || duration <= 0) return null;
     const rate = ctx.sampleRate, first = Math.round(startTime * rate);
     const last = Math.round((startTime + duration) * rate), count = last - first;
-    if (count <= 0 || count * 4 > memoryBudget || last > Math.ceil((ctx.currentTime + .4) * rate)) return null;
+    if (count <= 0 || count * 4 > budget || last > Math.ceil((ctx.currentTime + .4) * rate)) return null;
     const session = epoch;
     // Even after stop, the acknowledgement is a barrier for the final partial worklet chunk.
     if ((running || wired) && !(await send('flush', session, {end:last}))) return null;

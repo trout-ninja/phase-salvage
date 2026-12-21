@@ -21,13 +21,8 @@ function stopAt(n, t) { try { n.stop(t); } catch (e) { /* never started */ } }
 A.nodes = { gain: (...a) => gain(...a), osc: (...a) => osc(...a), biquad: (...a) => biquad(...a), off, stopAt };
 
 /* ---------- context, master bus, safety limiter ---------- */
-A.audio = function audio() {
-  if (!ctx) {
-    const C = window.AudioContext || window.webkitAudioContext;
-    if (!C) throw new Error('Web Audio is not available in this browser.');
-    // Let iPhone play through the ringer switch (iOS 17+).
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older iOS */ }
-    ctx = new C({ latencyHint: 'interactive' });
+function build(c) {
+    ctx = c;
     core.ctx = ctx;
     core.bus = gain(1);               // everything the student hears
     core.analyser = ctx.createAnalyser(); core.analyser.fftSize = 8192; core.analyser.smoothingTimeConstant = .55;
@@ -38,10 +33,20 @@ A.audio = function audio() {
     core.bus.connect(core.analyser);
     core.bus.connect(core.limiter).connect(core.master).connect(ctx.destination);
     buildNoise();
+}
+A.audio = function audio() {
+  if (!ctx) {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) throw new Error('Web Audio is not available in this browser.');
+    // Let iPhone play through the ringer switch (iOS 17+).
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older iOS */ }
+    build(new C({ latencyHint: 'interactive' }));
   }
   if (ctx.state !== 'running') ctx.resume();
   return ctx;
 };
+// The instrument (index.html) shares its own AudioContext so drones, chords and beats run on the same clock as the bass.
+A.attach = function attach(c) { if (!ctx) build(c); return ctx; };
 A.now = () => (ctx ? ctx.currentTime : 0);
 A.ready = () => !!ctx;
 

@@ -1,0 +1,95 @@
+/* Play-screen extras: drone and chord buttons, metronome, beats, pedal slots, and their Lab dropdowns. */
+.px-row{flex:0 0 auto;display:flex;align-items:stretch;gap:6px;min-height:38px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.px-row::-webkit-scrollbar{display:none}
+.px-group{display:flex;gap:5px;flex:0 0 auto;align-items:stretch}
+.px-spacer{flex:1 1 0;min-width:0}
+.px-row button{font:600 clamp(11px,1.05vw,14px) var(--mono);padding:4px 10px;border-radius:5px;white-space:nowrap;min-height:34px}
+.px-drone{border-color:#4f7d70}
+.px-drone.on{background:linear-gradient(#2f6b58,#1f4b3e);color:#f2fff8;border-color:#8fe0bd;box-shadow:0 0 12px #76f9bf55,inset 0 1px #ffffff22}
+.px-drone.pulsing{animation:px-breathe var(--px-period,.5s) ease-in-out infinite}
+@keyframes px-breathe{0%,100%{box-shadow:0 0 4px #76f9bf33}45%{box-shadow:0 0 16px #76f9bfaa}}
+.px-chord.on{background:linear-gradient(#5a4320,#3d2e16);color:#fff3dc;border-color:var(--amber,#ffc060);box-shadow:0 0 12px #ffc06055}
+.px-beat.on{background:linear-gradient(#4a2a26,#33201d);color:#ffe2da;border-color:#ff9683;box-shadow:0 0 10px #ff968355}
+.px-empty{opacity:.6;border-style:dashed!important;font-weight:400!important}
+.px-seqlabel{align-self:center;font:600 12px var(--mono);color:var(--amber,#ffc060);white-space:nowrap;padding:0 4px}
+.px-nav{display:none;gap:4px;flex:0 0 auto}
+.px-nav button{padding:4px 9px}
+/* Sideways on a phone the title bar steps aside; the transport takes its place and this row carries the screen tabs. */
+@media (orientation:landscape) and (max-height:590px){
+  body[data-view=play] header.chrome{display:none}
+  body[data-view=play] .px-nav{display:flex}
+  body[data-view=play] .glass{margin-top:0}
+  .px-row{min-height:30px}
+  .px-row button{min-height:28px;padding:2px 8px;font-size:11px}
+}
+/* Pedal preset slots beside the keys. Empty slots stay faint until filled. */
+.px-slots{display:flex;gap:4px;flex:0 0 auto;align-items:stretch}
+.px-slot{display:flex;flex-direction:row;justify-content:center;align-items:center;gap:4px;line-height:1.05;min-width:52px;padding:2px 7px!important}
+.px-slot b{font:600 12px var(--mono);white-space:nowrap;max-width:9em;overflow:hidden;text-overflow:ellipsis}
+.px-slot small{font:400 9px var(--mono);color:#9fb3aa;letter-spacing:.02em;white-space:nowrap}
+.px-slot.empty{opacity:.5;border-style:dashed;background:transparent}
+.px-slot.empty b{font-weight:400}
+.px-slot.on{background:linear-gradient(#2f6b58,#1f4b3e);border-color:#8fe0bd;color:#f2fff8}
+@media (orientation:landscape) and (max-height:590px){
+  .px-slot{min-width:44px}.px-slot b{font-size:10px}.px-slot small{font-size:8px}
+  body[data-view=play] #play .transport{max-height:46px}
+  body[data-view=play] .performance-bar .bar-field select{max-width:150px}
+  body[data-view=play] .performance-bar #status{display:none}
+  body[data-view=play] .performance-bar #keys{white-space:nowrap}
+}
+.px-dialog{width:min(460px,92vw)}
+.px-dialog-body{display:grid;gap:10px}
+.px-dialog input{min-height:40px;padding:6px 9px;background:#0b1718;color:#e2ede4;border:1px solid #4d6862;border-radius:4px;font-size:16px}
+.px-dialog .primary{background:linear-gradient(#2f6b58,#1f4b3e);border-color:#8fe0bd}
+.px-dialog .danger,.px-editor .danger{border-color:#8a4a40;color:#ffd0c6}
+.px-starters{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
+/* Lab dropdowns */
+.px-labhost{margin-bottom:12px}
+.px-live{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:9px 11px;border:1px solid #4f7d70;border-radius:5px;background:#10221f;margin-bottom:8px}
+.px-live select{flex:1 1 180px;min-width:0}
+.px-fold summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.px-fold summary b{font:400 18px var(--display);color:#f1dbac;letter-spacing:.04em}
+.px-fold summary small{font:12px var(--mono)}
+.px-editor{display:grid;gap:9px;padding-top:9px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));align-items:end}
+.px-editor>.px-tabs,.px-editor>.px-chips,.px-editor>.px-grid,.px-editor>h4,.px-editor>.px-hint,.px-editor>.px-line{grid-column:1/-1}
+.px-editor h4{margin:.6em 0 0;color:var(--amber,#ffc060);font:600 13px var(--mono)}
+.px-tabs,.px-chips,.px-line{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.px-tabs .on{border-color:#ebc183;color:#ffdb9f}
+.px-chips .chip{padding:3px 9px;border-radius:99px}
+.px-label{display:flex;justify-content:space-between;gap:8px;font:600 11px var(--mono);color:var(--muted,#9fb3aa);text-transform:uppercase;letter-spacing:.05em}
+.px-label output{color:var(--amber,#ffc060)}
+.px-slider,.px-choice{display:grid;gap:3px;min-width:0}
+.px-slider input{width:100%}
+.px-choice select,.px-choice input{width:100%;min-height:36px}
+.px-choice input{background:#0b1718;color:#e2ede4;border:1px solid #4d6862;border-radius:4px;padding:4px 8px;font-size:16px}
+.px-toggle{display:flex;gap:8px;align-items:center}
+.px-hint{margin:0;color:var(--muted,#9fb3aa)}
+.px-editor .primary{background:linear-gradient(#2f6b58,#1f4b3e);border-color:#8fe0bd}
+.px-grid{display:grid;grid-template-columns:52px repeat(var(--px-steps,8),minmax(0,1fr));gap:3px;align-items:center}
+.px-cell{min-height:30px;padding:0;border-radius:3px;background:#13292a}
+.px-cell.beat{border-color:#6c8c84}
+.px-cell.on{background:linear-gradient(#ffd48a,#e3a13f);border-color:#ffe0a6}
+@media (orientation:portrait){
+  .px-row.idle{display:none}
+  .px-row{flex-wrap:nowrap;overflow-x:auto;gap:5px;min-height:30px}
+  .px-row .px-group{flex-wrap:nowrap}
+  .px-row .px-spacer{display:none}
+  .px-row button{padding:2px 8px;font-size:12px;min-height:30px;max-width:44vw;overflow:hidden;text-overflow:ellipsis}
+  /* The pedal slots share the line with the key buttons so the pads keep their height. */
+  .px-slots{flex:0 1 118px;min-width:112px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+  .px-slot{min-width:0;flex-direction:column;gap:0;padding:1px 3px!important}
+  .px-slot b{font-size:11px;max-width:100%}
+  .px-slot small{font-size:8px;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%}
+}
+/* Short labels on the Play transport when the screen is narrow. */
+.mt-short{display:none}
+@media (max-width:600px){.mt-long{display:none}.mt-short{display:inline}
+  body[data-view=play] .performance-bar #status{flex:1 1 90px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;line-height:1.2}
+  .px-slot b{font-size:10px}.px-slot small{font-size:10px;line-height:1}
+}
+
+.px-dialog-beats{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.px-dialog-beats button{flex:1 1 40%;min-height:42px}
+.px-dialog-beats button.on{background:linear-gradient(#ffd48a,#e3a13f);color:#1b1608;border-color:#ffe0a6}
+/* iPhone: a long press opens the Lab menu, not the text magnifier or a callout. */
+.px-row button,.px-slot,.px-dialog-beats button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}

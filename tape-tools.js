@@ -50,7 +50,7 @@ export function peaks(buffer,n=320){
 }
 // Analyze one section at a time. Separate the evidence for a key from the
 // evidence for a pulse: a sustained chord and a drum loop need different answers.
-export function analyze(buffer,a,b,meter=4){
+export function analyze(buffer,a,b,meter=4,options={}){
   const sr=buffer.sampleRate, startSample=Math.max(0,Math.floor(a*sr)), endSample=Math.min(buffer.length,Math.ceil(b*sr));
   const samples=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i));
   const h=new Float64Array(12),n=1536;
@@ -100,7 +100,7 @@ export function analyze(buffer,a,b,meter=4){
 
     }
   }
-  const rhythm=estimateRhythm(buffer,a,b,meter);
+  const rhythm=options.rhythm===false?null:estimateRhythm(buffer,a,b,meter);
   const result={keys:[],low:total?lo/total:0,high:total?hi/total:0,audible:peak>.0001||!!rhythm,rhythm};
   if(tonalFrames<Math.min(3,count)||tonalFrames<activeFrames*.18||!total||h.filter(v=>v>Math.max(...h)*.12).length<3)return result;
   const profiles={major:[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88],minor:[6.33,2.68,3.52,5.38,2.6,3.53,2.54,4.75,3.98,2.69,3.34,3.17]};
@@ -204,15 +204,24 @@ export function estimateRhythm(buffer,a,b,meter=4){
   return {bpm:+(60/slope).toFixed(2),downbeat:+(a+downbeat).toFixed(3),meter,accentClear,excerpt:frames*dt};
 }
 
+// A short story for each slot and sound: who made this kind of bass part famous.
+export const BASS_LEGENDS={
+  'Blend · Round Bass':{who:'Malcolm Cecil',text:'A BBC Radio Orchestra bassist turned electronics wizard. With Robert Margouleff he built TONTO, a giant Moog-based synth, and programmed Stevie Wonder’s sounds from Music of My Mind to Fulfillingness’ First Finale.',listen:'the round Moog bass under the clavinet in “Superstition”'},
+  'Fill · Wood Pluck':{who:'Robby Wedel',text:'He came along with a borrowed Moog modular and worked out how to lock its sequencer to a click track. That gave Giorgio Moroder the nonstop pulse of Donna Summer’s “I Feel Love” (1977).',listen:'short plucks in constant motion, with every gap filled'},
+  'Fill · Round Bass':{who:'Kashif',text:'He first played synth bass on a Minimoog in B.T. Express. Later he wrote Evelyn King’s “Love Come Down” (1982) and played its keys and Minimoog bass himself.',listen:'sparse chords, with a low line carrying the weight'},
+  'Stand out · Rubber Bass':{who:'Bernie Worrell, “the Wizard of Woo”',text:'Bootsy Collins passed on the bass part for Parliament’s “Flash Light”, so Bernie played it on three or four linked Minimoogs.',listen:'a meaty, swaggering line that you cannot miss'}
+};
 export function suggestRecipes(result){
   if(!result.audible)return [];
   const low=clamp(result.low,0,1),high=clamp(result.high,0,1),beat=60/(result.rhythm?.bpm||96);
   const ms=(fraction)=>Math.round(clamp(beat*fraction,.035,.32)*1000)/1000;
-  return [
+  const out=[
     {role:'Blend',voice:'Round Bass',why:'A rounded attack leaves space for the guitar.',settings:{cutoff:Math.round(1450-720*high),subMix:+(.14-.11*low).toFixed(2),release:ms(.19-.07*low)}},
     {role:'Fill',voice:low>.35?'Wood Pluck':'Round Bass',why:low>.35?'A short pluck fills the spaces between low notes.':'A deeper layer gives a light low end more weight.',settings:{cutoff:Math.round(920+620*low),subMix:+(.31-.28*low).toFixed(2),release:ms(.42-.3*low)}},
     {role:'Stand out',voice:'Rubber Bass',why:'A resonant attack gives the line an audible edge.',settings:{cutoff:Math.round(950+960*low+350*high),subMix:+(.10-.08*low).toFixed(2),release:ms(.15),resonance:+(3+3*(1-high)).toFixed(1)}}
   ];
+  for(const r of out)r.legend=BASS_LEGENDS[r.role+' · '+r.voice]||null;
+  return out;
 }
 export function sorted(events){return events.sort((a,b)=>a.t-b.t);}
 export function noteSpans(take,withSlides=false){
@@ -243,4 +252,113 @@ export function sliceEvents(take,a,b,tag,includePatch=true){
     if(e.type==='on')held.set(e.id,e);if(e.type==='off')held.delete(e.id);if(e.type==='mute')held.clear();}
   for(const id of held.keys())out.push({type:'off',id:tag+id,t:b});
   return out;
+}
+
+/* ---------- Song structure ----------
+   Splits a track into parts on its bar grid wherever loudness, tone or harmony
+   change (key changes count extra), then names the parts by how they repeat:
+   the loudest repeating part is the chorus, the other repeating part the verse,
+   a quiet start the intro, a quiet or short finish the ending. The names are
+   guesses from the audio alone, so every one can be renamed. */
+export function songStructure(buffer,{bpm,meter=4,downbeat=0,keyMap=[],fixed=false}={}){
+  const sr=buffer.sampleRate,dur=buffer.length/sr,D=Math.max(1,Math.round(sr/11025)),rate=sr/D;
+  const n0=Math.floor(buffer.length/D),mono=new Float32Array(n0),chs=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i));
+  for(const ch of chs)for(let i=0,j=0;i<n0;i++,j+=D){let s=0;for(let k=0;k<D;k++)s+=ch[j+k]||0;mono[i]+=s/D/chs.length;}
+  // Short frames are measured once; any bar grid is then built from them.
+  const L0=bpm>0?60/bpm*meter:2,hopT=Math.min(.25,L0/8),frames=[];
+  const hop=2,fs=rate/hop,N=1024,win=Float64Array.from({length:N},(_,j)=>.5-.5*Math.cos(2*Math.PI*j/(N-1)));
+  const coeff=Array.from({length:60},(_,i)=>2*Math.cos(2*Math.PI*(440*2**((i+32-69)/12))/fs)),frame=new Float64Array(N),pw=new Float64Array(60);
+  for(let t=0;t+hopT<=dur+1e-6;t+=hopT){
+    const a=Math.floor(t*rate),b=Math.min(n0,Math.floor((t+hopT)*rate));
+    let e=0,d=0,prev=mono[a]||0;for(let i=a;i<b;i++){const v=mono[i];e+=v*v;d+=(v-prev)**2;prev=v;}
+    const chroma=new Float64Array(12),s0=a+Math.floor((b-a-N*hop)/2);
+    if(s0>=0&&s0+N*hop<=n0){
+      for(let j=0;j<N;j++)frame[j]=mono[s0+j*hop]*win[j];
+      for(let i=0;i<60;i++){let p=0,q=0,u=0;const c=coeff[i];for(let j=0;j<N;j++){u=frame[j]+c*p-q;q=p;p=u;}pw[i]=Math.sqrt(Math.max(0,p*p+q*q-c*p*q));}
+      const max=Math.max(...pw,1e-6);
+      for(let i=1;i<59;i++)if(pw[i]>=pw[i-1]&&pw[i]>=pw[i+1]&&pw[i]>max*.08)chroma[(i+32)%12]+=(pw[i]/max)**1.5;
+    }
+    frames.push({t,e:e/Math.max(1,b-a),d,rms:Math.sqrt(e/Math.max(1,b-a)),chroma});
+  }
+  const unit=v=>{const m=Math.hypot(...v)||1;return v.map(x=>x/m);};
+  const cos=(x,y)=>x.reduce((s,v,i)=>s+v*y[i],0);
+  function barsFor(L,start){
+    const n=Math.floor((dur-start)/L+.15),feats=[];
+    for(let k=0;k<n;k++){
+      const a=start+k*L,b=a+L,fr=frames.filter(f=>f.t+hopT/2>=a&&f.t+hopT/2<b);
+      let e=0,d=0;const chroma=new Array(12).fill(0),env=[];
+      for(const f of fr){e+=f.e;d+=f.d;env.push(f.rms);for(let c=0;c<12;c++)chroma[c]+=f.chroma[c];}
+      const ms=e/Math.max(1,fr.length),em=env.reduce((s,v)=>s+v,0)/Math.max(1,env.length);
+      feats.push({loud:10*Math.log10(ms+1e-9),bright:e?Math.sqrt(d/(e*hopT*rate)):0,busy:em?Math.sqrt(env.reduce((s,v)=>s+(v-em)**2,0)/Math.max(1,env.length))/em:0,chroma});
+    }
+    for(const key of ['loud','bright','busy']){const v=feats.map(f=>f[key]),m=v.reduce((s,x)=>s+x,0)/Math.max(1,v.length),sd=Math.sqrt(v.reduce((s,x)=>s+(x-m)**2,0)/Math.max(1,v.length))||1;feats.forEach((f,i)=>f['z'+key]=(v[i]-m)/sd);}
+    return {n,feats};
+  }
+  const meanOf=(feats,i,j)=>{const s={loud:0,bright:0,busy:0,chroma:new Array(12).fill(0)},c=Math.max(1,j-i);
+    for(let k=i;k<j;k++){const f=feats[k];s.loud+=f.zloud/c;s.bright+=f.zbright/c;s.busy+=f.zbusy/c;for(let t=0;t<12;t++)s.chroma[t]+=f.chroma[t];}
+    s.chroma=unit(s.chroma);return s;};
+  function noveltyOf(feats,n,start,L){
+    const keyBars=(keyMap||[]).slice(1).map(r=>(r.a-start)/L),nov=new Array(n).fill(0);
+    for(let j=1;j<n;j++){
+      const w=Math.min(4,j,n-j),x=meanOf(feats,j-w,j),y=meanOf(feats,j,j+w);
+      let s=Math.abs(x.loud-y.loud)+.6*Math.abs(x.bright-y.bright)+.5*Math.abs(x.busy-y.busy)+2.2*(1-cos(x.chroma,y.chroma));
+      if(keyBars.some(kb=>Math.abs(kb-j)<=1))s+=1;
+      nov[j]=s*(j%8===0?1.25:j%4===0?1.15:j%2===0?1:.8);
+    }
+    return nov;
+  }
+  // A slightly wrong tempo smears every boundary across two bars. Try nearby tempos and keep
+  // the grid whose part changes land most sharply on bar lines.
+  let best=null;
+  const startOf=L=>bpm>0&&downbeat>=0&&downbeat<dur?downbeat:0;
+  const tries=bpm>0&&!fixed?[0,-.005,.005,-.01,.01,-.015,.015,-.02,.02,-.025,.025,-.03,.03]:[0];
+  for(const dv of tries){
+    const L=L0/(1+dv),start=startOf(L),{n,feats}=barsFor(L,start);if(n<8)continue;
+    const nov=noveltyOf(feats,n,start,L),v=nov.slice(1).sort((x,y)=>y-x),k=Math.max(2,Math.round(n/8));
+    const mean=v.reduce((s,x)=>s+x,0)/v.length||1,score=v.slice(0,k).reduce((s,x)=>s+x,0)/k/mean-(dv?.04:0);
+    if(!best||score>best.score)best={score,L,start,n,feats,nov,bpm:bpm>0?Math.round(bpm*(1+dv)*100)/100:undefined};
+  }
+  if(!best)return {sections:[],bar:L0,bars:0,reason:'The track is too short to split into parts.'};
+  const {L,start,n,feats,nov}=best;
+  const mean=(i,j)=>meanOf(feats,i,j);
+  const vals=nov.slice(1),m=vals.reduce((s,v)=>s+v,0)/vals.length,sd=Math.sqrt(vals.reduce((s,v)=>s+(v-m)**2,0)/vals.length);
+  const gap=n>=16?4:2,maxParts=Math.max(2,Math.min(16,Math.round(n/6)));
+  const cands=[];for(let j=gap;j<=n-gap;j++)if(nov[j]>=nov[j-1]&&nov[j]>=(nov[j+1]??0)&&nov[j]>m+.35*sd)cands.push(j);
+  cands.sort((x,y)=>nov[y]-nov[x]);
+  const cuts=[];for(const j of cands){if(cuts.length>=maxParts-1)break;if(cuts.every(c=>Math.abs(c-j)>=gap))cuts.push(j);}
+  cuts.sort((x,y)=>x-y);
+  const edges=[0,...cuts,n],segs=[];
+  for(let i=0;i<edges.length-1;i++){const s=mean(edges[i],edges[i+1]),f0=edges[i],f1=edges[i+1];
+    let db=0;for(let k=f0;k<f1;k++)db+=feats[k].loud/(f1-f0);
+    segs.push({from:f0+1,to:f1,bars:f1-f0,a:i?start+f0*L:0,b:i===edges.length-2?dur:start+f1*L,db,f:s});}
+  // Group parts that sound alike (same chords, similar level and tone).
+  const groups=[];
+  for(const s of segs){let best=-1,score=.86;
+    groups.forEach((g,gi)=>{const t=g[0].f,sim=cos(s.f.chroma,t.chroma)-.18*Math.abs(s.f.loud-t.loud)-.1*Math.abs(s.f.bright-t.bright);if(sim>score){score=sim;best=gi;}});
+    if(best<0){groups.push([s]);s.group=groups.length-1;}else{groups[best].push(s);s.group=best;}}
+  const letter=i=>String.fromCharCode(65+(i%26));
+  const dbs=segs.map(s=>s.db).sort((x,y)=>x-y),med=dbs[Math.floor(dbs.length/2)];
+  const count=g=>segs.filter(s=>s.group===g).length;
+  const firstS=segs[0],lastS=segs.at(-1);
+  if(segs.length>=3&&(firstS.db<med-2||(firstS.bars<=4&&count(firstS.group)===1)))firstS.kind='Intro';
+  if(segs.length>=3&&(lastS.db<med-2||(lastS.bars<=4&&count(lastS.group)===1)))lastS.kind='Ending';
+  const middle=segs.filter(s=>!s.kind),repeated=[...new Set(middle.map(s=>s.group))].filter(g=>middle.filter(s=>s.group===g).length>=2);
+  const loudOf=g=>{const x=middle.filter(s=>s.group===g);return x.reduce((s,v)=>s+v.db,0)/x.length;};
+  let chorus=null,verse=null;
+  if(repeated.length>=2){chorus=repeated.reduce((x,y)=>loudOf(y)>loudOf(x)?y:x);verse=repeated.filter(g=>g!==chorus).sort((x,y)=>middle.findIndex(s=>s.group===x)-middle.findIndex(s=>s.group===y))[0];}
+  else if(repeated.length===1){const g=repeated[0],others=middle.filter(s=>s.group!==g);
+    const rest=others.length?others.reduce((s,v)=>s+v.db,0)/others.length:-Infinity;
+    if(loudOf(g)>=rest+1)chorus=g;else verse=g;}
+  const firstChorus=segs.findIndex(s=>s.group===chorus&&!s.kind);
+  segs.forEach((s,i)=>{if(s.kind)return;
+    if(s.group===chorus)s.kind='Chorus';
+    else if(s.group===verse)s.kind='Verse';
+    else if(s.bars<=4&&segs[i+1]?.group===chorus&&chorus!=null)s.kind='Pre-chorus';
+    else if(count(s.group)>=2)s.kind='Hook';
+    else if(chorus!=null&&firstChorus>=0&&i>firstChorus)s.kind='Bridge';
+    else if(verse==null&&s.bars>=6&&(firstChorus<0||i<firstChorus)&&!segs.some(x=>x.kind==='Verse'))s.kind='Verse';
+    else s.kind='Part '+letter(s.group);});
+  const totals={},seen={};for(const s of segs)totals[s.kind]=(totals[s.kind]||0)+1;
+  for(const s of segs){seen[s.kind]=(seen[s.kind]||0)+1;s.name=totals[s.kind]>1&&!s.kind.startsWith('Part')?s.kind+' '+seen[s.kind]:s.kind;}
+  return {sections:segs.map(s=>({a:s.a,b:s.b,from:s.from,to:s.to,name:s.name,kind:s.kind,group:letter(s.group)})),bar:L,bars:n,grid:best.bpm?{bpm:best.bpm,meter,downbeat:start}:null};
 }
