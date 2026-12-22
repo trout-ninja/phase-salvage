@@ -93,3 +93,39 @@
 .px-dialog-beats button.on{background:linear-gradient(#ffd48a,#e3a13f);color:#1b1608;border-color:#ffe0a6}
 /* iPhone: a long press opens the Lab menu, not the text magnifier or a callout. */
 .px-row button,.px-slot,.px-dialog-beats button{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+
+/* Song volume shares the line with the live slider sideways, and gets its own line upright. */
+.rails{display:flex;align-items:center;gap:16px;border-top:1px solid var(--rail);flex:0 0 auto}
+.rails .expression-rail{flex:1 1 auto;min-width:0;border-top:0}
+.song-rail{flex:0 1 32%;min-width:150px;display:flex;align-items:center;gap:8px;min-height:26px;color:#a9d8f5;font:11px var(--mono)}
+.song-rail input{flex:1;min-width:42px;accent-color:#8fd0ff;touch-action:none}
+.song-rail output{min-width:4ch;text-align:right}
+@media (orientation:portrait) and (max-width:740px){.rails{flex-direction:column;align-items:stretch;gap:0}.song-rail{flex:0 0 auto;min-height:32px}}
+/* Red while recording, green while a take plays back, amber on the way in. */
+.track-scope[data-tone=rec]{border-color:#ff6f61!important;box-shadow:0 0 14px #ff6f6188}
+.track-scope[data-tone=play]{border-color:#5dff9f!important;box-shadow:0 0 14px #5dff9f77}
+.track-scope[data-tone=ready]{border-color:#ffc060!important}
+.track-scope[data-tone=rec] .track-action{background:#a72a20;color:#fff}
+.track-scope[data-tone=play] .track-action{background:#0c6a37;color:#fff}
+.track-scope[data-tone=ready] .track-action{background:#6b4a12;color:#fff3d8}
+.mini-transport.deciding #rec{box-shadow:inset 0 0 0 2px #ff6f61}
+.mini-transport.deciding #approve{box-shadow:inset 0 0 0 2px #5dff9f;color:#c9ffdf}
+@media (max-width:600px){.mini-transport #rec-label{font-size:.82em;letter-spacing:-.04em}.mini-transport #approve-short{font-size:.8em;letter-spacing:-.05em}}
+.recording-fields select{font-size:14px;padding-inline:7px}
+.track-scope .track-action{white-space:nowrap}
+/* The silent count: a glow around the pads on every beat and a faint number that never blocks a touch. */
+.playdeck{position:relative}
+.playdeck[data-count]::before{content:"";position:absolute;inset:-3px;border-radius:9px;pointer-events:none;z-index:3;box-shadow:0 0 0 3px #ffc060,0 0 20px #ffc060aa}
+.playdeck[data-count]::after{content:attr(data-count);position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:3;color:#fff6df;opacity:.3;font:400 min(40vh,130px)/1 var(--display);text-shadow:0 0 18px #000,0 2px 5px #000}
+.playdeck[data-beat=a]::before{animation:count-a .5s ease-out both}.playdeck[data-beat=b]::before{animation:count-b .5s ease-out both}
+.playdeck[data-count=Rec]::before{box-shadow:0 0 0 3px #ff6f61,0 0 20px #ff6f61aa}
+.playdeck[data-count=Rec]::after,.playdeck[data-count=Play]::after{content:none}
+@keyframes count-a{from{opacity:1}to{opacity:.25}}@keyframes count-b{from{opacity:1}to{opacity:.25}}
+.recording-note{margin:0 0 14px;color:#cfe0d4;line-height:1.4}
+/* Upright, every transport label fits inside its own button. */
+@media (max-width:600px){
+  .mini-transport button,.mini-transport #rec-label,.mini-transport #approve-short{font-size:12px;letter-spacing:-.02em}
+  .mini-transport button{padding-inline:3px}
+  .mini-transport #restart-track{flex:0 1 46px;min-width:42px;font-size:16px}
+  .mini-transport #back-play{flex:0 1 46px}
+}

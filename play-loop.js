@@ -87,7 +87,7 @@ function pixelEnvelope(buffer, index, start, end, width) {
 }
 
 export function drawBackingWave(canvas, buffer, options) {
-  const {start = 0, end, a, b, playhead, bpm, meter, downbeat = 0, labels = false, peaks} = options;
+  const {start = 0, end, a, b, playhead, bpm, meter, downbeat = 0, labels = false, peaks, tone = '', rollFrom = null} = options;
   if (!canvas.clientWidth || !canvas.clientHeight || !(end > start)) return;
   const ratio = Math.min(3, globalThis.devicePixelRatio || 1);
   const w = Math.max(1, Math.round(canvas.clientWidth * ratio)), h = Math.max(1, Math.round(canvas.clientHeight * ratio));
@@ -98,7 +98,12 @@ export function drawBackingWave(canvas, buffer, options) {
   const px = t => (t - start) / (end - start) * w;
   ctx.fillStyle = '#0b1a1c'; ctx.fillRect(0, 0, w, h);
   const left = clamp(px(a), 0, w), right = clamp(px(b), 0, w);
-  ctx.fillStyle = '#294338'; ctx.fillRect(left, 0, right - left, h);
+  // The lead-up before a take, then the loop: red while recording, green while a take plays back.
+  if (Number.isFinite(rollFrom) && rollFrom < a) {
+    ctx.fillStyle = '#1c2f3a'; ctx.fillRect(clamp(px(rollFrom), 0, w), 0, left - clamp(px(rollFrom), 0, w), h);
+  }
+  ctx.fillStyle = tone === 'rec' ? '#7c211c' : tone === 'play' ? '#147a43' : tone === 'ready' ? '#4c3a1a' : '#294338';
+  ctx.fillRect(left, 0, right - left, h);
   const bar = 60 * meter / bpm;
   if (bar > 0 && Number.isFinite(bar)) {
     const spacing = (labels ? 54 : 14) * ratio;
@@ -145,13 +150,19 @@ export function drawBackingWave(canvas, buffer, options) {
     }
   }
   drawBassLine(ctx,options.bassLine,{start,end,w,h,ratio});
-  for (const [time, title] of [[a, 'A'], [b, 'B']]) {
+  if (tone === 'rec' || tone === 'play') {
+    ctx.fillStyle = tone === 'rec' ? '#ff6f61' : '#5dff9f';
+    ctx.fillRect(left, 0, right - left, 2.5 * ratio); ctx.fillRect(left, h - 2.5 * ratio, right - left, 2.5 * ratio);
+  }
+  const marks = [[a, 'A'], [b, 'B']];
+  if (Number.isFinite(rollFrom) && rollFrom < a - .02) marks.unshift([rollFrom, '▸']);
+  for (const [time, title] of marks) {
     if (time < start || time > end) continue;
     const x = clamp(px(time), 0, w - 2 * ratio);
-    ctx.fillStyle = '#ffbd61'; ctx.fillRect(x, 0, 2 * ratio, h);
+    ctx.fillStyle = title === '▸' ? '#8fd0ff' : '#ffbd61'; ctx.fillRect(x, 0, 2 * ratio, h);
     if (labels) {
       const bw = 16 * ratio, bh = 17 * ratio;
-      const tabX = clamp(title === 'A' ? x : x - bw, 0, Math.max(0, w - bw));
+      const tabX = clamp(title !== 'B' ? x : x - bw, 0, Math.max(0, w - bw));
       ctx.fillRect(tabX, h - bh, bw, bh);
       ctx.fillStyle = '#302317'; ctx.font = 'bold ' + Math.round(12 * ratio) + 'px ui-monospace,monospace';
       ctx.fillText(title, tabX + 4 * ratio, h - 4 * ratio);
@@ -181,7 +192,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       <label>View <input type="range" min="0" max="10000" step="1" value="0" data-loop-scroll aria-label="Scroll zoomed waveform"></label>
     </div>
     <div class="loop-tools loop-edits">
-      <div role="group" aria-label="Edit target"><button data-loop-mode="start" aria-pressed="true">Start</button><button data-loop-mode="end" aria-pressed="false">End</button><button data-loop-mode="move" aria-pressed="false">Move</button></div>
+      <div role="group" aria-label="Edit target"><button data-loop-mode="start" aria-pressed="true">Start</button><button data-loop-mode="end" aria-pressed="false">End</button><button data-loop-mode="move" aria-pressed="false">Move</button><button data-loop-mode="from" aria-pressed="false" title="Where playback starts before a take">Play from</button></div>
       <div role="group" aria-label="Nudge selected target"><button data-loop-op="earlier" aria-label="Nudge earlier">−</button>
       <select data-loop-step aria-label="Nudge step"><option value="0.001">1 ms</option><option value="0.01" selected>10 ms</option><option value="0.1">100 ms</option><option value="beat">1 beat</option><option value="bar">1 bar</option></select>
       <button data-loop-op="later" aria-label="Nudge later">+</button></div>
@@ -219,7 +230,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   function drawDetail(t = info()) {
     if (!panel.open) return;
     resetSource(t);
-    const {a, b} = drag?.candidate || t;
+    const {a, b} = drag?.candidate || t, rollFrom = drag?.candidate?.from ?? t.rollFrom;
     const line = showBassLine ? recorder.getBassLine() : null;
     const model = bassLineModel(line?.take);
     if (line?.take !== displayedTake && model?.notes) {
@@ -227,7 +238,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       if (!nearby || line.take.duration < (viewEnd-viewStart)*.2) frameTake(line.take, t.duration);
     }
     displayedTake = line?.take;
-    const gain = drawBackingWave(detail, recorder.getWaveBuffer(), {...t, start:viewStart, end:viewEnd, a, b,
+    const gain = drawBackingWave(detail, recorder.getWaveBuffer(), {...t, start:viewStart, end:viewEnd, a, b, rollFrom,
       playhead:line?.playhead ?? head(t), bassLine:model, labels:true, autoGain:true});
     lineCaption.hidden = !showBassLine;
     hearLine.hidden = !showBassLine || !model?.notes;
@@ -255,7 +266,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     const auditionButton = q('[data-loop-op="audition"]');
     const auditionLabel = t.recording ? 'Stop recording' : t.playing ? 'Stop loop' : 'Play loop';
     if (auditionButton.textContent !== auditionLabel) auditionButton.textContent = auditionLabel;
-    const tip = mode === 'move' ? 'Drag to move the whole loop. Tap outside it to move it there.' :
+    const tip = mode === 'from' ? 'Tap or drag left of A: a take plays in from there (▸) and records from A.' : mode === 'move' ? 'Drag to move the whole loop. Tap outside it to move it there.' :
       'Tap or drag anywhere on the wave to set the ' + mode + '.';
     const snap = t.snap && t.snap !== 'free' ? ' Snaps to ' + t.snap + '.' : '';
     const hint = errorMessage || (t.recording ? 'Stop recording to edit the loop.' :
@@ -293,13 +304,14 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     if (event.key === 'Escape') { event.preventDefault(); close(); }
   });
   window.addEventListener('phase-tab', e => { if (e.detail !== 'play') close(false); });
-  function target(a, b) { return mode === 'start' ? a : mode === 'end' ? b : (a + b) / 2; }
+  function target(a, b) { return mode === 'from' ? info().rollFrom ?? a : mode === 'start' ? a : mode === 'end' ? b : (a + b) / 2; }
   function selectMode(next) {
     mode = next;
     for (const el of panel.querySelectorAll('[data-loop-mode]')) el.setAttribute('aria-pressed', String(el.dataset.loopMode === mode));
   }
   function candidate(a, b, value, duration) {
     const gap = Math.min(.03, duration);
+    if (mode === 'from') return {a, b, from:clamp(value, 0, a)};
     if (mode === 'start') return {a:clamp(value, 0, Math.max(0, b - gap)), b};
     if (mode === 'end') return {a, b:clamp(value, Math.min(duration, a + gap), duration)};
     const length = b - a, next = clamp(value - length / 2, 0, Math.max(0, duration - length));
@@ -307,6 +319,10 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   }
   async function commit(region) {
     const t = info();
+    if (region?.from != null) {
+      try { recorder.setRollFrom(region.from >= t.a - .02 ? 'a' : 'mark', region.from); } catch (error) { errorMessage = error.message; }
+      drawDetail(); return;
+    }
     if (t.recording || saving || (Math.abs(t.a - region.a) < 1e-8 && Math.abs(t.b - region.b) < 1e-8)) return;
     saving = true; errorMessage = '';
     try { await recorder.setPlayRegion(region.a, region.b); }
