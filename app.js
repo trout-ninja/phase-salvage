@@ -64,6 +64,19 @@ function status(message) {
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,2300);
 }
 
+// Listening level for the bass: the live synth and takes playing back both pass through it.
+// Recording, saved takes and exports are taken before this point, so it never changes them.
+let bassBus=null,bassLevel=Math.max(0,Math.min(1.5,Number(read('phase:bass-volume',1))));
+if(!Number.isFinite(bassLevel))bassLevel=1;
+function bassOut(){
+  if(!bassBus){bassBus=ctx.createGain();bassBus.gain.value=bassLevel;bassBus.connect(ctx.destination);}
+  return bassBus;
+}
+function setBassVolume(value){
+  bassLevel=Math.max(0,Math.min(1.5,value));
+  if(bassBus)bassBus.gain.setTargetAtTime(bassLevel,ctx.currentTime,.007);
+  store('phase:bass-volume',bassLevel);
+}
 async function audio(){
   if(!ctx){
     const Context = window.AudioContext || window.webkitAudioContext;
@@ -74,7 +87,7 @@ async function audio(){
   }
   // Request resumption inside the initiating gesture on iOS.
   const ready=ctx.state!=='running'?ctx.resume():null;
-  if(!engine) {engine=makeEngine(ctx);engine.setPatch(patch);}
+  if(!engine) {engine=makeEngine(ctx,bassOut());engine.setPatch(patch);}
   if(ready) await ready;
   return engine;
 }
@@ -114,7 +127,7 @@ function setPatch(next){
 const api = {
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{releaseNotes();engine?.mute();},
-  audio, ctx:()=>ctx, getPatch:()=>clone(patch), setPatch,status,showCount,
+  audio, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   getKey:()=>({...selection}),
@@ -405,11 +418,12 @@ function drawPins(){
 const expression=setupExpression($('.performance-bar'),$('#pin-fields'),api);
 setupBassMonitor($('#bass-monitor'),()=>api.adjustments.engine()?.analyser || engine?.analyser);
 const outputSlider=$('#preset-volume');
-const outputField=numberField({label:'Preset output percent', min:0,max:100,step:1,value:Math.round((patch.volume??.85)*100),
+const outputField=numberField({label:'Recorded synth level percent', min:0,max:100,step:1,value:Math.round((patch.volume??.85)*100),
   onCommit:percent=>{outputSlider.value=percent/100;const p=clone(patch);p.volume=percent/100;setPatch(p);api.adjustments.preview();}});
 outputField.id='level-readout';$('#level-editor').replaceWith(outputField);
 $('#pin-fields').before(api.adjustments.toggle());
-outputSlider.oninput=()=>{const p=clone(patch);p.volume=+outputSlider.value;outputField.value=Math.round(p.volume*100);setPatch(p);};
+outputSlider.oninput=()=>{const p=clone(patch);p.volume=+outputSlider.value;outputField.value=Math.round(p.volume*100);setPatch(p);
+  if(recorder.trackInfo().tone==='play')status('That sets the level of your next take. To change this one while it plays, use the Bass slider on Play.');};
 onRangeCommit(outputSlider,()=>api.adjustments.preview());
 $('#pins').onclick=()=>{drawPins();expression.configure();outputSlider.value=patch.volume??.85;outputField.value=Math.round(+outputSlider.value*100);$('#pin-dialog').showModal();};
 document.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>stepHistory(b.dataset.history==='undo'?-1:1));
@@ -440,7 +454,13 @@ modeChoice.addEventListener('phase-mode',reflectSetup);
 // Song volume, beside the live slider.
 const songRail=document.createElement('label');songRail.className='song-rail';
 songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0" max="100" step="1" aria-label="Song volume"><output></output>';
-const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),songRail);
+const bassRail=document.createElement('label');bassRail.className='song-rail bass-rail';
+bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0" max="150" step="1" aria-label="Bass listening volume"><output></output>';
+const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
+const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);
+const bassSlider=bassRail.querySelector('input'),bassReadout=bassRail.querySelector('output');
+bassSlider.value=Math.round(bassLevel*100);bassReadout.textContent=bassSlider.value+'%';
+bassSlider.oninput=()=>{setBassVolume(+bassSlider.value/100);bassReadout.textContent=bassSlider.value+'%';};
 const songSlider=songRail.querySelector('input'),songReadout=songRail.querySelector('output');
 function reflectSongVolume(){const v=Math.round(recorder.songVolume()*100);if(+songSlider.value!==v)songSlider.value=v;songReadout.textContent=v+'%';}
 songSlider.oninput=()=>recorder.setSongVolume(+songSlider.value/100);

@@ -78,7 +78,7 @@ export function editPreviews(api, idle) {
           subMix:0,fm:0,noise:0,unison:1,vibrato:0,release:.03,pedals:[]});
         patch.layers[1].enabled = false; patch.pedals = [];
       }
-      engine = makeEngine(ctx);
+      engine = makeEngine(ctx, api.bassOut?.());
       engine.setPatch(patch);
       const layers = patch.layers.filter(layer => layer.enabled !== false);
       const attack = Math.max(0, ...layers.map(v => Number(v.attack) || 0));
