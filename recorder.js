@@ -105,7 +105,7 @@ export function setupRecorder(root,api){
   const getTake=id=>takeById.get(id)||(id&&decision?.take?.id===id?decision.take:undefined);
   // Recording choices that belong to the player rather than one song: remembered on this device.
   const flowKey='phase:record-flow',modes=['loop','cycle','review'];
-  let flow={mode:'loop',after:'wait',count:'silent',next:'ask'};
+  let flow={mode:'loop',after:'wait',count:'silent',next:'ask',early:'1',overlap:'blend'};
   try{const saved=JSON.parse(localStorage.getItem(flowKey)||'{}');if(saved&&typeof saved==='object')flow={...flow,...saved};}catch{}
   const saveFlow=()=>{try{localStorage.setItem(flowKey,JSON.stringify(flow));}catch{}};
   const recordMode=()=>modes.includes(song.recordMode)?song.recordMode:modes.includes(flow.mode)?flow.mode:'loop';
@@ -132,6 +132,17 @@ export function setupRecorder(root,api){
     song.rollFrom=mode;song.leadIn=mode==='prev';refreshInputs();scheduleSave();draw();
     const from=rollStart();
     status(from<song.a-.02?'Recording will play from '+clock(from)+', and the take starts at '+clock(song.a)+'.':'Recording starts at B, with no lead-up.');
+  }
+  // How long before B the pads open. Notes played in that window belong to the take, as its lead-in.
+  const earlySeconds=()=>{const beat=60/song.bpm;return flow.early==='bar'?beat*song.meter:flow.early==='free'?beat:Math.max(0,+flow.early||0)*beat;};
+  let runOnce=null;
+  const inputLocked=()=>!!(session?.lockUntil&&ctx.currentTime<session.lockUntil);
+  const canSkip=()=>!!(session?.lockUntil&&session.passStart===session.origin&&session.passStart-ctx.currentTime>3*60/song.bpm*song.meter);
+  // Jump to the last two bars before the take.
+  async function skipAhead(){
+    if(!canSkip())return;
+    const from=Math.max(0,song.a-2*60/song.bpm*song.meter);
+    stop();runOnce={from};await start(true);
   }
   const repeatCount=()=>song.breather?'gap':song.countOver?'over':'off';
   function setRepeatCount(mode){
@@ -166,12 +177,12 @@ export function setupRecorder(root,api){
     if(fullPlayback)return fullHead();
     if(session){const t=ctx.currentTime-session.passStart;return t>=0?song.a+Math.min(t,song.b-song.a):session.passStart===session.origin&&song.a+t>=session.rollFrom-.001?song.a+t:null;}
     if(reviewing&&Number.isFinite(reviewing.start)){const t=ctx.currentTime-reviewing.start,take=getTake(reviewing.id);
-      if(take&&t>=0&&ofTrack(take.sourceKey))return take.start+(reviewing.repeat?t%reviewing.duration:Math.min(t,reviewing.duration));}
+      if(take&&t>=-(reviewing.lead||0)&&ofTrack(take.sourceKey))return take.start+(reviewing.repeat?t%reviewing.duration:Math.min(t,reviewing.duration));}
     return null;
   }
   // Red while a take records, green while one plays back, amber on the way in.
   const toneNow=()=>session?.record?(ctx.currentTime>=session.passStart?'rec':'ready'):reviewing&&Number.isFinite(reviewing.start)?'play':'';
-  const state=()=>({name:song.name,auditioning:isAuditioning(),recording:!!session?.record,playing:!!session||!!fullPlayback,playhead:headNow(),tone:toneNow(),rollFrom:rollMode()==='a'?null:rollStart(),rollMode:rollMode(),recordMode:recordMode(),repeatCount:repeatCount(),
+  const state=()=>({name:song.name,auditioning:isAuditioning(),recording:!!session?.record,playing:!!session||!!fullPlayback,playhead:headNow(),tone:toneNow(),rollFrom:session?.record&&session.rollFrom<song.a?session.rollFrom:rollMode()==='a'?null:rollStart(),locked:inputLocked(),opensIn:session?.lockUntil?Math.max(0,session.lockUntil-ctx.currentTime):0,canSkip:canSkip(),early:flow.early,overlap:flow.overlap,rollMode:rollMode(),recordMode:recordMode(),repeatCount:repeatCount(),
     after:flow.after,next:flow.next,takeNo:takeNo(),sectionName:currentSection()?.name||sectionLabel(song.a,song.b),sections:orderedSections().map(r=>({a:r.a,b:r.b,name:r.name})),countSound:flow.count,cycle:cycle?.phase||'',a:song.a,b:song.b,
     bpm:song.bpm,meter:song.meter,downbeat:song.downbeat,snap:song.snap,sourceKey:song.sourceKey,progress:session?clamp((ctx.currentTime-session.passStart)/(song.b-song.a),0,1):0,
     ...countStatus(),countMode:countMode(),peaks:overview,armed:!!session?.record,keeping:!!session?.keepNext,passNumber:session?takeNo():0});
@@ -324,8 +335,8 @@ export function setupRecorder(root,api){
     }
     return backingBus;
   }
-  function source(buffer,when,offset,length,gain=1,repeat=false){
-    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(buffer===inputBuffer?backingDestination():ctx.destination);
+  function source(buffer,when,offset,length,gain=1,repeat=false,backing=buffer===inputBuffer){
+    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing?backingDestination():ctx.destination);s.level=v.gain;
     if(repeat){s.loop=true;s.loopStart=offset;s.loopEnd=offset+length;s.start(when,offset);}
     else s.start(when,Math.max(0,offset),length);
     sourceNodes.add(s);s.onended=()=>{sourceNodes.delete(s);v.disconnect();s.disconnect();};return s;
@@ -389,14 +400,17 @@ export function setupRecorder(root,api){
   }
   function cuePass(t){
     const length=song.b-song.a;
-    source(inputBuffer,t,song.a,length);
+    const backing=source(inputBuffer,t,song.a,length),fade=session?.fade;
+    if(fade&&t===session.origin){fade.main.push(backing.level);if(fade.done){backing.level.setValueAtTime(0,t);backing.level.setValueAtTime(0,Math.max(t,fade.endAt-.04));backing.level.linearRampToValueAtTime(1,Math.max(t+.001,fade.endAt));}}
     // Beats, the metronome and chord sequences line up with each pass.
     window.dispatchEvent(new CustomEvent('phase-pass',{detail:{time:t,bpm:song.bpm,meter:song.meter,length}}));
   }
   function tick(){
     if(!session)return;const now=ctx.currentTime,len=song.b-song.a;
-    if(session.onePass&&session.preroll&&now>=session.passStart){
+    if(session.preroll&&now>=session.passStart){
       liveCurrent.events=[...session.held.values()].map(e=>({...e,t:0}));
+      liveCurrent.patch=clone(api.getPatch());
+      const played=leadIn(session);if(played)Object.assign(liveCurrent,played);
       session.preroll=false;
     }
     if(session.onePass&&now>=session.passStart+len){
@@ -446,7 +460,8 @@ export function setupRecorder(root,api){
     const fresh=record&&!base&&!punch,cycling=fresh&&recordMode()==='cycle',onePass=cycling||fresh&&recordMode()==='review';
     const gap=song.breather&&!onePass?60/song.bpm*song.meter:0;
     // Lead-up: play the song from an earlier point, with the takes already chosen there, and arrive at A.
-    let from=(fresh||!record&&!base&&!punch)&&!resuming?rollStart():song.a,parts=[];
+    const run=fresh?runOnce:null;runOnce=null;
+    let from=run?clamp(run.from,0,song.a):(fresh||!record&&!base&&!punch)&&!resuming?rollStart():song.a,parts=[];
     if(song.a-from<=.05)from=song.a;
     else{const list=picked().filter(x=>!x.r.bounced&&x.take.start<song.a-.02&&x.take.start+x.take.duration>from);
       const bufs=list.length?await takeBuffers(list).catch(()=>null):null;
@@ -454,19 +469,25 @@ export function setupRecorder(root,api){
       if(bufs)parts=placements(list,bufs);}
     const bar=60/song.bpm*song.meter,span=song.a-from;
     const firstCount=!resuming&&(record?countMode()!=='off':countMode()==='both');
+    const early=fresh?Math.min(earlySeconds(),span):0,under=early>0?await getUnder(song.a).catch(()=>null):null;
+    if(request!==startRequest){if(!session)api.stopLiveCapture?.();return;}
     const lead=Math.max(span,firstCount||(record&&punch)?bar:0);
     const origin=ctx.currentTime+.06+lead;
     if(cycling)cycle={...(cycle||{done:0,take:null}),phase:'rec',run:(cycle?.run||0)+1};else cycle=null;
-    followed='';session={record,onePass,cycle:cycling,preroll:onePass,origin,firstCount,passStart:origin,rollFrom:from,gap:record?gap:0,next:origin,number:0,held:new Map(),automationBase:base};
+    followed='';session={record,onePass,cycle:cycling,preroll:fresh,early,earlyEvents:[],lockUntil:fresh&&span>.05&&flow.early!=='free'?origin-early:0,origin,firstCount,passStart:origin,rollFrom:from,gap:record?gap:0,next:origin,number:0,held:new Map(),automationBase:base};
     if(firstCount&&!silentCount())metronome(origin-bar);
-    if(span)source(inputBuffer,origin-span,from,span);
+    if(span){
+      const before=source(inputBuffer,origin-span,from,span);
+      if(under){const skip=Math.max(0,from-under.start),u=source(under.buf,origin-(song.a-under.start)+skip,skip,under.buf.duration-skip,0,false,true);
+        session.fade={under:u.level,main:[before.level],endAt:origin+under.end-song.a,done:false};}
+    }
     for(const p of parts){const s0=Math.max(from,p.start),s1=Math.min(song.a,p.end);
       if(s1>s0)source(p.buf,origin-(song.a-s0),s0-p.start,s1-s0);}
     if(punch&&lead){const pre=Math.min(lead,song.a);if(pre>.01)source(inputBuffer,origin-pre,song.a-pre,pre);}
     liveCurrent=freshTake(origin,api.getPatch(),session.held);
     session.replayIndex=0;
     interval=setInterval(tick,24);tick();decisionChanged();
-    if(span){status('Playing from '+clock(from)+(parts.length?' with your takes':'')+'. '+(record?'Recording':'The loop')+' starts at '+(currentSection()?.name||clock(song.a))+', in '+Math.round(span)+' s.');return;}
+    if(span){status('Playing from '+clock(from)+(parts.length?' with your takes':'')+'. '+(record?'Recording':'The loop')+' starts at '+(currentSection()?.name||clock(song.a))+', in '+Math.round(span)+' s.'+(session.lockUntil?' Pads are locked until '+(early?'just before then.':'then.'):''));return;}
     if(cycling){status('Take '+takeNo()+'. It plays back when the loop reaches C.');return;}
     status(onePass?'Recording one take. It plays back when the loop reaches C, then you choose Keep or Retake.':record?'Recording. Each trip from B to C is one take. Tap ★ Keep to save the whole one you are playing.':'Playing the guitar loop. Tap ● Rec when you are ready.');
   }
@@ -487,10 +508,51 @@ export function setupRecorder(root,api){
     api.stopLiveCapture?.();session=null;liveCurrent=null;punch=null;clearInterval(interval);
     for(const s of sourceNodes){try{s.stop();}catch{}}sourceNodes.clear();api.showCount?.('');q('[data-clock]').textContent='STOP';draw();renderTakes();decisionChanged();
   }
+  // Notes from the early window, timed from where that window opens.
+  function leadIn(run){
+    const from=run.passStart-run.early,open=new Map(),out=[];let begun=false;
+    if(!(run.early>0))return null;
+    const begin=()=>{if(begun)return;begun=true;for(const v of open.values())out.push({...v,t:0});};
+    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost'])if(e[k]!=null)v[k]=e[k];return v;};
+    for(const e of run.earlyEvents){
+      if(e.time>=from){begin();out.push(tidy(e));continue;}
+      if(e.type==='on')open.set(e.id,tidy(e));if(e.type==='off')open.delete(e.id);if(e.type==='mute')open.clear();
+      if(e.type==='slide'&&open.has(e.id))open.get(e.id).midi=e.midi;
+    }
+    begin();
+    return out.some(e=>e.type==='on')?{lead:run.early,leadEvents:out}:null;
+  }
+  const leadOnset=t=>t.start-t.lead+t.leadEvents.find(e=>e.type==='on').t;
+  // The song without the last accepted take, for the few seconds around where that take ends.
+  let underBuffer=null;
+  async function getUnder(at){
+    const u=song.under;if(flow.overlap!=='fade'||!u||u.sourceKey!==song.sourceKey||!near(u.next,at))return null;
+    if(underBuffer?.key!==u.sourceKey){
+      const blob=await store('get','under:'+song.folderId).catch(()=>null);if(!blob)return null;
+      const buf=await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>null);if(!buf)return null;
+      underBuffer={key:u.sourceKey,buf};
+    }
+    return {buf:underBuffer.buf,start:u.start,end:u.start+underBuffer.buf.duration};
+  }
+  // Swap the last take out of one channel from the moment the lead-in starts.
+  function fadeChannel(data,firstFrame,c,under,onset){
+    const rate=under.buf.sampleRate,u=under.buf.getChannelData(Math.min(c,under.buf.numberOfChannels-1)),base=Math.round(under.start*rate),on=Math.round(onset*rate),ramp=.04*rate;
+    for(let f=Math.max(on,base,firstFrame),end=Math.min(base+u.length,firstFrame+data.length);f<end;f++){
+      const k=Math.min(1,(f-on)/ramp),i=f-firstFrame;data[i]=data[i]*(1-k)+u[f-base]*k;}
+  }
+  // The same swap while recording, at the first early note.
+  function fadeUnderLeadIn(){
+    const fade=session?.fade;if(!fade||fade.done)return;fade.done=true;
+    const now=ctx.currentTime;
+    fade.under.setValueAtTime(0,now);fade.under.linearRampToValueAtTime(1,now+.04);
+    for(const level of fade.main){level.setValueAtTime(1,now);level.linearRampToValueAtTime(0,now+.04);level.setValueAtTime(0,Math.max(now+.05,fade.endAt-.04));level.linearRampToValueAtTime(1,Math.max(now+.06,fade.endAt));}
+  }
   function event(e){
     if(!session)return;tick();if(!session||!liveCurrent)return;
     if(ctx.currentTime<session.passStart){
-      if(session.onePass){
+      if(session.preroll){
+        if(['on','off','slide','mute'].includes(e.type))session.earlyEvents.push({...e,time:e.time??ctx.currentTime});
+        if(e.type==='on'&&ctx.currentTime>=session.passStart-session.early)fadeUnderLeadIn();
         if(e.type==='on')session.held.set(e.id,{...e,t:0});
         if(e.type==='off')session.held.delete(e.id);
         if(e.type==='mute')session.held.clear();
@@ -529,10 +591,30 @@ export function setupRecorder(root,api){
     try{await audition(turn.take,null,true,false,finished);}
     catch(error){if(cycle===turn&&turn.run===run){turn.phase='wait';decisionChanged();status('Playback unavailable. '+(error.message||'Try Hear take.'));}}
   }
+  // A take with a lead-in renders as one performance, so a note held across B stays one note.
+  // It is then split at B: the take itself still starts exactly on its section line.
+  const leads=new Map();
+  function rememberLead(id,buf){leads.set(id,buf);if(leads.size>24)leads.delete(leads.keys().next().value);}
+  const hasLead=t=>t?.lead>0&&Array.isArray(t.leadEvents)&&t.leadEvents.some(e=>e.type==='on');
+  async function splitRender(t){
+    if(!hasLead(t))return {main:await render(t),lead:null};
+    const open=new Set();for(const e of t.leadEvents){if(e.type==='on')open.add(e.id);if(e.type==='off')open.delete(e.id);if(e.type==='mute')open.clear();}
+    const carried=new Set(t.events.filter(e=>e.type==='on'&&e.t<.001&&open.has(e.id)).map(e=>e.id));
+    const whole={...t,duration:t.lead+t.duration,events:[...t.leadEvents,...[...open].filter(id=>!carried.has(id)).map(id=>({type:'off',id,t:t.lead})),
+      ...t.events.filter(e=>!(e.type==='on'&&e.t<.001&&carried.has(e.id))).map(e=>({...e,t:e.t+t.lead}))]};
+    const full=await render(whole),n=Math.round(t.lead*full.sampleRate),cut=(a,b)=>{const out=ctx.createBuffer(2,b-a,full.sampleRate);for(let c=0;c<2;c++)out.copyToChannel(full.getChannelData(c).subarray(a,b),c);return out;};
+    return {main:cut(n,full.length),lead:cut(0,n)};
+  }
+  async function getLead(t){
+    if(!hasLead(t))return null;if(leads.has(t.id))return leads.get(t.id);
+    const blob=await store('get','lead:'+t.id).catch(()=>null);
+    const buf=blob?await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>null):null;
+    const out=buf||(await splitRender(t)).lead;rememberLead(t.id,out);return out;
+  }
   async function getRendered(t){
     if(renders.has(t.id))return renders.get(t.id);
     const promise=(async()=>{const blob=originalAudio.get(t.id)||await store('get','audio:'+t.id).catch(()=>null);
-      if(blob)return ctx.decodeAudioData(await blob.arrayBuffer());return render(t);})();
+      if(blob)return ctx.decodeAudioData(await blob.arrayBuffer());const r=await splitRender(t);if(r.lead)rememberLead(t.id,r.lead);return r.main;})();
     renders.set(t.id,promise);try{return await promise;}catch(e){renders.delete(t.id);throw e;}
   }
   function keep(t){
@@ -551,7 +633,7 @@ export function setupRecorder(root,api){
     const owner=song,live=livePassAudio.get(t.id);
     status('Saving '+t.name+'…');
     const job=queueWrite(async()=>{
-      const b=await getRendered(t),audio=wav(b,0,audibleFrames(b,t.duration));
+      const b=await getRendered(t),audio=wav(b,0,audibleFrames(b,t.duration)),leadPart=await getLead(t);
       const original=live?await live:null,extra=extrasPassAudio.get(t.id),extrasBlob=extra?await extra:null;
       if(owner!==song)throw Error('The active project changed.');
       if(extrasBlob)t.extras=true;
@@ -559,6 +641,7 @@ export function setupRecorder(root,api){
       snapshot.takes.push(clone(t));
       snapshot.lastSaved=t.id;
       const writes=[...songWrites(snapshot),['audio:'+t.id,audio]];
+      if(leadPart)writes.push(['lead:'+t.id,wav(leadPart,0,leadPart.length)]);
       if(original)writes.push(['live:'+t.id,original]);
       if(extrasBlob)writes.push(['extras:'+t.id,extrasBlob]);
       const key=owner.sourceKey,needsSource=key!=='demo'&&!storedSources.has(key);
@@ -590,7 +673,7 @@ export function setupRecorder(root,api){
     song.takes.splice(i,1);if(song.lastSaved===t.id)song.lastSaved=song.takes.at(-1)?.id;
     originalAudio.delete(t.id);renders.delete(t.id);
     await queueWrite(()=>store('batch',songWrites(clone(song))));
-    await queueWrite(()=>store('delete','audio:'+t.id)).catch(()=>{});
+    await queueWrite(()=>store('delete','audio:'+t.id)).catch(()=>{});await queueWrite(()=>store('delete','lead:'+t.id)).catch(()=>{});
     return true;
   }
   async function removeTake(t){
@@ -667,11 +750,16 @@ export function setupRecorder(root,api){
     }
     await goSection(r);renderSections();
   }
-  async function takeBuffers(list){status('Preparing your takes…');return Promise.all(list.map(x=>getRendered(x.take)));}
+  async function takeBuffers(list){status('Preparing your takes…');return Promise.all(list.map(async x=>{const b=await getRendered(x.take);await getLead(x.take);return b;}));}
   // Each section's take plays from its start until the next chosen section begins.
   function placements(list,bufs){
-    return list.map((x,i)=>{const start=x.take.start,next=list.slice(i+1).find(y=>y.take.start>start+.02),
-      end=Math.min(start+bufs[i].duration,next?next.take.start:Infinity);return {x,buf:bufs[i],start,end};}).filter(p=>p.end>p.start);
+    const parts=[];
+    list.forEach((x,i)=>{const start=x.take.start,next=list.slice(i+1).find(y=>y.take.start>start+.02)?.take,lead=hasLead(x.take)?leads.get(x.take.id):null;
+      const stopAt=!next?Infinity:hasLead(next)&&flow.overlap==='fade'?Math.max(start+.05,leadOnset(next)):next.start;
+      parts.push({x,buf:bufs[i],start,end:Math.min(start+bufs[i].duration,stopAt)});
+      // The lead-in is its own piece in front of the take.
+      if(lead)parts.push({x:{take:{}},buf:lead,start:Math.max(0,start-lead.duration),end:start});});
+    return parts.filter(p=>p.end>p.start);
   }
   async function playAssembled(fromLead){
     stop();stopAudition();
@@ -733,7 +821,7 @@ export function setupRecorder(root,api){
     await flushSave();const s=await store('get','song:'+id);if(!s){renderFolders();throw Error('That folder could not be read on this device.');}
     resetSessionState();await openSong(s);await flushSave();status('Opened "'+folderName()+'".');
   }
-  async function deleteAudio(ids){for(const id of ids){await queueWrite(()=>store('delete','audio:'+id)).catch(()=>{});await queueWrite(()=>store('delete','live:'+id)).catch(()=>{});await queueWrite(()=>store('delete','extras:'+id)).catch(()=>{});}}
+  async function deleteAudio(ids){for(const id of ids){await queueWrite(()=>store('delete','audio:'+id)).catch(()=>{});await queueWrite(()=>store('delete','lead:'+id)).catch(()=>{});await queueWrite(()=>store('delete','live:'+id)).catch(()=>{});await queueWrite(()=>store('delete','extras:'+id)).catch(()=>{});}}
   async function clearFolder(){
     const n=song.takes.length;
     if(!confirm('Remove all '+n+' kept take'+(n===1?'':'s')+(recent.length?' and '+recent.length+' unkept':'')+' from "'+folderName()+'"? Sections and the guitar track stay. This cannot be undone.'))return;
@@ -746,7 +834,7 @@ export function setupRecorder(root,api){
     if(!confirm('Delete the folder "'+folderName()+'" with its '+song.takes.length+' takes and sections? This cannot be undone.'))return;
     const gone=song,ids=[...gone.takes,...recent].map(t=>t.id);resetSessionState();
     folders.list=folders.list.filter(f=>f.id!==gone.folderId);
-    await deleteAudio(ids);await queueWrite(()=>store('delete','song:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','recent:'+gone.folderId)).catch(()=>{});
+    await deleteAudio(ids);await queueWrite(()=>store('delete','song:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','recent:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','under:'+gone.folderId)).catch(()=>{});
     if(gone.sourceKey!=='demo'){let shared=false;for(const f of folders.list){const o=await store('get','song:'+f.id).catch(()=>null);if(o?.sourceKey===gone.sourceKey)shared=true;}
       if(!shared){await queueWrite(()=>store('delete','source:'+gone.sourceKey)).catch(()=>{});storedSources.delete(gone.sourceKey);}}
     const next=folders.list.slice().sort((x,y)=>y.updated-x.updated)[0];
@@ -829,10 +917,13 @@ export function setupRecorder(root,api){
       first=[cycle?.take,first,...recent,...song.takes.slice().reverse()].find(here);
       if(!first)return [];
     }
+    // Stopping partway leaves a short partial pass. The last complete take of the loop comes first.
+    let partial=null;
+    if(first&&/· partial/.test(first.name)){const full=[...recent,...song.takes.slice().reverse()].find(t=>ofTrack(t.sourceKey)&&near(t.start,first.start)&&near(t.duration,song.b-song.a)&&t.events?.some(e=>e.type==='on'));if(full){partial=first;first=full;}}
     if(first)list.push(first);
     const a=first?first.start:song.a,d=first?first.duration:song.b-song.a;
     for(const t of [...song.takes.slice().reverse(),...recent])if(!list.includes(t)&&ofTrack(t.sourceKey)&&near(t.start,a)&&near(t.duration,d)&&t.events?.some(e=>e.type==='on')&&!t.name.includes('· FX'))list.push(t);
-    return list.slice(0,12);
+    return partial?[...list.filter(t=>t!==partial).slice(0,11),partial]:list.slice(0,12);
   }
   function askApprove(list,name){
     return new Promise(async resolve=>{
@@ -840,7 +931,7 @@ export function setupRecorder(root,api){
       for(const t of list)has.set(t.id,!!(await extrasBlobOf(t).catch(()=>null)));
       const sec=t=>{const r=sectionAt(t.start,t.start+t.duration);return r?r.name:sectionLabel(t.start,t.start+t.duration);};
       askDialog.innerHTML='<div class="dialog-title"><h2>Transpose and create “'+safe(name)+'”?</h2></div>'+
-        '<label class="approve-pick">Take <select data-a="take">'+list.map((t,i)=>'<option value="'+i+'">'+(kept(t)?'★ ':'')+safe(t.name)+(i===0?' (just played)':'')+(has.get(t.id)?' · with drones/chords/beat':'')+'</option>').join('')+'</select></label>'+
+        '<label class="approve-pick">Take <select data-a="take">'+list.map((t,i)=>'<option value="'+i+'">'+(kept(t)?'★ ':'')+safe(t.name)+(t.id===latestPerformance?' (just played)':'')+(has.get(t.id)?' · with drones/chords/beat':'')+'</option>').join('')+'</select></label>'+
         '<p data-a="where"></p>'+
         '<label class="approve-extras"><input type="checkbox" data-a="extras"> Include the drones, chords and beat you played with it</label>'+
         '<p class="tape-explain">The result becomes the guitar track you play along to, and then you choose where to go next. ↶ Undo bounce in Takes → Sections can take it back.</p>'+
@@ -869,21 +960,28 @@ export function setupRecorder(root,api){
   async function bounce(t,withExtras=false){
     await ready();const name=bounceName();status('Mixing '+t.name+' into the song…');
     if(!song.takes.some(x=>x.id===t.id)){await keep(t);if(!song.takes.some(x=>x.id===t.id))throw Error('The take could not be saved, so nothing was bounced. Free some space and try again.');}
-    const bass=await getRendered(t),rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=Math.max(2,inputBuffer.numberOfChannels),off=Math.floor(t.start*rate);
-    const frames=Math.max(0,Math.min(Math.ceil(bass.duration*rate),len-off));if(!frames)throw Error('That take sits past the end of the track.');
+    const bass=await getRendered(t),rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=Math.max(2,inputBuffer.numberOfChannels),leadPart=await getLead(t),pre=leadPart?Math.round(leadPart.duration*rate):0,off=Math.max(0,Math.floor(t.start*rate)-pre),under=leadPart?await getUnder(t.start).catch(()=>null):null;
+    const frames=Math.max(0,Math.min(Math.ceil(bass.duration*rate)+pre,len-off));if(frames<=pre)throw Error('That take sits past the end of the track.');
     const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(ch,frames,rate),src=oc.createBufferSource();
-    src.buffer=bass;src.connect(oc.destination);src.start(0);
-    const ex=withExtras?await getExtras(t):null;if(ex){const s3=oc.createBufferSource();s3.buffer=ex;s3.connect(oc.destination);s3.start(0);}
+    src.buffer=bass;src.connect(oc.destination);src.start(pre/rate);
+    if(leadPart){const s4=oc.createBufferSource();s4.buffer=leadPart;s4.connect(oc.destination);s4.start(0);}
+    const ex=withExtras?await getExtras(t):null;if(ex){const s3=oc.createBufferSource();s3.buffer=ex;s3.connect(oc.destination);s3.start(pre/rate);}
     const part=await oc.startRendering();
     const mixed=ctx.createBuffer(ch,len,rate),level=Number.isFinite(song.bounceLevel)?song.bounceLevel:1;
+    // Keep the song without this take for the seconds around its end, in case the next take fades it out.
+    const nextAt=t.start+t.duration,u0=Math.max(off,Math.floor((nextAt-60/song.bpm*song.meter-.1)*rate)),u1=off+frames,bare=u1>u0?ctx.createBuffer(ch,u1-u0,rate):null;
     for(let c=0;c<ch;c++){const d=mixed.getChannelData(c),b=part.getChannelData(Math.min(c,part.numberOfChannels-1));if(c%64===0)await slp(0);
       d.set(inputBuffer.getChannelData(Math.min(c,inputBuffer.numberOfChannels-1)));
+      if(under)fadeChannel(d,0,c,under,leadOnset(t));
+      bare?.copyToChannel(d.subarray(u0,u1),c);
       for(let i=0;i<frames;i++)d[off+i]=softClip(d[off+i]+b[i]*level);}
     const blob=wav(mixed,0,mixed.length),key=UID();
     await queueWrite(()=>store('put','source:'+key,blob));storedSources.add(key);
     const r=ensureSection(t.start,t.start+t.duration);
     song.bounceHistory=[...(song.bounceHistory||[]),{sourceKey:song.sourceKey,name:song.name,section:r.id,pick:r.pick,extras:!!ex}];
     song.lineage=[...(song.lineage||[]),song.sourceKey];song.baseName=song.baseName||trackBase();
+    song.under=bare?{sourceKey:key,start:u0/rate,next:nextAt}:null;underBuffer=bare?{key,buf:bare}:null;
+    if(bare)await queueWrite(()=>store('put','under:'+song.folderId,wav(bare,0,bare.length))).catch(()=>{});
     song.bounces=(song.bounces||0)+1;song.sourceKey=key;song.name=name+'.wav';
     r.pick=t.id;r.bounced=true;
     inputBuffer=mixed;backingBlob=blob;overview=peaks(mixed);
@@ -902,7 +1000,7 @@ export function setupRecorder(root,api){
     status('Created '+name+(ex?' with your drones, chords and beat':'')+'. Now looping '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+'). Tap ● Rec when you are ready.');
   }
   /* ---------- after a take is accepted: where next? ---------- */
-  function whatNext(t,name){
+  async function whatNext(t,name){
     const end=t.start+t.duration,bar=60/song.bpm*song.meter,atEnd=end>=trackLength-.05;
     const range=a=>{
       // A part that starts here sets the length. Otherwise the next take is as long as the last one.
@@ -913,6 +1011,26 @@ export function setupRecorder(root,api){
     const barStart=n=>clamp(song.downbeat+(firstBar+n-1)*bar,0,Math.max(0,trackLength-.1));
     const parts=orderedSections(),after=atEnd?null:range(end),option=(v,text)=>'<option value="'+v+'">'+safe(text)+'</option>';
     const nearBar=clamp(Math.round((end-song.downbeat)/bar)-firstBar+1,1,bars);
+    const already=r=>song.regions.some(x=>x.bounced&&x.a<r.b-.05&&x.b>r.a+.05);
+    if(after){
+      const answer=await new Promise(resolve=>{
+        const opens={'0':'right at B','0.5':'half a beat before B','1':'one beat before B','2':'two beats before B',bar:'one bar before B',free:''}[flow.early]??'one beat before B';
+        askDialog.innerHTML='<div class="dialog-title"><h2>Proceed to next section?</h2></div>'+
+          '<p>'+safe(name)+' is in the song. Next: <b>'+safe(after.name)+'</b>, '+clock(after.a)+'–'+clock(after.b)+'.'+(already(after)?' <b>That part already has bass mixed in, so a new take adds on top of it.</b>':'')+'</p>'+
+          '<p>Yes plays the song from the beginning with your new take in it, then records. '+(opens?'The pads stay locked and open '+opens+'.':'The pads stay open.')+'</p>'+
+          '<div class="approve-actions"><button type="button" data-p="yes" class="tape-yes">Yes</button><button type="button" data-p="no">No</button><button type="button" data-p="else">Somewhere else…</button></div>';
+        for(const b of askDialog.querySelectorAll('[data-p]'))b.onclick=()=>{askDialog.close();resolve(b.dataset.p);};
+        askDialog.oncancel=e=>{e.preventDefault();askDialog.close();resolve('no');};
+        askDialog.showModal();
+      });
+      if(answer==='no'){decisionChanged();status(name+' is in the song. ▶ Song with my takes, in Takes, plays it all.');return;}
+      if(answer==='yes'){
+        ensureSection(after.a,after.b);await setPlayRegion(after.a,after.b);
+        // The full run happens once. Retakes come in from the last part.
+        if(!/^bar/.test(rollMode()))setRollFrom('prev');
+        renderSections();scheduleSave();runOnce={from:0};await start(true);return;
+      }
+    }
     return new Promise(resolve=>{
       askDialog.innerHTML='<div class="dialog-title"><h2>'+safe(name)+' is in the song. What next?</h2></div>'+
         (atEnd?'<p>That was the end of the song. You can hear it all, or go back to any part.</p>':'')+
@@ -926,7 +1044,7 @@ export function setupRecorder(root,api){
       const n=k=>askDialog.querySelector('[data-n='+k+']'),to=n('to'),from=n('from');
       from.value=['prev','bar1','bar2','bar4','song','a'].includes(rollMode())?rollMode():'prev';
       const target=()=>to.value==='after'?after:to.value==='start'?range(0):to.value==='bar'?range(barStart(clamp(Math.round(+n('bar').value)||1,1,bars))):(({a,b,name})=>({a,b,name}))(parts[+to.value]);
-      const sync=()=>{n('barbox').hidden=to.value!=='bar';const r=target(),mixed=song.regions.some(x=>x.bounced&&x.a<r.b-.05&&x.b>r.a+.05);
+      const sync=()=>{n('barbox').hidden=to.value!=='bar';const r=target(),mixed=already(r);
         n('note').innerHTML='Next take: <b>'+safe(r.name)+'</b>, '+clock(r.a)+'–'+clock(r.b)+'.'+(mixed?' <b>This part already has bass mixed in, so a new take adds on top of it.</b>':'');};
       to.onchange=from.onchange=n('bar').oninput=sync;sync();
       const done=async action=>{
@@ -1014,12 +1132,22 @@ export function setupRecorder(root,api){
       if(matching)await ready();else await openAudio();
       if(token!==auditionId)return;
       status('Preparing '+t.name+'…');
-      const b=patch?await render(revoiceTake(t,patch)):await getRendered(t);
+      const voiced=patch?await splitRender({...revoiceTake(t,patch),lead:t.lead,leadEvents:t.leadEvents}):null;
+      const b=voiced?voiced.main:await getRendered(t),leadPart=repeat?null:voiced?voiced.lead:await getLead(t),before=leadPart?leadPart.duration:0;
+      const under=leadPart&&matching?await getUnder(t.start).catch(()=>null):null;
       if(token!==auditionId)return;
-      const start=ctx.currentTime+.045,length=Math.min(t.duration,b.duration);
-      Object.assign(reviewing,{start,duration:length,repeat});
+      const start=ctx.currentTime+.045+before,length=Math.min(t.duration,b.duration);
+      Object.assign(reviewing,{start,duration:length,repeat,lead:before});
       const canMix=matching&&inputBuffer&&t.start+length<=inputBuffer.duration+.001;
-      if(canMix)auditionNodes.push(source(inputBuffer,start,t.start,Math.min(length,inputBuffer.duration-t.start),1,repeat));
+      if(canMix){
+        const from=t.start-before,span=Math.min(length,inputBuffer.duration-t.start)+before;
+        if(under){
+          const rate=inputBuffer.sampleRate,first=Math.round(from*rate),n=Math.min(Math.round(span*rate),inputBuffer.length-first),part=ctx.createBuffer(inputBuffer.numberOfChannels,n,rate);
+          for(let c=0;c<part.numberOfChannels;c++){const d=part.getChannelData(c);d.set(inputBuffer.getChannelData(c).subarray(first,first+n));fadeChannel(d,first,c,under,leadOnset(t));}
+          auditionNodes.push(source(part,start-before,0,n/rate,1,false,true));
+        }else auditionNodes.push(source(inputBuffer,start-before,from,span,1,repeat));
+      }
+      if(leadPart)auditionNodes.push(source(leadPart,start-before,0,before));
       const audibleLength=repeat?length:audibleFrames(b,t.duration)/b.sampleRate;
       const bass=source(b,start,0,audibleLength,1,repeat);
       auditionNodes.push(bass);
@@ -1217,8 +1345,12 @@ export function setupRecorder(root,api){
   }
   async function exportWave(mode){
     const t=current();if(!t)throw Error('Select a take to export.');await ready();
-    const b=await getRendered(t),frames=mode==='loop'?Math.round(t.duration*b.sampleRate):audibleFrames(b,t.duration);
-    const file=wav(b,mode==='stem'?Math.round(t.start*b.sampleRate):0,frames);
+    let b=await getRendered(t),frames=mode==='loop'?Math.round(t.duration*b.sampleRate):audibleFrames(b,t.duration),at=mode==='stem'?Math.round(t.start*b.sampleRate):0;
+    const leadPart=mode==='stem'?await getLead(t):null;
+    if(leadPart){const n=leadPart.length,joined=ctx.createBuffer(2,n+b.length,b.sampleRate);
+      for(let c=0;c<2;c++){joined.copyToChannel(leadPart.getChannelData(c),c,0);joined.copyToChannel(b.getChannelData(c),c,n);}
+      b=joined;frames+=n;at=Math.max(0,at-n);}
+    const file=wav(b,at,frames);
     download(file,'Phase-Salvage_'+t.name.replace(/[^a-zA-Z0-9_-]/g,'-')+'_'+mode+'.wav');
     status('Exported stereo 44.1 kHz PCM WAV · synth only.');
   }
@@ -1724,7 +1856,7 @@ export function setupRecorder(root,api){
     storageReady=true;if(isNew)await flushSave();
     if(!isNew&&(song.takes.length||recent.length||song.sourceKey!=='demo'))status('Picked up “'+folderName()+'” where you left off.'+(recent.length?' '+recent.length+' unkept take'+(recent.length>1?'s are':' is')+' waiting in Takes.':''));
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=recentReady=true;api.setTempo?.(song.bpm);decisionChanged();}})();
-  return {event,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>inputBuffer,sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
+  return {event,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>inputBuffer,inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
     setPlayRegion,quickRecord:()=>start(true),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},
     setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength}),

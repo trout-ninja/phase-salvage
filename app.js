@@ -213,6 +213,7 @@ function chordPad(midi){
   return extras.chordZone(Math.floor((midi-padRange.soundingBase(shift))/12));
 }
 function startNote(id,midi){
+  if(recorder?.inputLocked?.())return;
   if(strikes.active('mute'))return;
   api.adjustments?.stop();
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
@@ -423,15 +424,16 @@ const takePlayback=setupTakePlayback(recorder,status);
 const countChoice=$('#count-choice'),modeChoice=$('#record-mode'),modeReadout=$('#transport-mode-readout');
 $('#transport-settings').onclick=()=>{reflectSetup();$('#transport-setup-dialog').showModal();};
 countChoice.onchange=()=>recorder.setCountMode(countChoice.value);
-const afterChoice=$('#after-choice'),nextChoice=$('#next-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
+const earlyChoice=$('#early-choice'),overlapChoice=$('#overlap-choice'),afterChoice=$('#after-choice'),nextChoice=$('#next-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
 function reflectSetup(){
   const t=recorder.trackInfo();
-  afterChoice.value=t.after;nextChoice.value=t.next;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
+  afterChoice.value=t.after;nextChoice.value=t.next;earlyChoice.value=t.early;overlapChoice.value=t.overlap;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
   for(const el of document.querySelectorAll('#transport-setup-dialog [data-for]'))el.hidden=el.dataset.for!==t.recordMode;
   $('#recording-note').textContent=t.recordMode==='cycle'?'Red: you are recording. Green: that take plays back with the song. '+(t.after==='go'?'It keeps cycling until you tap Accept or stop it.':'Then tap Retake or Accept.')
     :t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
 }
 const setupChange=(select,change)=>select.onchange=()=>{try{change(select.value);}catch(err){status(err.message);}reflectSetup();};
+setupChange(earlyChoice,v=>recorder.setEarly(v));setupChange(overlapChoice,v=>recorder.setOverlap(v));$('#skip-ahead').onclick=()=>recorder.skipAhead().catch(err=>status(err.message));
 setupChange(nextChoice,v=>recorder.setNext(v));setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
 setupChange(rollChoice,v=>recorder.setRollFrom(v));setupChange(repeatChoice,v=>recorder.setRepeatCount(v));
 modeChoice.addEventListener('phase-mode',reflectSetup);
@@ -471,6 +473,11 @@ function transportDisplay(){
   if(modeReadout.textContent!==modeLabel)modeReadout.textContent=modeLabel;
   const trackLabel=$('#track-name'),name=t.name||'Practice loop';
   if(trackLabel.textContent!==name)trackLabel.textContent=name;
+  // Listening before a take: the pads are locked, and say when they open.
+  const deck=document.querySelector('.playdeck'),runUp=$('#run-up');
+  if(deck.classList.contains('locked')!==t.locked){deck.classList.toggle('locked',t.locked);if(t.locked)releaseNotes();}
+  if(runUp.hidden===t.locked)runUp.hidden=!t.locked;
+  if(t.locked){const text='🔒 Listening · pads open in '+Math.ceil(t.opensIn)+' s';if(runUp.firstChild.textContent!==text)runUp.firstChild.textContent=text;$('#skip-ahead').hidden=!t.canSkip;}
   // The take box: which take of which part you are on.
   const box=$('#take-box'),boxTone=t.tone||(t.cycle==='wait'?'wait':''),
     boxText=(boxTone==='rec'?'● ':boxTone==='play'?'▶ ':boxTone===''?'NEXT ':'')+'TAKE '+t.takeNo+(boxTone==='wait'?' ?':'');

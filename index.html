@@ -32,6 +32,7 @@
 <div class="playdeck">
 <div class="strike-bank"><button id="ghost" aria-pressed="false" title="Hold for a ghost note">Ghost</button><button id="accent" aria-pressed="false" title="Hold for an accented note">Accent</button><button id="mute" aria-pressed="false" title="Cut sounding synth notes and effects">Mute</button></div>
 <div id="pads" class="padgrid" role="group" aria-label="Three-octave chromatic note grid"></div>
+<div class="run-up" id="run-up" hidden><span></span><button type="button" id="skip-ahead">Skip ahead ⏭</button></div>
 </div>
 <div class="performance-bar">
 <label class="bar-field"><span>Voice</span><select id="voice" aria-label="Playable preset"></select></label>
@@ -59,6 +60,8 @@
 <label class="count-choice"><span>After Accept</span><select id="next-choice"><option value="ask">Ask what’s next</option><option value="go">Go to next part</option></select></label>
 <label class="count-choice"><span>Count sound</span><select id="count-sound"><option value="silent">Silent</option><option value="clicks">Clicks</option></select></label>
 <label class="count-choice"><span>Start playing from (A)</span><select id="roll-choice"><option value="a">B, no lead-up</option><option value="bar1">1 bar before</option><option value="bar2">2 bars before</option><option value="bar4">4 bars before</option><option value="prev">The last part</option><option value="song">Song start</option><option value="mark">My own point</option></select></label>
+<label class="count-choice"><span>Pads open before B</span><select id="early-choice"><option value="0">At B</option><option value="0.5">½ beat early</option><option value="1">1 beat early</option><option value="2">2 beats early</option><option value="bar">1 bar early</option><option value="free">Always open</option></select></label>
+<label class="count-choice"><span>Lead-in over last take</span><select id="overlap-choice"><option value="blend">Blend both</option><option value="fade">Fade last take</option></select></label>
 <label class="count-choice" data-for="loop"><span>Count into each repeat</span><select id="repeat-count"><option value="off">Off</option><option value="gap">Pause a bar</option><option value="over">Over the music</option></select></label></div>
 <p class="recording-note" id="recording-note"></p><div class="px-dialog-beats" id="px-dialog-beats" aria-label="Metronome and beat"></div><button type="button" data-close>Done</button></dialog>
 <dialog id="pass-review-dialog" aria-labelledby="pass-review-title" aria-describedby="review-status">
