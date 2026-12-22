@@ -62,3 +62,15 @@
 .approve-pick select{min-height:42px}
 .approve-extras{display:flex;gap:8px;align-items:center;margin:6px 0}
 .approve-extras[hidden]{display:none}
+
+/* Final mix */
+.mix-row{display:flex!important;align-items:center;gap:10px;min-height:46px;margin:0}
+.mix-row span{flex:0 0 5.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mix-row input[type=range]{flex:1;min-width:60px;width:auto;accent-color:#8fd0ff}.mix-bass input[type=range],[data-mix-parts] input[type=range]{accent-color:#ffbd61}
+.mix-row output{flex:0 0 3.4em;text-align:right;font-variant-numeric:tabular-nums}.mix-row button{flex:0 0 44px;min-height:44px;padding:0}
+.mix-player{display:flex;align-items:center;gap:10px;margin:10px 0 6px}.mix-player button{min-height:48px;min-width:8.6em}.mix-player input{flex:1;min-width:50px}.mix-player output{font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.85em}
+.mix-meter{height:12px;border-radius:6px;background:#0b1a1c;border:1px solid #38564d;overflow:hidden}.mix-meter i{display:block;height:100%;width:0;background:#5dff9f}.mix-meter i.warm{background:#ffc060}.mix-meter i.hot{background:#ff6f61}
+.mix-safe{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-height:48px}.mix-safe output.hot{color:#ff9a8f;font-weight:700}
+.tape-panel{grid-template-columns:minmax(0,1fr)}
+.tape-panel .mix-row input[type=range],.tape-panel .mix-player input[type=range]{width:0;flex:1 1 60px}
+@media (max-width:560px){.mix-player{flex-wrap:wrap}.mix-player button{flex:1 1 auto}.mix-player output{flex:0 0 auto}.tape-panel .mix-player input[type=range]{order:3;flex:1 1 100%;width:100%}.mix-row{gap:8px}.mix-row span{flex-basis:4.8em}}

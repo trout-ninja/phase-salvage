@@ -76,6 +76,7 @@ function setBassVolume(value){
   bassLevel=Math.max(0,Math.min(1.5,value));
   if(bassBus)bassBus.gain.setTargetAtTime(bassLevel,ctx.currentTime,.007);
   store('phase:bass-volume',bassLevel);
+  window.dispatchEvent(new CustomEvent('phase-bass-volume',{detail:bassLevel}));
 }
 async function audio(){
   if(!ctx){
@@ -127,7 +128,7 @@ function setPatch(next){
 const api = {
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{releaseNotes();engine?.mute();},
-  audio, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, getPatch:()=>clone(patch), setPatch,status,showCount,
+  audio, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   getKey:()=>({...selection}),
@@ -459,8 +460,9 @@ bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0
 const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
 const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);
 const bassSlider=bassRail.querySelector('input'),bassReadout=bassRail.querySelector('output');
-bassSlider.value=Math.round(bassLevel*100);bassReadout.textContent=bassSlider.value+'%';
-bassSlider.oninput=()=>{setBassVolume(+bassSlider.value/100);bassReadout.textContent=bassSlider.value+'%';};
+function reflectBassVolume(){const v=Math.round(bassLevel*100);if(+bassSlider.value!==v)bassSlider.value=v;bassReadout.textContent=v+'%';}
+bassSlider.oninput=()=>setBassVolume(+bassSlider.value/100);
+window.addEventListener('phase-bass-volume',reflectBassVolume);reflectBassVolume();
 const songSlider=songRail.querySelector('input'),songReadout=songRail.querySelector('output');
 function reflectSongVolume(){const v=Math.round(recorder.songVolume()*100);if(+songSlider.value!==v)songSlider.value=v;songReadout.textContent=v+'%';}
 songSlider.oninput=()=>recorder.setSongVolume(+songSlider.value/100);
