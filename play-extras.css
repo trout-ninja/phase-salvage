@@ -140,3 +140,10 @@
 .approve-dialog [data-n=barbox][hidden]{display:none}.approve-pick input{min-height:42px;font-size:16px;width:7em}
 .approve-dialog{max-height:94dvh;overflow:auto}
 @media (max-height:480px) and (orientation:landscape){.approve-dialog h2{font-size:1rem}.approve-dialog p{margin:6px 0}}
+
+/* While the song leads up to a take, the pads are locked and dimmed. */
+.playdeck.locked .pad{opacity:.38;filter:saturate(.35)}
+.run-up{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:4;display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 12px);padding:5px 6px 5px 12px;border:1px solid #ffc060;border-radius:9px;background:#1a1510f2;color:#fff3d8;font:600 13px/1.25 var(--mono);pointer-events:none}
+.run-up:has(button[hidden]){padding-right:12px}
+.run-up[hidden],.run-up button[hidden]{display:none}
+.run-up button{pointer-events:auto;min-height:42px;padding:4px 12px;white-space:nowrap;background:#6b4a12;color:#fff3d8;border-color:#ffc060}
