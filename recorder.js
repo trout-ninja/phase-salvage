@@ -88,7 +88,9 @@ export function setupRecorder(root,api){
   let song=blankSong();
   // Song folders: each folder is one song project (guitar track, sections, takes). 'song' is the open one.
   let folders={list:[],active:''};
-  let inputBuffer=null,backingBlob=null,overview=[],trackLength=16*60/84,ctx=null,session=null,interval=null,saveTimer;
+  // The song and the bass stay on separate tracks. inputBuffer is always the original song;
+  // bassBuffer holds the bass from every accepted take, or null before the first one.
+  let inputBuffer=null,bassBuffer=null,backingBlob=null,overview=[],trackLength=16*60/84,ctx=null,session=null,interval=null,saveTimer;
   let focused='',selectedNote=0,sourceNodes=new Set(),renders=new Map(),fit=null,gen=0,liveCurrent=null;
   let auditionId=0,auditionNodes=[],zoomStart=0,zoomEnd=trackLength,drag=null,matchA=null,matchB=null;
   let recent=[],pendingBackup=Promise.resolve(),storageReady=false,liveEngine,analysisPlaylist=null;
@@ -239,20 +241,80 @@ export function setupRecorder(root,api){
     const activation=api.audio();await restored;liveEngine=await activation;ctx=api.ctx();
     if(!ctx)throw Error('Tap to enable sound first.');
   }
+  const originalKey=s=>s.origKey||s.lineage?.[0]||s.sourceKey;
+  const decodeBlob=async blob=>ctx.decodeAudioData(await blob.arrayBuffer());
+  // The original import. A folder whose original is missing falls back to its latest mix, as one track.
+  async function loadBlob(){
+    backingBlob=null;const key=originalKey(song);if(key==='demo')return;
+    backingBlob=await store('get','source:'+key).catch(()=>null);
+    if(backingBlob){storedSources.add(key);return;}
+    if(key===song.sourceKey)return;
+    backingBlob=await store('get','source:'+song.sourceKey).catch(()=>null);
+    if(backingBlob){song.origKey=song.sourceKey;storedSources.add(song.sourceKey);}
+  }
+  async function loadTracks(s,blob){
+    const origin=originalKey(s),input=blob?await decodeBlob(blob):demo(ctx);
+    if(s.sourceKey===origin)return {input,bass:null,origin};
+    const saved=await store('get','bass:'+s.sourceKey).catch(()=>null);
+    if(saved)return {input,bass:await decodeBlob(saved),origin};
+    // Songs from before v0.7.0 had the bass mixed into the song file. Separate it once, and keep the old file.
+    const old=await store('get','source:'+s.sourceKey).catch(()=>null);
+    if(!old)throw Error('The accepted bass for this song is missing on this device. Restore a project backup.');
+    const mix=await decodeBlob(old),bass=await separateBass(s,input,mix);
+    if(!bass)return {input:mix,bass:null,origin:s.sourceKey};
+    await queueWrite(()=>store('put','bass:'+s.sourceKey,wav(bass,0,bass.length))).catch(()=>{});
+    return {input,bass,origin};
+  }
+  // Old mix minus original song = the bass. Each accepted part is then set back to its recorded level,
+  // because older versions mixed bass in at different levels. Returns null if the two files don't line up.
+  async function separateBass(s,input,mix){
+    if(Math.abs(input.length-mix.length)>2||input.sampleRate!==mix.sampleRate)return null;
+    const rate=input.sampleRate,len=input.length,bass=ctx.createBuffer(2,len,rate);
+    for(let c=0;c<2;c++){
+      const o=bass.getChannelData(c),a=mix.getChannelData(Math.min(c,mix.numberOfChannels-1)),b=input.getChannelData(Math.min(c,input.numberOfChannels-1)),n=Math.min(a.length,b.length,len);
+      for(let i=0;i<n;i++){const v=a[i]-b[i];o[i]=Math.abs(v)<4e-5?0:v;}
+      await slp(0);
+    }
+    const parts=(s.regions||[]).filter(r=>r.bounced).sort((x,y)=>x.a-y.a).map(r=>({r,take:s.takes.find(t=>t.id===r.pick)}));
+    if(!parts.length)return null;
+    // Before the first accepted part the two files must match, or the original isn't the one that was mixed.
+    const power=(buf,from,to)=>{let sum=0,n=0;const d=buf.getChannelData(0);for(let i=Math.max(0,Math.floor(from*rate));i<Math.min(len,to*rate);i+=3){sum+=d[i]*d[i];n++;}return n?Math.sqrt(sum/n):0;};
+    const first=parts[0].r.a-(parts[0].take?.lead||0)-.05,last=Math.max(...parts.map(x=>x.r.b))+31,end=len/rate;
+    const spans=[[0,first],[last,end]].filter(([a,b])=>b-a>.3);
+    if(spans.some(([a,b])=>power(bass,a,b)>.02*power(input,a,b)+.0005))return null;
+    let verified=spans.length>0;
+    const d=bass.getChannelData(0),gains=[];
+    for(const {r,take} of parts){
+      let gain=1;
+      if(take){try{
+        const audio=await store('get','audio:'+take.id).catch(()=>null),buf=audio?await decodeBlob(audio):(await splitRender(take)).main,x=buf.getChannelData(0),off=Math.floor(take.start*rate);
+        let dot=0,xx=0,dd=0;for(let i=0,n=Math.min(Math.floor((r.b-r.a)*rate),x.length,len-off);i<n;i++){dot+=x[i]*d[off+i];xx+=x[i]*x[i];dd+=d[off+i]*d[off+i];}
+        const g=dot/Math.max(1e-9,xx),match=dot/Math.sqrt(Math.max(1e-12,xx*dd));
+        if(match>.6&&g>.08&&g<2.5){gain=g;verified=true;}
+      }catch{}}
+      gains.push({at:Math.max(0,r.a-(take?.lead||0)),gain});
+    }
+    if(!verified)return null;
+    for(let c=0;c<2;c++){const o=bass.getChannelData(c);let from=gains[0].gain;
+      gains.forEach(({at,gain},k)=>{const i0=k?Math.floor(at*rate):0,i1=k+1<gains.length?Math.floor(gains[k+1].at*rate):len,ramp=.01*rate;
+        for(let i=i0;i<i1;i++)o[i]/=from+(gain-from)*Math.min(1,(i-i0)/ramp);from=gain;});}
+    return bass;
+  }
   let decoding=null;
   async function ready(){
     await openAudio();if(inputBuffer)return;
-    if(!backingBlob&&song.sourceKey!=='demo')throw Error('The saved backing audio is unavailable here. Import the file or restore a project backup.');
+    if(!backingBlob&&originalKey(song)!=='demo')throw Error('The saved backing audio is unavailable here. Import the file or restore a project backup.');
     const key=song.sourceKey;
     if(decoding?.key!==key){
-      const promise=backingBlob?backingBlob.arrayBuffer().then(data=>ctx.decodeAudioData(data)):Promise.resolve(demo(ctx));
+      const promise=loadTracks(song,backingBlob);
       decoding={key,promise};
     }
     const active=decoding;let decoded;
     try{decoded=await active.promise;}finally{if(decoding===active)decoding=null;}
     if(key!==song.sourceKey||inputBuffer)return;
-    inputBuffer=decoded;trackLength=decoded.duration;song.duration=trackLength;
-    overview=peaks(decoded);zoomStart=0;zoomEnd=trackLength;setRegion(song.a,song.b);
+    inputBuffer=decoded.input;bassBuffer=decoded.bass;trackLength=inputBuffer.duration;song.duration=trackLength;
+    if(decoded.origin&&song.origKey!==decoded.origin){song.origKey=decoded.origin;scheduleSave();}
+    overview=peaks(inputBuffer);zoomStart=0;zoomEnd=trackLength;setRegion(song.a,song.b);
   }
   // Undo history for loop edits. A drag or a run of nudges within 0.8 s is one step.
   const regionHistory={undo:[],redo:[],stamp:0,restoring:false};
@@ -310,7 +372,6 @@ export function setupRecorder(root,api){
     q('[data-take-len]').innerHTML='Each take is one trip from <b>B '+clock(song.a)+'</b> to <b>C '+clock(song.b)+'</b> ('+fmt(len)+' s'+(cur?' · '+safe(cur.name):'')+')'+(len<trackLength-.05?'. To record longer, widen B–C or tap <b>Whole track</b> in Sections.':', the whole track.');
     q('[data-set="leadIn"]').checked=rollMode()==='prev';
     q('[data-set="withExtras"]').checked=song.withExtras!==false;
-    q('[data-set="bounceLevel"]').value=Number.isFinite(song.bounceLevel)?Math.round(song.bounceLevel*10)*10:0;
     q('[data-set="keepBounces"]').value=String(song.keepBounces||2);renderSections();
     const barDuration=60/song.bpm*song.meter;
     const available=Math.max(0,Math.ceil((trackLength-song.downbeat)/barDuration-1e-7));
@@ -329,6 +390,18 @@ export function setupRecorder(root,api){
   }
   let backingBus;
   const guitarLevel=()=>Number(q('[data-backing-gain]').value);
+  /* ---------- bass level per part ---------- */
+  const partSteps=()=>orderedSections().filter(r=>r.bounced||pickOf(r)).map(r=>({at:r.a,level:Number.isFinite(r.bassLevel)?r.bassLevel:1}));
+  function partLevelAt(t,steps=partSteps()){let level=1;for(const s of steps)if(s.at<=t+.001)level=s.level;return level;}
+  function partLevels(when,offset,length,repeat){
+    const g=ctx.createGain(),steps=partSteps();g.connect(takeDestination());
+    schedulePartLevels(g.gain,steps,when,offset,repeat?0:length);return g;
+  }
+  function schedulePartLevels(param,steps,when,offset,length){
+    let level=partLevelAt(offset,steps);param.setValueAtTime(level,Math.max(ctx.currentTime,when));
+    for(const s of steps)if(s.at>offset+.001&&s.at<offset+length&&s.level!==level){
+      const t=Math.max(ctx.currentTime,when+s.at-offset);param.setValueAtTime(level,t);param.linearRampToValueAtTime(s.level,t+.02);level=s.level;}
+  }
   const takeDestination=()=>api.bassOut?.()||ctx.destination;
   function backingDestination(){
     if(!backingBus){
@@ -337,7 +410,12 @@ export function setupRecorder(root,api){
     return backingBus;
   }
   function source(buffer,when,offset,length,gain=1,repeat=false,backing=buffer===inputBuffer){
-    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?ctx.destination:backing?backingDestination():takeDestination());s.level=v.gain;
+    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?ctx.destination:backing==='stem'?partLevels(when,offset,length,repeat):backing?backingDestination():takeDestination());s.level=v.gain;
+    if(backing===true&&buffer===inputBuffer&&bassBuffer&&offset<bassBuffer.duration){
+      // Accepted bass runs in step with the song, through the Bass slider.
+      const mate=source(bassBuffer,when,Math.max(0,offset),Math.min(length,bassBuffer.duration-Math.max(0,offset)),gain,repeat,'stem'),halt=s.stop.bind(s);
+      s.bassLevel=mate.level;s.stop=(...at)=>{halt(...at);try{mate.stop(...at);}catch{}};
+    }
     if(repeat){s.loop=true;s.loopStart=offset;s.loopEnd=offset+length;s.start(when,offset);}
     else s.start(when,Math.max(0,offset),length);
     sourceNodes.add(s);s.onended=()=>{sourceNodes.delete(s);v.disconnect();s.disconnect();};return s;
@@ -402,7 +480,7 @@ export function setupRecorder(root,api){
   function cuePass(t){
     const length=song.b-song.a;
     const backing=source(inputBuffer,t,song.a,length),fade=session?.fade;
-    if(fade&&t===session.origin){fade.main.push(backing.level);if(fade.done){backing.level.setValueAtTime(0,t);backing.level.setValueAtTime(0,Math.max(t,fade.endAt-.04));backing.level.linearRampToValueAtTime(1,Math.max(t+.001,fade.endAt));}}
+    if(fade&&t===session.origin){const level=backing.bassLevel;if(level){fade.main.push(level);if(fade.done){level.setValueAtTime(0,t);level.setValueAtTime(0,Math.max(t,fade.endAt-.04));level.linearRampToValueAtTime(1,Math.max(t+.001,fade.endAt));}}}
     // Beats, the metronome and chord sequences line up with each pass.
     window.dispatchEvent(new CustomEvent('phase-pass',{detail:{time:t,bpm:song.bpm,meter:song.meter,length}}));
   }
@@ -479,8 +557,8 @@ export function setupRecorder(root,api){
     if(firstCount&&!silentCount())metronome(origin-bar);
     if(span){
       const before=source(inputBuffer,origin-span,from,span);
-      if(under){const skip=Math.max(0,from-under.start),u=source(under.buf,origin-(song.a-under.start)+skip,skip,under.buf.duration-skip,0,false,true);
-        session.fade={under:u.level,main:[before.level],endAt:origin+under.end-song.a,done:false};}
+      if(under){const skip=Math.max(0,from-under.start),u=source(under.buf,origin-(song.a-under.start)+skip,skip,under.buf.duration-skip,0,false,false);
+        session.fade={under:u.level,main:before.bassLevel?[before.bassLevel]:[],endAt:origin+under.end-song.a,done:false};}
     }
     for(const p of parts){const s0=Math.max(from,p.start),s1=Math.min(song.a,p.end);
       if(s1>s0)source(p.buf,origin-(song.a-s0),s0-p.start,s1-s0);}
@@ -524,10 +602,10 @@ export function setupRecorder(root,api){
     return out.some(e=>e.type==='on')?{lead:run.early,leadEvents:out}:null;
   }
   const leadOnset=t=>t.start-t.lead+t.leadEvents.find(e=>e.type==='on').t;
-  // The song without the last accepted take, for the few seconds around where that take ends.
+  // The bass track without the last accepted take, for the few seconds around where that take ends.
   let underBuffer=null;
   async function getUnder(at){
-    const u=song.under;if(flow.overlap!=='fade'||!u||u.sourceKey!==song.sourceKey||!near(u.next,at))return null;
+    const u=song.under;if(flow.overlap!=='fade'||!u?.stem||!bassBuffer||u.sourceKey!==song.sourceKey||!near(u.next,at))return null;
     if(underBuffer?.key!==u.sourceKey){
       const blob=await store('get','under:'+song.folderId).catch(()=>null);if(!blob)return null;
       const buf=await ctx.decodeAudioData(await blob.arrayBuffer()).catch(()=>null);if(!buf)return null;
@@ -645,7 +723,7 @@ export function setupRecorder(root,api){
       if(leadPart)writes.push(['lead:'+t.id,wav(leadPart,0,leadPart.length)]);
       if(original)writes.push(['live:'+t.id,original]);
       if(extrasBlob)writes.push(['extras:'+t.id,extrasBlob]);
-      const key=owner.sourceKey,needsSource=key!=='demo'&&!storedSources.has(key);
+      const key=originalKey(owner),needsSource=key!=='demo'&&!storedSources.has(key);
       if(needsSource){
         if(!backingBlob)throw Error('The backing file is missing.');
         writes.push(['source:'+key,backingBlob]);
@@ -794,12 +872,13 @@ export function setupRecorder(root,api){
   function resetSessionState(){
     clearDecision();stop();stopAudition();cycle=null;syncRecent();recentReady=false;
     recent=[];focused='';latestPerformance='';reviewChoice='';renders.clear();originalAudio.clear();livePassAudio.clear();
+    mix.cache=mix.peak=null;mix.run++;mix.at=0;
     matchA=matchB=null;regionHistory.undo.length=regionHistory.redo.length=0;takeHistory.undo.length=0;resetAnalysis();
   }
   async function openSong(s){
     ++gen;song=s;recentReady=false;ensureSectionIds();await loadRecent();
-    trackLength=Math.max(Number.isFinite(song.duration)?song.duration:song.b,.025);inputBuffer=null;overview=[];backingBlob=null;
-    if(song.sourceKey!=='demo'){backingBlob=await store('get','source:'+song.sourceKey).catch(()=>null);if(backingBlob)storedSources.add(song.sourceKey);}
+    trackLength=Math.max(Number.isFinite(song.duration)?song.duration:song.b,.025);inputBuffer=bassBuffer=null;overview=[];backingBlob=null;
+    await loadBlob();
     zoomStart=0;zoomEnd=trackLength;focused=song.lastSaved||song.takes.at(-1)?.id||'';
     followed='';syncFolderIndex();refreshInputs();renderTakes();renderFolders();renderKeyMap();renderStructure();draw();api.setTempo?.(song.bpm);usePadKey();
     try{await ready();refreshInputs();draw();}catch(error){status(error.message);}
@@ -836,8 +915,9 @@ export function setupRecorder(root,api){
     const gone=song,ids=[...gone.takes,...recent].map(t=>t.id);resetSessionState();
     folders.list=folders.list.filter(f=>f.id!==gone.folderId);
     await deleteAudio(ids);await queueWrite(()=>store('delete','song:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','recent:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','under:'+gone.folderId)).catch(()=>{});
-    if(gone.sourceKey!=='demo'){let shared=false;for(const f of folders.list){const o=await store('get','song:'+f.id).catch(()=>null);if(o?.sourceKey===gone.sourceKey)shared=true;}
-      if(!shared){await queueWrite(()=>store('delete','source:'+gone.sourceKey)).catch(()=>{});storedSources.delete(gone.sourceKey);}}
+    const versions=s=>[s.sourceKey,originalKey(s),...(s.lineage||[]),...(s.bounceHistory||[]).map(x=>x.sourceKey)],inUse=new Set(['demo']);
+    for(const f of folders.list){const o=await store('get','song:'+f.id).catch(()=>null);if(o)versions(o).forEach(k=>inUse.add(k));}
+    for(const key of new Set(versions(gone)))if(!inUse.has(key))await dropVersion(key);
     const next=folders.list.slice().sort((x,y)=>y.updated-x.updated)[0];
     const s=next?await store('get','song:'+next.id).catch(()=>null):null;
     if(s)await openSong(s);else{const b=blankSong();b.folderId=UID();b.folderName='Song 1';await openSong(b);}
@@ -935,18 +1015,14 @@ export function setupRecorder(root,api){
         '<label class="approve-pick">Take <select data-a="take">'+list.map((t,i)=>'<option value="'+i+'">'+(kept(t)?'★ ':'')+safe(t.name)+(t.id===latestPerformance?' (just played)':'')+(has.get(t.id)?' · with drones/chords/beat':'')+'</option>').join('')+'</select></label>'+
         '<p data-a="where"></p>'+
         '<label class="approve-extras"><input type="checkbox" data-a="extras"> Include the drones, chords and beat you played with it</label>'+
-        '<label class="approve-pick">Bass level in the mix <span class="mix-level"><input data-a="level" type="range" min="10" max="200" step="1"> <output data-a="level-out"></output></span></label><button type="button" data-a="match" class="mix-match">Match what I hear</button>'+
-        '<p class="tape-explain">The result becomes the guitar track you play along to, and then you choose where to go next. ↶ Undo bounce in Takes → Sections can take it back.</p>'+
+        '<p class="tape-explain">Its bass joins your bass track, and the original song stays untouched. Then you choose where to go next. ↶ Undo bounce in Takes → Sections can take it back.</p>'+
         '<div class="approve-actions"><button type="button" data-a="yes" class="tape-yes">Yes, create it</button><button type="button" data-a="no">No</button></div>';
       const pick=askDialog.querySelector('[data-a=take]'),box=askDialog.querySelector('[data-a=extras]'),where=askDialog.querySelector('[data-a=where]');
-      const sync=()=>{const t=list[+pick.value];where.innerHTML='<b>'+safe(t.name)+'</b> ('+safe(sec(t))+', '+clock(t.start)+'–'+clock(t.start+t.duration)+') is mixed into the song as '+safe(name)+'.wav.';
+      const sync=()=>{const t=list[+pick.value];where.innerHTML='<b>'+safe(t.name)+'</b> ('+safe(sec(t))+', '+clock(t.start)+'–'+clock(t.start+t.duration)+') goes into the song as '+safe(name)+'.';
         box.disabled=!has.get(t.id);box.checked=has.get(t.id)&&song.withExtras!==false;box.parentElement.hidden=!has.get(t.id);};
       pick.onchange=sync;sync();
-      const level=askDialog.querySelector('[data-a=level]'),levelOut=askDialog.querySelector('[data-a=level-out]'),matchButton=askDialog.querySelector('[data-a=match]');
-      const showLevel=()=>{const same=Math.abs(+level.value-matchLevel()*100)<1;levelOut.textContent=level.value+'%'+(same?' · as you hear it':'');matchButton.hidden=same;};
-      level.value=Math.round(mixLevel()*100);level.oninput=showLevel;matchButton.onclick=()=>{level.value=Math.round(matchLevel()*100);showLevel();};showLevel();
       const done=v=>{askDialog.close();resolve(v);};
-      askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked,level:+level.value/100});
+      askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked});
       askDialog.querySelector('[data-a=no]').onclick=()=>done(null);
       askDialog.oncancel=e=>{e.preventDefault();done(null);};
       askDialog.showModal();
@@ -959,17 +1035,13 @@ export function setupRecorder(root,api){
     if(!ofTrack(list[0].sourceKey))throw Error('That take was recorded over another guitar track.');
     const choice=await askApprove(list,bounceName());
     if(!choice){status('Not bounced. Your takes are still in Takes.');decisionChanged();return;}
-    await bounce(choice.take,choice.extras,choice.level);
+    await bounce(choice.take,choice.extras);
   }
-  // The song usually plays below full level while you record, so an equal mix would bury the bass.
-  // Matching keeps the balance between the two sliders on Play.
-  const matchLevel=()=>clamp((api.bassVolume?.()??1)/Math.max(.05,guitarLevel()),.1,2);
-  const mixLevel=()=>Number.isFinite(song.bounceLevel)?song.bounceLevel:matchLevel();
   const softClip=v=>{const a=Math.abs(v);return a<=.9?v:Math.sign(v)*(.9+.1*Math.tanh((a-.9)/.1));};
-  async function bounce(t,withExtras=false,level=mixLevel()){
-    await ready();const name=bounceName();status('Mixing '+t.name+' into the song…');
+  async function bounce(t,withExtras=false){
+    await ready();const name=bounceName();status('Adding '+t.name+' to the song…');
     if(!song.takes.some(x=>x.id===t.id)){await keep(t);if(!song.takes.some(x=>x.id===t.id))throw Error('The take could not be saved, so nothing was bounced. Free some space and try again.');}
-    const bass=await getRendered(t),rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=Math.max(2,inputBuffer.numberOfChannels),leadPart=await getLead(t),pre=leadPart?Math.round(leadPart.duration*rate):0,off=Math.max(0,Math.floor(t.start*rate)-pre),under=leadPart?await getUnder(t.start).catch(()=>null):null;
+    const bass=await getRendered(t),rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=2,origin=originalKey(song),leadPart=await getLead(t),pre=leadPart?Math.round(leadPart.duration*rate):0,off=Math.max(0,Math.floor(t.start*rate)-pre),under=leadPart?await getUnder(t.start).catch(()=>null):null;
     const frames=Math.max(0,Math.min(Math.ceil(bass.duration*rate)+pre,len-off));if(frames<=pre)throw Error('That take sits past the end of the track.');
     const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(ch,frames,rate),src=oc.createBufferSource();
     src.buffer=bass;src.connect(oc.destination);src.start(pre/rate);
@@ -977,28 +1049,29 @@ export function setupRecorder(root,api){
     const ex=withExtras?await getExtras(t):null;if(ex){const s3=oc.createBufferSource();s3.buffer=ex;s3.connect(oc.destination);s3.start(pre/rate);}
     const part=await oc.startRendering();
     const mixed=ctx.createBuffer(ch,len,rate);
-    // Keep the song without this take for the seconds around its end, in case the next take fades it out.
+    // Keep the bass track without this take for the seconds around its end, in case the next take fades it out.
     const nextAt=t.start+t.duration,u0=Math.max(off,Math.floor((nextAt-60/song.bpm*song.meter-.1)*rate)),u1=off+frames,bare=u1>u0?ctx.createBuffer(ch,u1-u0,rate):null;
     for(let c=0;c<ch;c++){const d=mixed.getChannelData(c),b=part.getChannelData(Math.min(c,part.numberOfChannels-1));if(c%64===0)await slp(0);
-      d.set(inputBuffer.getChannelData(Math.min(c,inputBuffer.numberOfChannels-1)));
+      if(bassBuffer)d.set(bassBuffer.getChannelData(Math.min(c,bassBuffer.numberOfChannels-1)).subarray(0,len));
       if(under)fadeChannel(d,0,c,under,leadOnset(t));
       bare?.copyToChannel(d.subarray(u0,u1),c);
-      for(let i=0;i<frames;i++)d[off+i]=softClip(d[off+i]+b[i]*level);}
+      for(let i=0;i<frames;i++)d[off+i]=softClip(d[off+i]+b[i]);}
     const blob=wav(mixed,0,mixed.length),key=UID();
-    await queueWrite(()=>store('put','source:'+key,blob));storedSources.add(key);
+    // Only the bass track is written. The original song is never touched.
+    await queueWrite(()=>store('put','bass:'+key,blob));song.origKey=origin;
     const r=ensureSection(t.start,t.start+t.duration);
     song.bounceHistory=[...(song.bounceHistory||[]),{sourceKey:song.sourceKey,name:song.name,section:r.id,pick:r.pick,extras:!!ex}];
     song.lineage=[...(song.lineage||[]),song.sourceKey];song.baseName=song.baseName||trackBase();
-    song.under=bare?{sourceKey:key,start:u0/rate,next:nextAt}:null;underBuffer=bare?{key,buf:bare}:null;
+    song.under=bare?{stem:true,sourceKey:key,start:u0/rate,next:nextAt}:null;underBuffer=bare?{key,buf:bare}:null;
     if(bare)await queueWrite(()=>store('put','under:'+song.folderId,wav(bare,0,bare.length))).catch(()=>{});
     song.bounces=(song.bounces||0)+1;song.sourceKey=key;song.name=name+'.wav';
     r.pick=t.id;r.bounced=true;
-    inputBuffer=mixed;backingBlob=blob;overview=peaks(mixed);
+    bassBuffer=mixed;delete song.bounceLevel;
     await flushSave();await pruneBounces();
     renderSections();renderFolders();draw();
     // The next loop starts exactly where this one ended.
     const a=t.start+t.duration,length=t.duration;
-    if(a>=trackLength-.05&&flow.next==='go'){status('Created '+name+'. That was the end of the song: export it from Takes → Sections.');return;}
+    if(a>=trackLength-.05&&flow.next==='go'){status('Created '+name+'. That was the end of the song. Set the levels and save it in Takes → Final mix.');return;}
     if(flow.next!=='go'){await whatNext(t,name);return;}
     const starting=song.regions.filter(x=>near(x.a,a)&&!x.bounced).sort((x,y)=>(y.part?1:0)-(x.part?1:0));
     const next=starting[0]||ensureSection(a,Math.min(trackLength,a+length));
@@ -1042,7 +1115,7 @@ export function setupRecorder(root,api){
     }
     return new Promise(resolve=>{
       askDialog.innerHTML='<div class="dialog-title"><h2>'+safe(name)+' is in the song. What next?</h2></div>'+
-        (atEnd?'<p>That was the end of the song. You can hear it all, or go back to any part.</p>':'')+
+        (atEnd?'<p>That was the end of the song. Open Final mix to set the levels and save it, or go back to any part.</p><p><button type="button" data-n="mix" class="tape-yes">Final mix &amp; save</button></p>':'')+
         '<label class="approve-pick">Record from (B) <select data-n="to">'+
           (after?option('after','Right after this take: '+after.name+' ('+clock(after.a)+')'):'')+option('start','The very beginning (0:00)')+option('bar','A bar I choose')+
           (parts.length>1?'<optgroup label="Parts of the song">'+parts.map((r,i)=>option(i,(r.bounced?'✓ ':'')+r.name+' ('+clock(r.a)+')')).join('')+'</optgroup>':'')+'</select></label>'+
@@ -1068,14 +1141,16 @@ export function setupRecorder(root,api){
         resolve();
       };
       for(const k of ['rec','play','stop'])n(k).onclick=()=>done(k);
+      if(atEnd)n('mix').onclick=()=>{askDialog.close();decisionChanged();openMix();resolve();};
       askDialog.oncancel=e=>{e.preventDefault();void done('stop');};
       askDialog.showModal();
     });
   }
   // Keep the original import and the two latest earlier versions; older bounces are deleted to save space.
+  async function dropVersion(key){for(const kind of ['source:','bass:'])await queueWrite(()=>store('delete',kind+key)).catch(()=>{});storedSources.delete(key);}
   async function pruneBounces(){
-    const h=song.bounceHistory||[],n=song.keepBounces==='all'?h.length:Math.max(1,+song.keepBounces||2),keepKeys=new Set([song.sourceKey,song.lineage?.[0],...h.slice(-n).map(x=>x.sourceKey)]);
-    for(const x of h){if(!keepKeys.has(x.sourceKey)&&!x.gone&&x.sourceKey!=='demo'){x.gone=true;await queueWrite(()=>store('delete','source:'+x.sourceKey)).catch(()=>{});storedSources.delete(x.sourceKey);}}
+    const h=song.bounceHistory||[],n=song.keepBounces==='all'?h.length:Math.max(1,+song.keepBounces||2),keepKeys=new Set([song.sourceKey,originalKey(song),song.lineage?.[0],...h.slice(-n).map(x=>x.sourceKey)]);
+    for(const x of h){if(!keepKeys.has(x.sourceKey)&&!x.gone&&x.sourceKey!=='demo'){x.gone=true;await dropVersion(x.sourceKey);}}
     scheduleSave();
   }
   async function undoBounce(){
@@ -1083,22 +1158,134 @@ export function setupRecorder(root,api){
     if(!last)throw Error('Nothing has been bounced in this folder.');
     if(last.gone)throw Error('That earlier version was removed to save space, so it cannot come back.');
     stop();stopAudition();
-    const blob=last.sourceKey==='demo'?null:await store('get','source:'+last.sourceKey).catch(()=>null);
-    if(!blob&&last.sourceKey!=='demo')throw Error('The earlier version is missing on this device.');
+    const origin=originalKey(song);
+    if(last.sourceKey!==origin&&!await store('get','bass:'+last.sourceKey).catch(()=>null)&&!await store('get','source:'+last.sourceKey).catch(()=>null))throw Error('The earlier version is missing on this device.');
+    // A song kept as one old mix goes back to that earlier mix or to its original.
+    const oneTrack=origin===song.sourceKey;
     const gone=song.sourceKey;
     song.bounceHistory=h.slice(0,-1);song.lineage=(song.lineage||[]).slice(0,-1);
     song.sourceKey=last.sourceKey;song.name=last.name;song.bounces=Math.max(0,(song.bounces||1)-1);
     const r=song.regions.find(x=>x.id===last.section);if(r){r.bounced=false;if(last.pick)r.pick=last.pick;}
-    inputBuffer=null;overview=[];backingBlob=blob;
-    await flushSave();await queueWrite(()=>store('delete','source:'+gone)).catch(()=>{});storedSources.delete(gone);
+    if(oneTrack)song.origKey=song.lineage[0]||song.sourceKey;
+    inputBuffer=bassBuffer=null;overview=[];await loadBlob();
+    await flushSave();if(gone!==originalKey(song))await dropVersion(gone);
     await ready();refreshInputs();renderSections();renderFolders();draw();
     if(r)await setPlayRegion(r.a,r.b);
     status('Undid the bounce. The guitar track is '+song.name+' again'+(r?', looping '+r.name:'')+'.');
   }
-  function downloadTrack(){
-    if(!backingBlob&&!inputBuffer)throw Error('Load a track first.');
-    download(backingBlob||wav(inputBuffer,0,inputBuffer.length),(song.name||'track.wav').replace(/[^\w.\- ]+/g,'_'));
-    status('Downloaded '+song.name+'.');
+  /* ---------- final mix ---------- */
+  // Everything here is a level on top of the two tracks. Nothing is written until a file is saved.
+  const mix={player:null,peak:null,run:0,cache:null,timer:0,at:0};
+  const mixTrim=()=>Number.isFinite(song.mixTrim)?song.mixTrim:1;
+  const mixLevels=()=>({song:guitarLevel(),bass:api.bassVolume?.()??1,trim:mixTrim()});
+  // Accepted bass plus the chosen takes that were kept but not accepted yet.
+  async function mixBass(){
+    await ready();
+    const list=picked().filter(x=>!x.r.bounced);
+    const key=[song.folderId,song.sourceKey,flow.overlap,song.withExtras!==false,...list.map(x=>x.take.id)].join('|');
+    if(mix.cache?.key===key)return mix.cache;
+    let buf=bassBuffer;
+    if(list.length){
+      const parts=placements(list,await takeBuffers(list)),rate=inputBuffer.sampleRate;
+      const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,inputBuffer.length,rate);
+      const put=(b,at,length)=>{const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start(at,0,length);};
+      if(bassBuffer)put(bassBuffer,0,bassBuffer.duration);
+      for(const p of parts){put(p.buf,p.start,p.end-p.start);const ex=song.withExtras!==false?await getExtras(p.x.take):null;if(ex)put(ex,p.start,Math.min(ex.duration,p.end-p.start));}
+      buf=await oc.startRendering();
+    }
+    mix.cache={key,buf,waiting:list.length};return mix.cache;
+  }
+  // Walk the finished mix a slice at a time, so a phone stays responsive and never holds a second copy of it.
+  async function walkMix(kind,visit,alive=()=>true){
+    const {buf}=await mixBass(),{song:S,bass:B,trim}=mixLevels(),steps=partSteps(),rate=inputBuffer.sampleRate,len=inputBuffer.length,size=1<<17;
+    const chan=(b,c)=>b?b.getChannelData(Math.min(c,b.numberOfChannels-1)):null,l=new Float32Array(size),r=new Float32Array(size);
+    const songTracks=[chan(inputBuffer,0),chan(inputBuffer,1)],bassTracks=[chan(buf,0),chan(buf,1)];
+    const gainS=kind==='bass'?0:S*trim,gainB=kind==='song'?0:B*trim,ramp=.02*rate;
+    const marks=steps.map(s=>({i:Math.round(s.at*rate),level:s.level}));
+    let k=0,level=1,from=1,since=-1e9;while(k<marks.length&&marks[k].i<=0){level=from=marks[k].level;k++;}
+    for(let start=0;start<len;start+=size){
+      const n=Math.min(size,len-start);
+      for(let i=0;i<n;i++){
+        const f=start+i;while(k<marks.length&&marks[k].i<=f){from=level;level=marks[k].level;since=f;k++;}
+        const part=f-since<ramp?from+(level-from)*(f-since)/ramp:level,g=gainB*part;
+        l[i]=songTracks[0][f]*gainS+(bassTracks[0]&&f<bassTracks[0].length?bassTracks[0][f]*g:0);
+        r[i]=songTracks[1][f]*gainS+(bassTracks[1]&&f<bassTracks[1].length?bassTracks[1][f]*g:0);
+      }
+      visit(l,r,n,start);await slp(0);if(!alive())return false;
+    }
+    return true;
+  }
+  function mixChanged(){
+    const p=mix.player;
+    if(p){const v=mixLevels(),t=ctx.currentTime;p.song.gain.setTargetAtTime(v.song,t,.01);p.bass.gain.setTargetAtTime(v.bass,t,.01);p.trim.gain.setTargetAtTime(v.trim,t,.01);
+      p.parts.gain.cancelScheduledValues(t);const now=t-p.origin;schedulePartLevels(p.parts.gain,partSteps(),t,Math.max(0,now),Infinity);}
+    showMix();clearTimeout(mix.timer);if(mixOpen())mix.timer=setTimeout(()=>void measureMix().catch(()=>{}),220);
+  }
+  const mixOpen=()=>!!q('details[data-cat=mix]')?.open;
+  async function measureMix(){
+    const run=++mix.run;let peak=0;
+    const done=await walkMix('mix',(l,r,n)=>{for(let i=0;i<n;i++){const v=Math.max(Math.abs(l[i]),Math.abs(r[i]));if(v>peak)peak=v;}},()=>run===mix.run);
+    if(!done||run!==mix.run)return null;
+    mix.peak=peak;showPeak();return peak;
+  }
+  function showPeak(){
+    const out=q('[data-mix-peak]'),fix=q('[data-r=mix-safe]'),p=mix.peak;if(!out||p==null)return;
+    const pc=Math.round(p*100),hot=p>.995;out.className=hot?'hot':'';
+    out.textContent=p<.001?'Silent: raise Song or Bass.':'Loudest point: '+pc+'%. '+(hot?'Too loud, so it will distort.':p<.6?'Safe, but quiet.':'Safe.');
+    fix.hidden=p<.001||(p>.85&&!hot);fix.textContent=hot?'Make it safe':'Make it louder, still safe';
+  }
+  function showMix(){
+    if(!q('[data-mix=song]'))return;
+    const v=mixLevels(),set=(k,x)=>{const e=q('[data-mix='+k+']');e.value=Math.round(x*100);e.nextElementSibling.textContent=Math.round(x*100)+'%';};
+    set('song',v.song);set('bass',v.bass);set('trim',v.trim);
+    const list=orderedSections().filter(r=>r.bounced||pickOf(r)),box=q('[data-mix-parts]'),sig=list.map(r=>r.id+r.name).join('|');
+    if(box.dataset.sig!==sig){box.dataset.sig=sig;
+      box.innerHTML=list.length?list.map(r=>'<label class="mix-row"><button type="button" data-r="mix-from" data-at="'+r.a+'" aria-label="Play the mix from '+safe(r.name)+'">▶</button><span>'+safe(r.name)+'</span><input type="range" min="0" max="200" step="1" data-mix-part="'+r.id+'" aria-label="Bass level in '+safe(r.name)+'"><output></output></label>').join(''):'<p>No bass in the song yet. Accept a take and its part appears here.</p>';}
+    for(const e of box.querySelectorAll('[data-mix-part]')){const r=song.regions.find(x=>x.id===e.dataset.mixPart),n=Math.round((Number.isFinite(r?.bassLevel)?r.bassLevel:1)*100);e.value=n;e.nextElementSibling.textContent=n+'%';}
+    const waiting=list.filter(r=>!r.bounced).length;q('[data-mix-note]').textContent=waiting?waiting+' part'+(waiting>1?'s use a kept take':' uses a kept take')+' you haven’t accepted yet. '+(waiting>1?'They are':'It is')+' included.':'';
+  }
+  function stopMix(){
+    const p=mix.player;if(!p)return;mix.player=null;clearInterval(p.timer);mix.at=clamp(ctx.currentTime-p.origin,0,trackLength);
+    for(const s of p.sources){try{s.stop();}catch{}}setTimeout(()=>p.trim.disconnect(),60);
+    q('[data-r=mix-play]').textContent='▶ Play the mix';q('[data-mix-live]').style.width='0';
+  }
+  async function playMix(from=0){
+    stop();stopAudition();const request=++startRequest;status('Getting the mix ready…');
+    const {buf}=await mixBass();if(request!==startRequest)return;
+    if(from>=trackLength-.1)from=0;
+    const v=mixLevels(),gain=x=>{const g=ctx.createGain();g.gain.value=x;return g;},p={song:gain(v.song),bass:gain(v.bass),parts:gain(1),trim:gain(v.trim),sources:[]};
+    const meter=ctx.createAnalyser();meter.fftSize=2048;p.song.connect(p.trim);p.parts.connect(p.bass).connect(p.trim);p.trim.connect(meter).connect(ctx.destination);
+    const when=ctx.currentTime+.06;p.origin=when-from;
+    for(const [b,to] of [[inputBuffer,p.song],[buf,p.parts]]){if(!b||from>=b.duration)continue;const s=ctx.createBufferSource();s.buffer=b;s.connect(to);s.start(when,from);p.sources.push(s);}
+    schedulePartLevels(p.parts.gain,partSteps(),when,from,Infinity);
+    mix.player=p;q('[data-r=mix-play]').textContent='■ Stop';
+    p.sources[0].onended=()=>{if(mix.player===p){stopMix();mix.at=0;seekView();}};
+    const data=new Float32Array(meter.fftSize),bar=q('[data-mix-live]');
+    p.timer=setInterval(()=>{if(mix.player!==p)return;meter.getFloatTimeDomainData(data);let top=0;for(const x of data)top=Math.max(top,Math.abs(x));
+      bar.style.width=Math.min(100,top*100).toFixed(0)+'%';bar.className=top>.995?'hot':top>.85?'warm':'';mix.at=clamp(ctx.currentTime-p.origin,0,trackLength);seekView();},80);
+    status('Playing the mix. What you hear is what gets saved.');void measureMix().catch(()=>{});
+  }
+  function seekView(){const e=q('[data-mix-seek]');if(!e||e.dataset.held)return;e.max=trackLength;e.value=mix.at;e.nextElementSibling.textContent=clock(mix.at)+' / '+clock(trackLength);}
+  async function mixSafe(){
+    const peak=await measureMix();if(!peak)return;
+    song.mixTrim=clamp(Math.floor(mixTrim()*.95/peak*100)/100,.05,4);scheduleSave();mixChanged();
+    status('The loudest point is now just under full level. The balance between the song and the bass is the same.');
+  }
+  async function saveMix(kind){
+    status('Making the file…');const peak=kind==='mix'?await measureMix():null;
+    if(kind!=='song'&&!(await mixBass()).buf)throw Error('There is no bass in the song yet. Accept a take first.');
+    if(peak>.995&&!confirm('This mix is too loud in places and will distort. Save it anyway? Tap Cancel, then Make it safe, to fix it.')){status('Not saved.');return;}
+    const len=inputBuffer.length,rate=inputBuffer.sampleRate,head=wav(ctx.createBuffer(2,1,rate),0,1),bytes=new ArrayBuffer(44+len*4),d=new DataView(bytes);
+    new Uint8Array(bytes).set(new Uint8Array(await head.arrayBuffer()).subarray(0,44));d.setUint32(4,36+len*4,true);d.setUint32(40,len*4,true);
+    const out=new Int16Array(bytes,44),to16=v=>{const x=v<-1?-1:v>1?1:v;return Math.round(x*(x<0?32768:32767));};
+    await walkMix(kind,(l,r,n,start)=>{for(let i=0;i<n;i++){out[(start+i)*2]=to16(l[i]);out[(start+i)*2+1]=to16(r[i]);}});
+    const base=(folderName()||'song').replace(/\.[^.]+$/,'').replace(/[^\w.\- ]+/g,'-');
+    download(new Blob([bytes],{type:'audio/wav'}),base+{mix:'_final-mix',bass:'_bass-only',song:'_song-only'}[kind]+'.wav');
+    status({mix:'Saved the final mix.',bass:'Saved the bass by itself, at its level in the mix.',song:'Saved the song without your bass, at its level in the mix.'}[kind]);
+  }
+  function openMix(){
+    document.querySelector('[data-tab=takes]')?.click();
+    const d=q('details[data-cat=mix]');d.open=true;requestAnimationFrame(()=>d.scrollIntoView({block:'start'}));
   }
   function quickKeep(){
     if(decision)return passAction('keep');
@@ -1128,7 +1315,7 @@ export function setupRecorder(root,api){
   }
   function stopAudition(){
     const finished=reviewing?.finished;
-    reviewing=null;compareSequence++;analysisPlaylist=null;auditionId++;for(const n of auditionNodes){try{n.stop();}catch{}}auditionNodes=[];
+    stopMix();reviewing=null;compareSequence++;analysisPlaylist=null;auditionId++;for(const n of auditionNodes){try{n.stop();}catch{}}auditionNodes=[];
     finished?.(true);
   }
   async function audition(t,patch=null,withGuitar=true,repeat=false,finished=null){
@@ -1150,11 +1337,14 @@ export function setupRecorder(root,api){
       const canMix=matching&&inputBuffer&&t.start+length<=inputBuffer.duration+.001;
       if(canMix){
         const from=t.start-before,span=Math.min(length,inputBuffer.duration-t.start)+before;
-        if(under){
-          const rate=inputBuffer.sampleRate,first=Math.round(from*rate),n=Math.min(Math.round(span*rate),inputBuffer.length-first),part=ctx.createBuffer(inputBuffer.numberOfChannels,n,rate);
-          for(let c=0;c<part.numberOfChannels;c++){const d=part.getChannelData(c);d.set(inputBuffer.getChannelData(c).subarray(first,first+n));fadeChannel(d,first,c,under,leadOnset(t));}
-          auditionNodes.push(source(part,start-before,0,n/rate,1,false,true));
-        }else auditionNodes.push(source(inputBuffer,start-before,from,span,1,repeat));
+        // A take that is already in the song would sound twice, so the bass track sits out while it plays.
+        const inSong=song.regions.some(r=>r.bounced&&r.pick===t.id);
+        if(under&&!inSong){
+          const rate=bassBuffer.sampleRate,first=Math.round(from*rate),n=Math.min(Math.round(span*rate),bassBuffer.length-first),part=ctx.createBuffer(bassBuffer.numberOfChannels,n,rate);
+          for(let c=0;c<part.numberOfChannels;c++){const d=part.getChannelData(c);d.set(bassBuffer.getChannelData(c).subarray(first,first+n));fadeChannel(d,first,c,under,leadOnset(t));}
+          auditionNodes.push(source(inputBuffer,start-before,from,span,1,false,'song'),source(part,start-before,0,n/rate,partLevelAt(from)));
+        }else if(inSong)auditionNodes.push(source(inputBuffer,start-before,from,span,1,repeat,'song'));
+        else auditionNodes.push(source(inputBuffer,start-before,from,span,1,repeat));
       }
       if(leadPart)auditionNodes.push(source(leadPart,start-before,0,before));
       const audibleLength=repeat?length:audibleFrames(b,t.duration)/b.sampleRate;
@@ -1326,7 +1516,7 @@ export function setupRecorder(root,api){
     const previous=q('[data-donor]').value,donors=all.filter(t=>t.id!==focused);
     q('[data-donor]').innerHTML=donors.length?donors.map(t=>'<option value="'+safe(t.id)+'">'+name(t)+'</option>').join(''):'<option value="">Need a second pass</option>';
     if(donors.some(t=>t.id===previous))q('[data-donor]').value=previous;
-    renderSections();renderFolders();syncRecent();
+    renderSections();renderFolders();syncRecent();if(mixOpen())mixChanged();
     q('[data-focused]').textContent=current()?current().name+' · '+fmt(current().duration)+' s · '+(current().patch.name||'Custom voice')+(current().unassignedAutomation?.length?' · '+current().unassignedAutomation.length+' unassigned motion events':''):'Recent holds the last 12 passes. Keep saves the performance and its synth audio.';
     renderNotes();
   }
@@ -1389,6 +1579,7 @@ export function setupRecorder(root,api){
   async function takeBackup(){
     stop();await ready();await pendingBackup;const json={format:'phase-salvage-project',version:1,song:clone(song),voice:clone(api.getPatch()),settings:api.getSettings?.(),audio:{},live:{},extras:{},source:null};
     if(backingBlob)json.source=await readAsDataURL(backingBlob);
+    json.tracks=2;json.song.origKey=originalKey(song);if(bassBuffer)json.bass=await readAsDataURL(wav(bassBuffer,0,bassBuffer.length));
     for(const t of song.takes){
       const live=await getLive(t);if(live)json.live[t.id]=await readAsDataURL(live);
       const ex=await extrasBlobOf(t);if(ex)json.extras[t.id]=await readAsDataURL(ex);
@@ -1404,16 +1595,22 @@ export function setupRecorder(root,api){
       ![data.song.a,data.song.b,data.song.bpm,data.song.meter].every(Number.isFinite)||data.song.b<=data.song.a||
       data.song.takes.some(t=>typeof t.id!=='string'||!Array.isArray(t.events)||!Array.isArray(t.patch?.layers)||!Number.isFinite(t.duration)||t.duration<=0))throw Error('Unsupported project file.');
     const token=++gen;await openAudio();
-    if(!data.source&&data.song.sourceKey!=='demo')throw Error('This project is missing its backing audio.');
+    // Backups from before v0.7.0 hold one finished mix, which becomes the song track.
+    if(data.tracks!==2)data.song.origKey=data.song.sourceKey;
+    if(!data.source&&originalKey(data.song)!=='demo')throw Error('This project is missing its backing audio.');
     const blob=data.source?decodeDataURL(data.source):null,buffer=blob?await ctx.decodeAudioData(await blob.arrayBuffer()):demo(ctx);
+    if(data.tracks===2&&!data.bass&&data.song.sourceKey!==originalKey(data.song))throw Error('This project is missing its bass track.');
+    const bassBlob=data.tracks===2&&data.bass?decodeDataURL(data.bass):null,bassTrack=bassBlob?await decodeBlob(bassBlob):null;
     const lives=Object.entries(data.live||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     const extrasList=Object.entries(data.extras||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     const audios=Object.entries(data.audio||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     if(token!==gen)return;clearDecision();stop();stopAudition();await pendingBackup;if(token!==gen)return;
     await flushSave().catch(()=>{});cycle=null;recentReady=false;
-    song=data.song;song.folderId=UID();song.folderName=(data.song.folderName||data.song.name||'Restored project').slice(0,80);ensureSectionIds();song.duration=buffer.duration;backingBlob=blob;inputBuffer=buffer;trackLength=buffer.duration;zoomStart=0;zoomEnd=trackLength;overview=peaks(buffer);resetAnalysis();matchA=matchB=null;
+    song=data.song;song.folderId=UID();song.folderName=(data.song.folderName||data.song.name||'Restored project').slice(0,80);ensureSectionIds();song.duration=buffer.duration;backingBlob=blob;inputBuffer=buffer;bassBuffer=bassTrack;trackLength=buffer.duration;zoomStart=0;zoomEnd=trackLength;overview=peaks(buffer);resetAnalysis();matchA=matchB=null;
     recent=[];focused='';latestPerformance='';reviewChoice='';renders.clear();originalAudio.clear();
-    if(blob){await store('put','source:'+song.sourceKey,blob);storedSources.add(song.sourceKey);}
+    if(blob){await store('put','source:'+originalKey(song),blob);storedSources.add(originalKey(song));}
+    if(bassBlob)await store('put','bass:'+song.sourceKey,bassBlob);
+    delete song.under;
     livePassAudio.clear();for(const [id,ba] of lives){livePassAudio.set(id,Promise.resolve(ba));await store('put','live:'+id,ba);}
     for(const [id,ba] of audios){originalAudio.set(id,ba);await store('put','audio:'+id,ba);}
     extrasPassAudio.clear();extrasBuffers.clear();for(const [id,ba] of extrasList){await store('put','extras:'+id,ba);}
@@ -1422,7 +1619,7 @@ export function setupRecorder(root,api){
   async function loadTrack(file){
     const token=++gen;await openAudio();status('Decoding '+file.name+'…');
     const b=await ctx.decodeAudioData(await file.arrayBuffer());if(token!==gen)return;
-    clearDecision();stop();stopAudition();cycle=null;delete song.rollMark;if(song.rollFrom==='mark')delete song.rollFrom;inputBuffer=b;trackLength=b.duration;overview=peaks(b);backingBlob=file;
+    clearDecision();stop();stopAudition();cycle=null;delete song.rollMark;if(song.rollFrom==='mark')delete song.rollFrom;inputBuffer=b;bassBuffer=null;delete song.origKey;delete song.under;delete song.mixTrim;trackLength=b.duration;overview=peaks(b);backingBlob=file;
     song.name=file.name;song.sourceKey=UID();song.duration=trackLength;song.regions=[];song.downbeat=0;delete song.keyMap;delete song.lineage;delete song.bounceHistory;delete song.baseName;delete song.structureFound;delete song.structure;delete song.gridSource;song.bounces=0;zoomStart=0;zoomEnd=trackLength;resetAnalysis();renderKeyMap();
     setRegion(0,trackLength);
     const key=song.sourceKey;
@@ -1615,11 +1812,20 @@ export function setupRecorder(root,api){
       '<div class="tape-secs" data-sections></div>',
       row('<label><input type="checkbox" data-set="leadIn"> Lead in: before each recording, play from the start of the last part, with its take</label>'),
       row(btn('song-play','▶ Song with my takes'),btn('song-lead','▶ From the previous section'),btn('stop','■ Stop')),
-      row(btn('song-wav','Export the whole part (WAV)'),btn('wav-track','Download the current guitar track'),btn('bounce-undo','↶ Undo bounce')),
+      row(btn('song-wav','Export the whole part (WAV)'),btn('open-mix','Final mix &amp; save ›'),btn('bounce-undo','↶ Undo bounce')),
       '<label><input type="checkbox" data-set="withExtras"> Include the drones, chords and beat recorded with each take (song playback, export and bounces)</label>',
-      row('<label>Bass level when you Accept <select data-set="bounceLevel" aria-label="Bass level when you Accept"><option value="0">Match what I hear</option>'+[30,40,50,60,70,80,90,100,110,120,130,140,150].map(v=>'<option value="'+v+'">Always '+v+'%</option>').join('')+'</select></label>',
-        '<label>Keep earlier versions <select data-set="keepBounces"><option value="2">last 2</option><option value="5">last 5</option><option value="all">all</option></select></label>'),
+      row('<label>Keep earlier versions <select data-set="keepBounces"><option value="2">last 2</option><option value="5">last 5</option><option value="all">all</option></select></label>'),
       '<p class="tape-explain">✓ Approve mixes the take you are happy with into the song as NAME-take-01, -02… and moves the loop on to the next part. Repeat until the end of the song.</p>'],true)+
+    cat('mix','Final mix <small>levels and saving</small>',[
+      '<p>The song and your bass are on separate tracks. These are the same Song and Bass levels as on Play. What you hear here is what gets saved.</p>',
+      '<label class="mix-row"><span>Song</span><input type="range" min="0" max="100" step="1" data-mix="song" aria-label="Song level"><output></output></label>',
+      '<label class="mix-row mix-bass"><span>Bass</span><input type="range" min="0" max="150" step="1" data-mix="bass" aria-label="Bass level"><output></output></label>',
+      '<div class="mix-player">'+btn('mix-play','▶ Play the mix')+'<input type="range" min="0" max="1" step=".01" value="0" data-mix-seek aria-label="Position in the mix"><output></output></div>',
+      '<div class="mix-meter" aria-hidden="true"><i data-mix-live></i></div>',
+      '<div class="mix-safe"><output data-mix-peak>Checking the level…</output>'+btn('mix-safe','Make it safe','hidden')+'</div>',
+      '<h4>Bass level in each part</h4><div data-mix-parts></div><p data-mix-note></p>',
+      '<label class="mix-row"><span>Overall</span><input type="range" min="5" max="400" step="1" data-mix="trim" aria-label="Overall level"><output></output></label>',
+      row(btn('mix-save','Save the final mix','class="tape-yes"'),btn('mix-save-bass','Bass only'),btn('mix-save-song','Song only'))])+
     cat('setup','Loop &amp; recording setup',[
       row(number('a','B · seconds','.001',0,86400),number('b','C · seconds','.001',0,86400),
       '<label>Snap <select data-set="snap"><option value="free">Free</option><option value="beat">Beat</option><option value="bar">Bar</option><option value="section">Section</option></select></label>'),
@@ -1670,7 +1876,7 @@ export function setupRecorder(root,api){
   guitarSlider.addEventListener('input',()=>{
     if(backingBus)backingBus.gain.setTargetAtTime(guitarLevel(),ctx.currentTime,.007);
     try{localStorage.setItem(songVolumeKey,JSON.stringify(guitarLevel()));}catch{}
-    window.dispatchEvent(new CustomEvent('phase-song-volume',{detail:guitarLevel()}));
+    window.dispatchEvent(new CustomEvent('phase-song-volume',{detail:guitarLevel()}));mixChanged();
   });
   guitarSlider.addEventListener('change',async()=>{
     if(session||sourceNodes.size||analysisPlaylist||!api.adjustments.allowed())return;
@@ -1695,7 +1901,6 @@ export function setupRecorder(root,api){
         else if(k==='countIn')setCountMode(el.checked?(song.countPlayback?'both':'record'):'off');
         else if(k==='keyFollow'){song.keyFollow=el.checked;followed='';scheduleSave();status(el.checked?'Follow key changes on: while the song or loop plays, the pads switch to each part’s key.':'Follow key changes off.');}
         else if(k==='withExtras'){song.withExtras=el.checked;scheduleSave();status(el.checked?'Drones, chords and beats recorded with takes are included.':'Takes play and export as bass only.');}
-        else if(k==='bounceLevel'){if(+el.value)song.bounceLevel=clamp(+el.value/100,.3,1.5);else delete song.bounceLevel;scheduleSave();}
         else if(k==='keepBounces'){song.keepBounces=el.value;scheduleSave();status(el.value==='all'?'Every bounced version is kept. They use storage on this device.':'Keeping the original and the last '+el.value+' versions.');}
         else if(k==='leadIn')setRollFrom(el.checked?'prev':'a');
         else{if(session)stop();
@@ -1758,7 +1963,13 @@ export function setupRecorder(root,api){
         case 'struct-find':await findParts();break;
         case 'struct-go':{const x=song.structureFound?.sections?.[+el.dataset.i];if(x){await setPlayRegion(x.a,x.b);status('Looping '+x.name+' · '+clock(x.a)+'–'+clock(x.b)+'.');}break;}
         case 'bounce-undo':await undoBounce();break;
-        case 'wav-track':downloadTrack();break;
+        case 'open-mix':openMix();break;
+        case 'mix-play':if(mix.player)stopMix();else await playMix(mix.at);break;
+        case 'mix-from':await playMix(+el.dataset.at);break;
+        case 'mix-safe':await mixSafe();break;
+        case 'mix-save':await saveMix('mix');break;
+        case 'mix-save-bass':await saveMix('bass');break;
+        case 'mix-save-song':await saveMix('song');break;
         case 'folder-new':await newFolder(null);break;
         case 'folder-rename':{const nm=q('[data-folder-name]').value.trim();if(!nm)throw Error('Type the new folder name first.');song.folderName=nm.slice(0,80);q('[data-folder-name]').value='';scheduleSave();renderFolders();status('Renamed this folder "'+song.folderName+'".');break;}
         case 'folder-clear':await clearFolder();break;
@@ -1856,10 +2067,23 @@ export function setupRecorder(root,api){
     const k=e.detail;if(!storageReady||!recentReady||!k||(song.padKey?.root===k.root&&song.padKey?.scale===k.scale))return;
     song.padKey={root:k.root,scale:k.scale};scheduleSave();
   });
+  // Final mix controls
+  window.addEventListener('phase-bass-volume',mixChanged);
+  root.addEventListener('input',e=>{
+    const el=e.target;
+    if(el.dataset.mix==='song')setSongVolume(+el.value/100);
+    else if(el.dataset.mix==='bass')api.setBassVolume?.(+el.value/100);
+    else if(el.dataset.mix==='trim'){song.mixTrim=+el.value/100;scheduleSave();mixChanged();}
+    else if(el.dataset.mixPart){const r=song.regions.find(x=>x.id===el.dataset.mixPart);if(r){r.bassLevel=+el.value/100;scheduleSave();mixChanged();}}
+    else if('mixSeek' in el.dataset){el.dataset.held='1';el.nextElementSibling.textContent=clock(+el.value)+' / '+clock(trackLength);}
+  });
+  q('[data-mix-seek]').addEventListener('change',e=>{delete e.target.dataset.held;mix.at=+e.target.value;if(mix.player)void playMix(mix.at).catch(error=>status(error.message));else seekView();});
+  q('details[data-cat=mix]').addEventListener('toggle',()=>{if(!mixOpen()){stopMix();return;}showMix();seekView();void ready().then(()=>{seekView();return measureMix();}).catch(error=>status(error.message));});
+  window.addEventListener('phase-tab',e=>{if(e.detail!=='takes')stopMix();});
   const restored=(async()=>{try{
     folders=await store('get','folders').catch(()=>null)||{list:[],active:''};if(!Array.isArray(folders.list))folders={list:[],active:''};
     const s=await store('get','song');if(s?.takes&&s.regions){song=s;trackLength=Math.max(Number.isFinite(song.duration)?song.duration:song.b,.025);zoomEnd=trackLength;
-      if(song.sourceKey!=='demo'){inputBuffer=null;overview=[];backingBlob=await store('get','source:'+song.sourceKey);if(backingBlob)storedSources.add(song.sourceKey);}else{trackLength=inputBuffer?.duration||trackLength;zoomEnd=trackLength;}
+      if(song.sourceKey!=='demo'){inputBuffer=bassBuffer=null;overview=[];await loadBlob();}else{trackLength=inputBuffer?.duration||trackLength;zoomEnd=trackLength;}
       focused=song.lastSaved||song.takes.at(-1)?.id||'';}
     ensureSectionIds();const isNew=!song.folderId;syncFolderIndex();await loadRecent();usePadKey();refreshInputs();renderTakes();renderKeyMap();renderStructure();draw();
     storageReady=true;if(isNew)await flushSave();
