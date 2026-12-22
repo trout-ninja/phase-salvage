@@ -86,8 +86,9 @@ function pixelEnvelope(buffer, index, start, end, width) {
   return {low, high, gain};
 }
 
+const markColors = {A:'#8fd0ff', B:'#ff8f7e', C:'#ffbd61'};
 export function drawBackingWave(canvas, buffer, options) {
-  const {start = 0, end, a, b, playhead, bpm, meter, downbeat = 0, labels = false, peaks, tone = '', rollFrom = null} = options;
+  const {start = 0, end, a, b, playhead, bpm, meter, downbeat = 0, labels = false, peaks, tone = '', rollFrom = null, tabs = labels, sections = null} = options;
   if (!canvas.clientWidth || !canvas.clientHeight || !(end > start)) return;
   const ratio = Math.min(3, globalThis.devicePixelRatio || 1);
   const w = Math.max(1, Math.round(canvas.clientWidth * ratio)), h = Math.max(1, Math.round(canvas.clientHeight * ratio));
@@ -104,6 +105,7 @@ export function drawBackingWave(canvas, buffer, options) {
   }
   ctx.fillStyle = tone === 'rec' ? '#7c211c' : tone === 'play' ? '#147a43' : tone === 'ready' ? '#4c3a1a' : '#294338';
   ctx.fillRect(left, 0, right - left, h);
+  const byPart = labels && sections?.length > 1 && options.snap === 'section';
   const bar = 60 * meter / bpm;
   if (bar > 0 && Number.isFinite(bar)) {
     const spacing = (labels ? 54 : 14) * ratio;
@@ -113,9 +115,24 @@ export function drawBackingWave(canvas, buffer, options) {
     for (let index = first * stride; downbeat + index * bar <= end; index += stride) {
       const x = px(downbeat + index * bar);
       ctx.fillStyle = '#496556'; ctx.fillRect(Math.round(x), 0, ratio, h);
-      if (labels && x < w - 25 * ratio) {
+      if (labels && !byPart && x < w - 25 * ratio) {
         ctx.fillStyle = '#b5c6b3'; ctx.fillText('Bar ' + (index + 1), x + 4 * ratio, 12 * ratio);
       }
+    }
+  }
+  if (byPart) {
+    // Section names along the top, one per part of the song.
+    let free = -1;
+    ctx.font = 'bold ' + Math.round(10 * ratio) + 'px ui-monospace,monospace';
+    for (const part of sections) {
+      if (part.b <= start || part.a >= end) continue;
+      const x = Math.max(0, px(part.a)), room = Math.min(w, px(part.b)) - x - 5 * ratio;
+      ctx.fillStyle = '#d5b8ff'; ctx.fillRect(Math.round(x), 0, 1.5 * ratio, h);
+      if (x < free || room < 12 * ratio) continue;
+      let name = part.name;
+      while (name.length > 1 && ctx.measureText(name).width > room) name = name.slice(0, -1);
+      ctx.fillStyle = '#e6d6ff'; ctx.fillText(name, x + 4 * ratio, 12 * ratio);
+      free = x + ctx.measureText(name).width + 6 * ratio;
     }
   }
   const top = labels && h > 54 * ratio ? 16 * ratio : 2 * ratio;
@@ -154,15 +171,16 @@ export function drawBackingWave(canvas, buffer, options) {
     ctx.fillStyle = tone === 'rec' ? '#ff6f61' : '#5dff9f';
     ctx.fillRect(left, 0, right - left, 2.5 * ratio); ctx.fillRect(left, h - 2.5 * ratio, right - left, 2.5 * ratio);
   }
-  const marks = [[a, 'A'], [b, 'B']];
-  if (Number.isFinite(rollFrom) && rollFrom < a - .02) marks.unshift([rollFrom, '▸']);
+  // A: playback starts. B: the take starts. C: the take ends.
+  const marks = [[a, 'B'], [b, 'C']];
+  if (Number.isFinite(rollFrom) && rollFrom < a - .02) marks.unshift([rollFrom, 'A']);
   for (const [time, title] of marks) {
     if (time < start || time > end) continue;
     const x = clamp(px(time), 0, w - 2 * ratio);
-    ctx.fillStyle = title === '▸' ? '#8fd0ff' : '#ffbd61'; ctx.fillRect(x, 0, 2 * ratio, h);
-    if (labels) {
+    ctx.fillStyle = markColors[title]; ctx.fillRect(x, 0, 2 * ratio, h);
+    if (tabs) {
       const bw = 16 * ratio, bh = 17 * ratio;
-      const tabX = clamp(title !== 'B' ? x : x - bw, 0, Math.max(0, w - bw));
+      const tabX = clamp(title !== 'C' ? x : x - bw, 0, Math.max(0, w - bw));
       ctx.fillRect(tabX, h - bh, bw, bh);
       ctx.fillStyle = '#302317'; ctx.font = 'bold ' + Math.round(12 * ratio) + 'px ui-monospace,monospace';
       ctx.fillText(title, tabX + 4 * ratio, h - 4 * ratio);
@@ -181,27 +199,31 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   panel.innerHTML = `
     <div class="loop-heading"><div><h2 id="play-loop-heading">Loop editor</h2><span data-loop-name></span></div>
       <button data-loop-op="bass-line" aria-pressed="false">Bass line</button><button data-loop-op="takes">Analyze song ›</button><button data-loop-op="close" aria-label="Close loop editor">Done</button></div>
-    <canvas data-loop-detail aria-label="Backing waveform. Use Start, End or Move and the nudge controls to edit the loop."></canvas>
+    <canvas data-loop-detail aria-label="Backing waveform. Drag the A, B and C sliders below it, or pick one and use the nudge controls."></canvas>
+    <div class="abc-lane" data-lane><button type="button" class="abc-handle" data-handle="from" data-letter="A" role="slider" aria-label="A: playback starts"><b>A</b><span>play</span></button><button type="button" class="abc-handle" data-handle="start" data-letter="B" role="slider" aria-label="B: the take starts"><b>B</b><span>rec</span></button><button type="button" class="abc-handle" data-handle="end" data-letter="C" role="slider" aria-label="C: the take ends"><b>C</b><span>end</span></button></div>
     <div class="loop-readings">
-      <label>A <input type="text" data-loop-start inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="Loop start time" aria-describedby="loop-time-hint"></label>
-      <label>B <input type="text" data-loop-end inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="Loop end time" aria-describedby="loop-time-hint"></label>
+      <label class="abc-a">A <input type="text" data-loop-from inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="A, playback start time" aria-describedby="loop-time-hint"></label>
+      <label class="abc-b">B <input type="text" data-loop-start inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="B, take start time" aria-describedby="loop-time-hint"></label>
+      <label class="abc-c">C <input type="text" data-loop-end inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="C, take end time" aria-describedby="loop-time-hint"></label>
       <span data-loop-gain title="Display magnification; the audio level stays the same."></span><span data-loop-view></span></div>
     <div class="loop-tools loop-zoom" role="group" aria-label="Waveform view">
       <button data-loop-op="out" aria-label="Zoom out">Zoom −</button><button data-loop-op="in" aria-label="Zoom in">Zoom +</button>
-      <button data-loop-op="fit">Fit loop</button><button data-loop-op="fit-take" hidden>Fit take</button><button data-loop-op="full">Full track</button>
+      <button data-loop-op="fit">Fit loop</button><button data-loop-op="fit-take" hidden>Fit take</button><button data-loop-op="full">Full track</button><button data-loop-op="cut" hidden>✂ Find sections</button>
       <label>View <input type="range" min="0" max="10000" step="1" value="0" data-loop-scroll aria-label="Scroll zoomed waveform"></label>
     </div>
     <div class="loop-tools loop-edits">
-      <div role="group" aria-label="Edit target"><button data-loop-mode="start" aria-pressed="true">Start</button><button data-loop-mode="end" aria-pressed="false">End</button><button data-loop-mode="move" aria-pressed="false">Move</button><button data-loop-mode="from" aria-pressed="false" title="Where playback starts before a take">Play from</button></div>
+      <div role="group" aria-label="Edit target"><button data-loop-mode="from" aria-pressed="false" title="A: where playback starts">A</button><button data-loop-mode="start" aria-pressed="true" title="B: where the take starts">B</button><button data-loop-mode="end" aria-pressed="false" title="C: where the take ends">C</button><button data-loop-mode="move" aria-pressed="false" title="Move B and C together">Move</button></div>
+      <label class="loop-lock"><span class="word">Lock</span> <select data-loop-lock aria-label="Lock the sliders to"><option value="free">Off</option><option value="section">Sections</option><option value="bar">Bars</option><option value="beat">Beats</option></select></label>
       <div role="group" aria-label="Nudge selected target"><button data-loop-op="earlier" aria-label="Nudge earlier">−</button>
       <select data-loop-step aria-label="Nudge step"><option value="0.001">1 ms</option><option value="0.01" selected>10 ms</option><option value="0.1">100 ms</option><option value="beat">1 beat</option><option value="bar">1 bar</option></select>
       <button data-loop-op="later" aria-label="Nudge later">+</button></div>
-      <button data-loop-op="undo" aria-label="Undo loop change">↶ Undo</button><button data-loop-op="redo" aria-label="Redo loop change">↷ Redo</button><button data-loop-op="hear-line" hidden>Hear take</button><button data-loop-op="audition">Play loop</button>
+      <button data-loop-op="undo" aria-label="Undo loop change">↶<span class="word"> Undo</span></button><button data-loop-op="redo" aria-label="Redo loop change">↷<span class="word"> Redo</span></button><button data-loop-op="hear-line" hidden>Hear take</button><button data-loop-op="audition">Play loop</button>
     </div>
     <div class="loop-footer"><span data-line-caption hidden></span><p data-loop-hint id="loop-time-hint" role="status"></p></div>`;
   host.append(panel);
   const q = sel => panel.querySelector(sel);
   const detail = q('[data-loop-detail]'), overview = trigger.querySelector('canvas'), scroll = q('[data-loop-scroll]');
+  const fromField = q('[data-loop-from]'), lock = q('[data-loop-lock]'), lane = q('[data-lane]'), cutButton = q('[data-loop-op="cut"]');
   const startField = q('[data-loop-start]'), endField = q('[data-loop-end]');
   trigger.setAttribute('aria-controls', panel.id);
   trigger.setAttribute('aria-expanded', 'false');
@@ -239,7 +261,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     }
     displayedTake = line?.take;
     const gain = drawBackingWave(detail, recorder.getWaveBuffer(), {...t, start:viewStart, end:viewEnd, a, b, rollFrom,
-      playhead:line?.playhead ?? head(t), bassLine:model, labels:true, autoGain:true});
+      playhead:line?.playhead ?? head(t), bassLine:model, labels:true, tabs:false, autoGain:true});
     lineCaption.hidden = !showBassLine;
     hearLine.hidden = !showBassLine || !model?.notes;
     q('[data-loop-op="fit-take"]').hidden = hearLine.hidden;
@@ -253,9 +275,13 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     if (detail.getAttribute('aria-label') !== description) detail.setAttribute('aria-label',description);
     q('[data-loop-gain]').textContent = 'Wave ×' + (gain || 1);
     q('[data-loop-name]').textContent = t.name || 'Backing track';
+    if (editingField !== fromField) fromField.value = labelTime(Math.min(a, rollFrom ?? a));
     if (editingField !== startField) startField.value = labelTime(a);
     if (editingField !== endField) endField.value = labelTime(b);
-    startField.disabled = endField.disabled = t.recording;
+    fromField.disabled = startField.disabled = endField.disabled = lock.disabled = cutButton.disabled = t.recording;
+    if (document.activeElement !== lock) lock.value = t.snap || 'free';
+    cutButton.hidden = t.snap !== 'section' || recorder.sectionEdges().length > 2;
+    placeHandles({from:Math.min(a, rollFrom ?? a), start:a, end:b}, t);
     q('[data-loop-view]').textContent = labelTime(viewStart) + ' – ' + labelTime(viewEnd);
     const room = t.duration - (viewEnd - viewStart);
     scroll.disabled = room < .00001;
@@ -266,13 +292,33 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     const auditionButton = q('[data-loop-op="audition"]');
     const auditionLabel = t.recording ? 'Stop recording' : t.playing ? 'Stop loop' : 'Play loop';
     if (auditionButton.textContent !== auditionLabel) auditionButton.textContent = auditionLabel;
-    const tip = mode === 'from' ? 'Tap or drag left of A: a take plays in from there (▸) and records from A.' : mode === 'move' ? 'Drag to move the whole loop. Tap outside it to move it there.' :
-      'Tap or drag anywhere on the wave to set the ' + mode + '.';
-    const snap = t.snap && t.snap !== 'free' ? ' Snaps to ' + t.snap + '.' : '';
+    const bySection = t.snap === 'section', cut = recorder.sectionEdges().length > 2;
+    const tip = bySection && !cut ? 'This song isn’t cut into sections yet. Tap ✂ Find sections, or change Lock.' :
+      mode === 'from' ? (t.rollMode === 'mark' ? 'A: playback starts here, then the take starts at B.' : t.rollMode === 'a' ? 'Drag A left of B to hear the song lead into your take.' : 'A is set to “' + rollNames[t.rollMode] + '”. Drag it to choose your own point.') :
+      mode === 'move' ? 'Drag to move B and C together.' : mode === 'start' ? 'B: the take starts here.' : 'C: the take ends here.';
+    const snap = bySection ? cut ? ' Tap a section to pick it.' : '' : t.snap && t.snap !== 'free' ? ' Locked to ' + t.snap + 's.' : '';
     const hint = errorMessage || (t.recording ? 'Stop recording to edit the loop.' :
       editingField ? 'Enter seconds or m:ss.mmm. Press Done to set the time.' :
       showBassLine && model?.notes ? 'Ghost = dashed blue · Accent = striped gold' : tip + snap);
     if (q('[data-loop-hint]').textContent !== hint) q('[data-loop-hint]').textContent = hint;
+  }
+  const rollNames = {bar1:'1 bar before', bar2:'2 bars before', bar4:'4 bars before', prev:'the last part', song:'song start'};
+  // The three sliders sit under the wave. When two points are close together the knobs spread apart, and a stem shows the exact spot.
+  function placeHandles(times, t) {
+    const width = lane.clientWidth, size = 44; if (!width) return;
+    const knobs = [...lane.children], at = knobs.map(k => (times[k.dataset.handle] - viewStart) / (viewEnd - viewStart) * width);
+    const place = at.map(x => clamp(x, size / 2, width - size / 2));
+    // B holds its place; A gives way to the left and C to the right, unless there is no room.
+    place[1] = clamp(place[1], size * 1.5 + 2, width - size * 1.5 - 2);
+    place[0] = Math.min(place[0], place[1] - size - 2); place[2] = Math.max(place[2], place[1] + size + 2);
+    knobs.forEach((knob, i) => {
+      const time = times[knob.dataset.handle], off = at[i] < -1 || at[i] > width + 1;
+      knob.style.transform = 'translateX(' + (place[i] - size / 2).toFixed(1) + 'px)';
+      knob.style.setProperty('--stem', clamp(at[i] - place[i], -width, width).toFixed(1) + 'px');
+      knob.classList.toggle('off', off); knob.classList.toggle('chosen', mode === knob.dataset.handle); knob.disabled = t.recording;
+      knob.setAttribute('aria-valuemin', '0'); knob.setAttribute('aria-valuemax', t.duration.toFixed(3));
+      knob.setAttribute('aria-valuenow', time.toFixed(3)); knob.setAttribute('aria-valuetext', labelTime(time));
+    });
   }
   function close(returnFocus = true) {
     if (!panel.open) return;
@@ -305,12 +351,24 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   });
   window.addEventListener('phase-tab', e => { if (e.detail !== 'play') close(false); });
   function target(a, b) { return mode === 'from' ? info().rollFrom ?? a : mode === 'start' ? a : mode === 'end' ? b : (a + b) / 2; }
+  function sectionUnder(time, edges = recorder.sectionEdges()) {
+    const after = edges.findIndex(e => e > time), i = after < 0 ? edges.length - 2 : Math.max(0, after - 1);
+    return {a:edges[i], b:edges[i + 1]};
+  }
   function selectMode(next) {
     mode = next;
     for (const el of panel.querySelectorAll('[data-loop-mode]')) el.setAttribute('aria-pressed', String(el.dataset.loopMode === mode));
   }
   function candidate(a, b, value, duration) {
     const gap = Math.min(.03, duration);
+    const edges = info().snap === 'section' ? recorder.sectionEdges() : [];
+    if (edges.length > 2 && mode !== 'from') {
+      // Locked to sections: an edge that would cross the other one pushes it to the next section line.
+      const near = list => list.reduce((x, y) => Math.abs(y - value) < Math.abs(x - value) ? y : x);
+      if (mode === 'start') { const v = near(edges.slice(0, -1)); return {a:v, b:b > v + .02 ? b : edges.find(e => e > v + .02)}; }
+      if (mode === 'end') { const v = near(edges.slice(1)); return {a:a < v - .02 ? a : edges.filter(e => e < v - .02).pop(), b:v}; }
+      return sectionUnder(value, edges);
+    }
     if (mode === 'from') return {a, b, from:clamp(value, 0, a)};
     if (mode === 'start') return {a:clamp(value, 0, Math.max(0, b - gap)), b};
     if (mode === 'end') return {a, b:clamp(value, Math.min(duration, a + gap), duration)};
@@ -329,12 +387,12 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     catch (error) { errorMessage = error.message; }
     finally { saving = false; drawDetail(); }
   }
-  for (const field of [startField, endField]) {
-    const isStart = field === startField;
+  for (const field of [fromField, startField, endField]) {
+    const isStart = field === startField, isFrom = field === fromField;
     let initial = '';
     field.addEventListener('focus', () => {
       editingField = field; initial = field.value; errorMessage = '';
-      selectMode(isStart ? 'start' : 'end'); field.select(); drawDetail();
+      selectMode(isFrom ? 'from' : isStart ? 'start' : 'end'); field.select(); drawDetail();
     });
     field.addEventListener('input', () => {
       field.removeAttribute('aria-invalid'); errorMessage = '';
@@ -343,16 +401,16 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       if (editingField !== field) return true;
       const t = info(), value = readTime(field.value);
       const gap = Math.min(.025, t.duration);
-      const low = isStart ? 0 : t.a + gap, high = isStart ? t.b - gap : t.duration;
+      const low = isStart || isFrom ? 0 : t.a + gap, high = isFrom ? t.a : isStart ? t.b - gap : t.duration;
       const changed = field.value !== initial;
       // An edge at the final sample may display rounded up by half a millisecond.
       if (changed && (!Number.isFinite(value) || value < low - .0005 || value > high + .0005)) {
-        errorMessage = 'Enter ' + (isStart ? 'A' : 'B') + ' between ' + labelTime(low) + ' and ' +
+        errorMessage = 'Enter ' + (isFrom ? 'A' : isStart ? 'B' : 'C') + ' between ' + labelTime(low) + ' and ' +
           labelTime(high) + ', as seconds or m:ss.mmm.';
         if (keepFocusOnError) {field.setAttribute('aria-invalid','true'); drawDetail(); return false;}
       } else if (changed && !t.recording) {
         const next = clamp(value, low, high);
-        void commit(isStart ? {a:next, b:t.b} : {a:t.a, b:next});
+        void commit(isFrom ? {a:t.a, b:t.b, from:next} : isStart ? {a:next, b:t.b} : {a:t.a, b:next});
       }
       editingField = null; field.removeAttribute('aria-invalid'); drawDetail(); return true;
     }
@@ -373,16 +431,22 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   };
   function preview(event) {
     const t = info(), pos = timeAt(event);
-    let value = pos + drag.offset;
+    // A knob can sit beside its exact spot when points are close. It catches up with the finger as it moves,
+    // so every slider can still reach both ends of the wave.
+    let value = pos + drag.offset * (drag.handle ? Math.max(0, 1 - Math.abs(event.clientX - drag.startX) / 40) : 1);
+    if (!drag.moved && Math.abs(event.clientX - drag.startX) > 5) drag.moved = true;
+    if (t.snap === 'section' && !drag.handle && !drag.moved && mode !== 'from' && recorder.sectionEdges().length > 2) {
+      drag.candidate = sectionUnder(pos); drawDetail(t); return;
+    }
     if (drag.grabbed && Math.abs(event.clientX - drag.startX) < 1) {
       drag.candidate = {a:drag.a, b:drag.b}; drawDetail(t); return;
     }
-    if (mode === 'move') {
+    if (mode === 'move' && !(t.snap === 'section' && recorder.sectionEdges().length > 2)) {
       value = drag.anchor + (pos - drag.origin);
       // Snap the loop's leading edge while preserving its length.
       const half = (drag.b - drag.a) / 2;
       value = recorder.snapTime(value - half) + half;
-    } else value = recorder.snapTime(value);
+    } else value = mode === 'move' ? pos : recorder.snapTime(value);
     drag.candidate = candidate(drag.a, drag.b, value, t.duration);
     drawDetail(t);
   }
@@ -391,20 +455,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     if (drag || t.recording || saving || event.button !== 0) return;
     event.preventDefault(); detail.setPointerCapture(event.pointerId);
     const origin = timeAt(event);
-    const box = detail.getBoundingClientRect();
-    const x = event.clientX - box.left;
-    let grabbed = false;
-    if (box.bottom - event.clientY <= 25) {
-      const handles = [['start', t.a], ['end', t.b]].filter(([, time]) => time >= viewStart && time <= viewEnd)
-        .map(([which, time]) => {
-          const marker = (time - viewStart) / (viewEnd - viewStart) * box.width;
-          const center = clamp(marker + (which === 'start' ? 8 : -8), 8, box.width - 8);
-          return {which, distance:Math.abs(x - center)};
-        }).filter(handle => handle.distance <= 15).sort((a, b) => a.distance - b.distance);
-      if (handles.length) {selectMode(handles[0].which); grabbed = true;}
-    }
-    drag = {id:event.pointerId, a:t.a, b:t.b, origin, grabbed, startX:event.clientX,
-      offset:grabbed ? target(t.a, t.b) - origin : 0, anchor:origin >= t.a && origin <= t.b ? (t.a + t.b) / 2 : origin};
+    drag = {id:event.pointerId, a:t.a, b:t.b, origin, grabbed:false, startX:event.clientX, offset:0, anchor:origin >= t.a && origin <= t.b ? (t.a + t.b) / 2 : origin};
     errorMessage = ''; preview(event);
   });
   detail.addEventListener('pointermove', event => { if (drag?.id === event.pointerId) preview(event); });
@@ -416,6 +467,30 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   for (const type of ['pointercancel','lostpointercapture']) detail.addEventListener(type, event => {
     if (drag?.id === event.pointerId) {drag = null; drawDetail();}
   });
+  for (const knob of lane.children) {
+    knob.addEventListener('pointerdown', event => {
+      const t = info();
+      if (drag || t.recording || saving || event.button !== 0) return;
+      event.preventDefault(); knob.setPointerCapture(event.pointerId); selectMode(knob.dataset.handle);
+      const origin = timeAt(event), now = target(t.a, t.b);
+      drag = {id:event.pointerId, a:t.a, b:t.b, origin, grabbed:true, handle:true, startX:event.clientX, anchor:origin,
+        offset:now >= viewStart && now <= viewEnd ? now - origin : 0};
+      errorMessage = ''; preview(event);
+    });
+    knob.addEventListener('pointermove', event => { if (drag?.id === event.pointerId) preview(event); });
+    knob.addEventListener('pointerup', event => {
+      if (drag?.id !== event.pointerId) return;
+      preview(event);
+      const region = drag.moved || drag.candidate.from != null ? drag.candidate : null; drag = null;
+      if (region) commit(region); else drawDetail();
+    });
+    for (const type of ['pointercancel', 'lostpointercapture']) knob.addEventListener(type, event => { if (drag?.id === event.pointerId) { drag = null; drawDetail(); } });
+    knob.addEventListener('keydown', event => {
+      const step = {ArrowLeft:'earlier', ArrowRight:'later'}[event.key]; if (!step) return;
+      event.preventDefault(); selectMode(knob.dataset.handle); q('[data-loop-op="' + step + '"]').click();
+    });
+  }
+  lock.onchange = () => { errorMessage = ''; try { recorder.setSnap(lock.value); } catch (error) { errorMessage = error.message; } lock.blur(); drawDetail(); };
   scroll.oninput = () => {
     const t = info(), span = viewEnd - viewStart;
     setView((t.duration - span) * Number(scroll.value) / 10000, span, t.duration); drawDetail(t);
@@ -425,6 +500,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     if (!button) return;
     errorMessage = '';
     const t = info(), which = button.dataset.loopMode, op = button.dataset.loopOp;
+    if (button.dataset.handle) return;
     if (which) {
       selectMode(which);
     } else if (op === 'close') { close(); return; }
@@ -435,6 +511,11 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       try { await recorder.toggleBassLineAudio(); } catch (error) { errorMessage = error.message; }
     }
     else if (op === 'takes') { close(false); openTakes(); return; }
+    else if (op === 'cut') {
+      cutButton.textContent = 'Listening…'; cutButton.disabled = true;
+      try { await recorder.cutSections(); setView(0, info().duration, info().duration); } catch (error) { errorMessage = error.message; }
+      cutButton.textContent = '✂ Find sections';
+    }
     else if (op === 'undo' || op === 'redo') {
       try { await (op === 'undo' ? recorder.undoLoop() : recorder.redoLoop()); } catch (error) { errorMessage = error.message; }
     }
@@ -443,9 +524,11 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     } else if (op === 'earlier' || op === 'later') {
       const step = q('[data-loop-step]').value, beat = 60 / t.bpm;
       const amount = step === 'beat' ? beat : step === 'bar' ? beat * t.meter : Number(step);
-      const region = candidate(t.a, t.b, target(t.a, t.b) + (op === 'earlier' ? -amount : amount), t.duration);
+      const edges = t.snap === 'section' ? recorder.sectionEdges() : [], from = mode === 'move' ? t.a : target(t.a, t.b);
+      const jump = edges.length > 2 ? op === 'earlier' ? edges.filter(e => e < from - .02).pop() ?? 0 : edges.find(e => e > from + .02) ?? t.duration : null;
+      const region = candidate(t.a, t.b, jump != null ? jump + (mode === 'move' ? .001 : 0) : target(t.a, t.b) + (op === 'earlier' ? -amount : amount), t.duration);
       await commit(region);
-      const next = target(region.a, region.b), span = viewEnd - viewStart;
+      const next = region.from ?? target(region.a, region.b), span = viewEnd - viewStart;
       if (next < viewStart || next > viewEnd) setView(next - span / 2, span, t.duration);
     } else if (op === 'full') setView(0, t.duration, t.duration);
     else if (op === 'fit-take') {
@@ -453,8 +536,8 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       if(take)frameTake(take,t.duration);
     }
     else if (op === 'fit') {
-      const length = t.b - t.a;
-      setView(t.a - length * .125, length * 1.25, t.duration);
+      const from = Math.min(t.a, t.rollFrom ?? t.a), all = t.b - from;
+      setView(from - all * .125, all * 1.25, t.duration);
     } else if (op === 'in' || op === 'out') {
       const center = target(t.a, t.b), span = (viewEnd - viewStart) * (op === 'in' ? .5 : 2);
       const focus = center >= viewStart && center <= viewEnd ? center : (viewStart + viewEnd) / 2;

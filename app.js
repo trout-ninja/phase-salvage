@@ -68,6 +68,8 @@ async function audio(){
   if(!ctx){
     const Context = window.AudioContext || window.webkitAudioContext;
     if(!Context) throw Error('Web Audio is unavailable. Open this page in Safari or Chrome.');
+    // Say this is music, so an iPhone plays it even with the ringer switched to silent (iOS 17 and later).
+    try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{/* older browsers */}
     ctx=new Context({latencyHint:'interactive'});
   }
   // Request resumption inside the initiating gesture on iOS.
@@ -421,16 +423,16 @@ const takePlayback=setupTakePlayback(recorder,status);
 const countChoice=$('#count-choice'),modeChoice=$('#record-mode'),modeReadout=$('#transport-mode-readout');
 $('#transport-settings').onclick=()=>{reflectSetup();$('#transport-setup-dialog').showModal();};
 countChoice.onchange=()=>recorder.setCountMode(countChoice.value);
-const afterChoice=$('#after-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
+const afterChoice=$('#after-choice'),nextChoice=$('#next-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
 function reflectSetup(){
   const t=recorder.trackInfo();
-  afterChoice.value=t.after;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
+  afterChoice.value=t.after;nextChoice.value=t.next;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
   for(const el of document.querySelectorAll('#transport-setup-dialog [data-for]'))el.hidden=el.dataset.for!==t.recordMode;
   $('#recording-note').textContent=t.recordMode==='cycle'?'Red: you are recording. Green: that take plays back with the song. '+(t.after==='go'?'It keeps cycling until you tap Accept or stop it.':'Then tap Retake or Accept.')
-    :t.recordMode==='review'?'Records A to B once, plays it back, then asks Keep or Retake.':'Records A to B again and again. Each trip is a take.';
+    :t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
 }
 const setupChange=(select,change)=>select.onchange=()=>{try{change(select.value);}catch(err){status(err.message);}reflectSetup();};
-setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
+setupChange(nextChoice,v=>recorder.setNext(v));setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
 setupChange(rollChoice,v=>recorder.setRollFrom(v));setupChange(repeatChoice,v=>recorder.setRepeatCount(v));
 modeChoice.addEventListener('phase-mode',reflectSetup);
 // Song volume, beside the live slider.
@@ -469,6 +471,12 @@ function transportDisplay(){
   if(modeReadout.textContent!==modeLabel)modeReadout.textContent=modeLabel;
   const trackLabel=$('#track-name'),name=t.name||'Practice loop';
   if(trackLabel.textContent!==name)trackLabel.textContent=name;
+  // The take box: which take of which part you are on.
+  const box=$('#take-box'),boxTone=t.tone||(t.cycle==='wait'?'wait':''),
+    boxText=(boxTone==='rec'?'● ':boxTone==='play'?'▶ ':boxTone===''?'NEXT ':'')+'TAKE '+t.takeNo+(boxTone==='wait'?' ?':'');
+  if(box.dataset.tone!==boxTone)box.dataset.tone=boxTone;
+  if(box.firstChild.textContent!==boxText)box.firstChild.textContent=boxText;
+  if(box.lastChild.textContent!==t.sectionName)box.lastChild.textContent=t.sectionName;
   const playButton=$('#back-play'),glyph=t.playing||t.cycle==='play'?'■':'▶';
   const scope=$('#track-open'),action=scope.querySelector('.track-action');
   if(scope.dataset.tone!==t.tone)scope.dataset.tone=t.tone;
@@ -483,7 +491,7 @@ function transportDisplay(){
   if(playButton.textContent!==glyph)playButton.textContent=glyph;
   playLoop.drawOverview(t);
   if(countChoice.value!==t.countMode)countChoice.value=t.countMode;
-  const loopLength=$('#scope-time'),lengthLabel=t.recording&&t.passNumber?('REC take '+t.passNumber+(t.keeping?' ★':'')+' · '+Math.round((t.progress||0)*100)+'%'):t.b?('A–B  '+(t.b-t.a).toFixed(1)+' s'):'A–B';
+  const loopLength=$('#scope-time'),lengthLabel=t.recording&&t.passNumber?((t.keeping?'★ ':'')+Math.round((t.progress||0)*100)+'%'):t.b?('B–C  '+(t.b-t.a).toFixed(1)+' s'):'B–C';
   if(loopLength.textContent!==lengthLabel)loopLength.textContent=lengthLabel;
 }
 transportDisplay();setInterval(transportDisplay,120);

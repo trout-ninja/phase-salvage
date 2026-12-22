@@ -129,3 +129,14 @@
   .mini-transport #restart-track{flex:0 1 46px;min-width:42px;font-size:16px}
   .mini-transport #back-play{flex:0 1 46px}
 }
+
+/* The take box, in the corner of the live scope. */
+.bass-monitor{position:relative}
+.take-box{position:absolute;left:5px;bottom:4px;z-index:1;max-width:calc(100% - 10px);display:flex;align-items:baseline;gap:7px;padding:3px 7px;border:1px solid #6d8a7c;border-radius:5px;background:#0b1a1ce6;color:#e9f4ec;font:700 12px/1.2 var(--mono);pointer-events:none;white-space:nowrap;overflow:hidden}
+.take-box i{font:600 11px/1.2 var(--mono);color:#a9c6b6;overflow:hidden;text-overflow:ellipsis}
+.take-box[data-tone=rec]{border-color:#ff6f61;background:#7c211cf0}.take-box[data-tone=play]{border-color:#5dff9f;background:#0c5a30f0}
+.take-box[data-tone=ready]{border-color:#ffc060;background:#4c3a1af0}.take-box[data-tone=wait]{border-color:#fff4cf}
+.take-box:not([data-tone=""]) i{color:#fff}
+.approve-dialog [data-n=barbox][hidden]{display:none}.approve-pick input{min-height:42px;font-size:16px;width:7em}
+.approve-dialog{max-height:94dvh;overflow:auto}
+@media (max-height:480px) and (orientation:landscape){.approve-dialog h2{font-size:1rem}.approve-dialog p{margin:6px 0}}
