@@ -17,9 +17,15 @@ import { setupSalvage } from './salvage-fx.js';
 
 const $ = selector => document.querySelector(selector);
 const countDisplay=$('#count-display');
-function showCount(cue){
-  if(countDisplay.textContent===cue)return;
-  countDisplay.textContent=cue;countDisplay.hidden=!cue;
+let countCue='';
+function showCount(cue,silent=false){
+  if(countCue===cue)return;
+  countCue=cue;
+  countDisplay.textContent=silent?'':cue;countDisplay.hidden=silent||!cue;
+  // The count glows around the pads, one pulse a beat, with a faint number behind your fingers.
+  const deck=document.querySelector('.playdeck');
+  if(cue){deck.dataset.count=cue;deck.dataset.beat=deck.dataset.beat==='a'?'b':'a';}
+  else delete deck.dataset.count;
 }
 const clone = value => JSON.parse(JSON.stringify(value));
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
@@ -345,6 +351,7 @@ function show(name){
   releaseInputs();if(currentView==='lab')lab?.stopAudition?.();
   currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
   document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  try{localStorage.setItem('phase:view',JSON.stringify(name));}catch{/* private mode */}
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
@@ -412,8 +419,28 @@ lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
 const countChoice=$('#count-choice'),modeChoice=$('#record-mode'),modeReadout=$('#transport-mode-readout');
-$('#transport-settings').onclick=()=>$('#transport-setup-dialog').showModal();
+$('#transport-settings').onclick=()=>{reflectSetup();$('#transport-setup-dialog').showModal();};
 countChoice.onchange=()=>recorder.setCountMode(countChoice.value);
+const afterChoice=$('#after-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
+function reflectSetup(){
+  const t=recorder.trackInfo();
+  afterChoice.value=t.after;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
+  for(const el of document.querySelectorAll('#transport-setup-dialog [data-for]'))el.hidden=el.dataset.for!==t.recordMode;
+  $('#recording-note').textContent=t.recordMode==='cycle'?'Red: you are recording. Green: that take plays back with the song. '+(t.after==='go'?'It keeps cycling until you tap Accept or stop it.':'Then tap Retake or Accept.')
+    :t.recordMode==='review'?'Records A to B once, plays it back, then asks Keep or Retake.':'Records A to B again and again. Each trip is a take.';
+}
+const setupChange=(select,change)=>select.onchange=()=>{try{change(select.value);}catch(err){status(err.message);}reflectSetup();};
+setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
+setupChange(rollChoice,v=>recorder.setRollFrom(v));setupChange(repeatChoice,v=>recorder.setRepeatCount(v));
+modeChoice.addEventListener('phase-mode',reflectSetup);
+// Song volume, beside the live slider.
+const songRail=document.createElement('label');songRail.className='song-rail';
+songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0" max="100" step="1" aria-label="Song volume"><output></output>';
+const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),songRail);
+const songSlider=songRail.querySelector('input'),songReadout=songRail.querySelector('output');
+function reflectSongVolume(){const v=Math.round(recorder.songVolume()*100);if(+songSlider.value!==v)songSlider.value=v;songReadout.textContent=v+'%';}
+songSlider.oninput=()=>recorder.setSongVolume(+songSlider.value/100);
+window.addEventListener('phase-song-volume',reflectSongVolume);reflectSongVolume();
 const restartFrom=$('#restart-from'),restartButton=$('#restart-track');
 function updateRestartLabel(){
   const target=restartFrom.value==='song'?'song beginning':'loop start';
@@ -433,15 +460,25 @@ const playLoop=setupPlayLoop({trigger:$('#track-open'),host:$('#play'),recorder,
 }});
 setupLearn($('#learn-content'),api);
 try{setupSalvage();}catch(error){console.warn('Glass effects are off:',error);}
-show('play');
+// Reopen on the screen you left.
+const lastView=read('phase:view','play');show(['play','lab','takes','learn'].includes(lastView)?lastView:'play');
 function transportDisplay(){
   const t=recorder?.trackInfo?.();if(currentView!=='play'||!t)return;
   takePlayback.refresh();
-  const modeLabel=modeChoice.value==='review'?'One take ▾':'Loop ▾';
+  const modeLabel=t.recordMode==='cycle'?'Cycle ▾':t.recordMode==='review'?'One take ▾':'Loop ▾';
   if(modeReadout.textContent!==modeLabel)modeReadout.textContent=modeLabel;
   const trackLabel=$('#track-name'),name=t.name||'Practice loop';
   if(trackLabel.textContent!==name)trackLabel.textContent=name;
-  const playButton=$('#back-play'),glyph=t.playing?'■':'▶';
+  const playButton=$('#back-play'),glyph=t.playing||t.cycle==='play'?'■':'▶';
+  const scope=$('#track-open'),action=scope.querySelector('.track-action');
+  if(scope.dataset.tone!==t.tone)scope.dataset.tone=t.tone;
+  const banner=t.tone==='rec'?'● REC':t.tone==='play'?'▶ PLAYBACK':t.tone==='ready'?'GET READY':t.cycle==='wait'?'Your call ›':'Edit loop ›';
+  if(action.textContent!==banner)action.textContent=banner;
+  const again=t.cycle==='wait'||t.cycle==='play',recText=again?'Retake':'Rec';
+  if($('#rec-label').textContent!==recText)$('#rec-label').textContent=recText;
+  const okText=t.recordMode==='cycle'?'Accept':'Approve';
+  if($('#approve-label').textContent!==okText){$('#approve-label').textContent=okText;$('#approve-short').textContent=okText==='Accept'?'Accept':'OK';$('#approve').setAttribute('aria-label',okText+' take');}
+  $('.mini-transport').classList.toggle('deciding',t.cycle==='wait');
   $('#rec').setAttribute('aria-pressed',String(!!t.recording));playButton.setAttribute('aria-pressed',String(!!t.playing));
   if(playButton.textContent!==glyph)playButton.textContent=glyph;
   playLoop.drawOverview(t);

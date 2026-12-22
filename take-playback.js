@@ -60,7 +60,7 @@ export function setupTakePlayback(recorder, status) {
     listen: document.querySelector('#review-listen'),
     exit: document.querySelector('#review-close')
   };
-  mode.onchange = () => recorder.setRecordMode(mode.value);
+  mode.onchange = () => { recorder.setRecordMode(mode.value); mode.dispatchEvent(new CustomEvent('phase-mode')); };
   for (const [action, button] of Object.entries(actions)) {
     button.onclick = () => run(() => recorder.passAction(action));
   }
