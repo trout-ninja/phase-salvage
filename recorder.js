@@ -310,7 +310,7 @@ export function setupRecorder(root,api){
     q('[data-take-len]').innerHTML='Each take is one trip from <b>B '+clock(song.a)+'</b> to <b>C '+clock(song.b)+'</b> ('+fmt(len)+' s'+(cur?' · '+safe(cur.name):'')+')'+(len<trackLength-.05?'. To record longer, widen B–C or tap <b>Whole track</b> in Sections.':', the whole track.');
     q('[data-set="leadIn"]').checked=rollMode()==='prev';
     q('[data-set="withExtras"]').checked=song.withExtras!==false;
-    const lvl=Number.isFinite(song.bounceLevel)?song.bounceLevel:1;q('[data-set="bounceLevel"]').value=Math.round(lvl*100);q('[data-bounce-level]').textContent=Math.round(lvl*100)+'%';
+    q('[data-set="bounceLevel"]').value=Number.isFinite(song.bounceLevel)?Math.round(song.bounceLevel*10)*10:0;
     q('[data-set="keepBounces"]').value=String(song.keepBounces||2);renderSections();
     const barDuration=60/song.bpm*song.meter;
     const available=Math.max(0,Math.ceil((trackLength-song.downbeat)/barDuration-1e-7));
@@ -329,6 +329,7 @@ export function setupRecorder(root,api){
   }
   let backingBus;
   const guitarLevel=()=>Number(q('[data-backing-gain]').value);
+  const takeDestination=()=>api.bassOut?.()||ctx.destination;
   function backingDestination(){
     if(!backingBus){
       backingBus=ctx.createGain();backingBus.gain.value=guitarLevel();backingBus.connect(ctx.destination);
@@ -336,7 +337,7 @@ export function setupRecorder(root,api){
     return backingBus;
   }
   function source(buffer,when,offset,length,gain=1,repeat=false,backing=buffer===inputBuffer){
-    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing?backingDestination():ctx.destination);s.level=v.gain;
+    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?ctx.destination:backing?backingDestination():takeDestination());s.level=v.gain;
     if(repeat){s.loop=true;s.loopStart=offset;s.loopEnd=offset+length;s.start(when,offset);}
     else s.start(when,Math.max(0,offset),length);
     sourceNodes.add(s);s.onended=()=>{sourceNodes.delete(s);v.disconnect();s.disconnect();};return s;
@@ -769,7 +770,7 @@ export function setupRecorder(root,api){
     const bufs=await takeBuffers(list);if(request!==startRequest)return;
     const origin=ctx.currentTime+.08-from,nodes=[source(inputBuffer,origin+from,from,trackLength-from)];
     for(const p of placements(list,bufs)){if(p.end<=from)continue;const off=Math.max(0,from-p.start);nodes.push(source(p.buf,origin+p.start+off,off,p.end-p.start-off));
-      const ex=song.withExtras!==false?await getExtras(p.x.take):null;if(ex&&off<ex.duration)nodes.push(source(ex,origin+p.start+off,off,Math.min(ex.duration,p.end-p.start)-off));}
+      const ex=song.withExtras!==false?await getExtras(p.x.take):null;if(ex&&off<ex.duration)nodes.push(source(ex,origin+p.start+off,off,Math.min(ex.duration,p.end-p.start)-off,1,false,'direct'));}
     followed='';const preview={origin,passStart:origin,firstCount:false,gap:0,nodes};
     fullPlayback=preview;
     const update=()=>{if(fullPlayback!==preview)return;api.showCount?.('');q('[data-clock]').textContent='SONG '+fmt(fullHead())+' s';followKey(fullHead());draw();};
@@ -934,14 +935,18 @@ export function setupRecorder(root,api){
         '<label class="approve-pick">Take <select data-a="take">'+list.map((t,i)=>'<option value="'+i+'">'+(kept(t)?'★ ':'')+safe(t.name)+(t.id===latestPerformance?' (just played)':'')+(has.get(t.id)?' · with drones/chords/beat':'')+'</option>').join('')+'</select></label>'+
         '<p data-a="where"></p>'+
         '<label class="approve-extras"><input type="checkbox" data-a="extras"> Include the drones, chords and beat you played with it</label>'+
+        '<label class="approve-pick">Bass level in the mix <span class="mix-level"><input data-a="level" type="range" min="10" max="200" step="1"> <output data-a="level-out"></output></span></label><button type="button" data-a="match" class="mix-match">Match what I hear</button>'+
         '<p class="tape-explain">The result becomes the guitar track you play along to, and then you choose where to go next. ↶ Undo bounce in Takes → Sections can take it back.</p>'+
         '<div class="approve-actions"><button type="button" data-a="yes" class="tape-yes">Yes, create it</button><button type="button" data-a="no">No</button></div>';
       const pick=askDialog.querySelector('[data-a=take]'),box=askDialog.querySelector('[data-a=extras]'),where=askDialog.querySelector('[data-a=where]');
       const sync=()=>{const t=list[+pick.value];where.innerHTML='<b>'+safe(t.name)+'</b> ('+safe(sec(t))+', '+clock(t.start)+'–'+clock(t.start+t.duration)+') is mixed into the song as '+safe(name)+'.wav.';
         box.disabled=!has.get(t.id);box.checked=has.get(t.id)&&song.withExtras!==false;box.parentElement.hidden=!has.get(t.id);};
       pick.onchange=sync;sync();
+      const level=askDialog.querySelector('[data-a=level]'),levelOut=askDialog.querySelector('[data-a=level-out]'),matchButton=askDialog.querySelector('[data-a=match]');
+      const showLevel=()=>{const same=Math.abs(+level.value-matchLevel()*100)<1;levelOut.textContent=level.value+'%'+(same?' · as you hear it':'');matchButton.hidden=same;};
+      level.value=Math.round(mixLevel()*100);level.oninput=showLevel;matchButton.onclick=()=>{level.value=Math.round(matchLevel()*100);showLevel();};showLevel();
       const done=v=>{askDialog.close();resolve(v);};
-      askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked});
+      askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked,level:+level.value/100});
       askDialog.querySelector('[data-a=no]').onclick=()=>done(null);
       askDialog.oncancel=e=>{e.preventDefault();done(null);};
       askDialog.showModal();
@@ -954,10 +959,14 @@ export function setupRecorder(root,api){
     if(!ofTrack(list[0].sourceKey))throw Error('That take was recorded over another guitar track.');
     const choice=await askApprove(list,bounceName());
     if(!choice){status('Not bounced. Your takes are still in Takes.');decisionChanged();return;}
-    await bounce(choice.take,choice.extras);
+    await bounce(choice.take,choice.extras,choice.level);
   }
+  // The song usually plays below full level while you record, so an equal mix would bury the bass.
+  // Matching keeps the balance between the two sliders on Play.
+  const matchLevel=()=>clamp((api.bassVolume?.()??1)/Math.max(.05,guitarLevel()),.1,2);
+  const mixLevel=()=>Number.isFinite(song.bounceLevel)?song.bounceLevel:matchLevel();
   const softClip=v=>{const a=Math.abs(v);return a<=.9?v:Math.sign(v)*(.9+.1*Math.tanh((a-.9)/.1));};
-  async function bounce(t,withExtras=false){
+  async function bounce(t,withExtras=false,level=mixLevel()){
     await ready();const name=bounceName();status('Mixing '+t.name+' into the song…');
     if(!song.takes.some(x=>x.id===t.id)){await keep(t);if(!song.takes.some(x=>x.id===t.id))throw Error('The take could not be saved, so nothing was bounced. Free some space and try again.');}
     const bass=await getRendered(t),rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=Math.max(2,inputBuffer.numberOfChannels),leadPart=await getLead(t),pre=leadPart?Math.round(leadPart.duration*rate):0,off=Math.max(0,Math.floor(t.start*rate)-pre),under=leadPart?await getUnder(t.start).catch(()=>null):null;
@@ -967,7 +976,7 @@ export function setupRecorder(root,api){
     if(leadPart){const s4=oc.createBufferSource();s4.buffer=leadPart;s4.connect(oc.destination);s4.start(0);}
     const ex=withExtras?await getExtras(t):null;if(ex){const s3=oc.createBufferSource();s3.buffer=ex;s3.connect(oc.destination);s3.start(pre/rate);}
     const part=await oc.startRendering();
-    const mixed=ctx.createBuffer(ch,len,rate),level=Number.isFinite(song.bounceLevel)?song.bounceLevel:1;
+    const mixed=ctx.createBuffer(ch,len,rate);
     // Keep the song without this take for the seconds around its end, in case the next take fades it out.
     const nextAt=t.start+t.duration,u0=Math.max(off,Math.floor((nextAt-60/song.bpm*song.meter-.1)*rate)),u1=off+frames,bare=u1>u0?ctx.createBuffer(ch,u1-u0,rate):null;
     for(let c=0;c<ch;c++){const d=mixed.getChannelData(c),b=part.getChannelData(Math.min(c,part.numberOfChannels-1));if(c%64===0)await slp(0);
@@ -1488,7 +1497,7 @@ export function setupRecorder(root,api){
     const loopSrc=(buf,from,amp)=>{const src=ctx.createBufferSource(),g=ctx.createGain();
       src.buffer=buf;src.loop=true;src.loopStart=from;src.loopEnd=from+length;
       g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(amp,when+.012);
-      src.connect(g).connect(buf===inputBuffer?backingDestination():ctx.destination);src.start(when,from+offset);src._gain=g;src.onended=()=>{g.disconnect();src.disconnect();};return src;};
+      src.connect(g).connect(buf===inputBuffer?backingDestination():takeDestination());src.start(when,from+offset);src._gain=g;src.onended=()=>{g.disconnect();src.disconnect();};return src;};
     if(!same){stopAudition();analysisPlaylist={id:take.id,anchor};
       if(ofTrack(take.sourceKey)&&take.start+length<=inputBuffer.duration+.01)auditionNodes.push(loopSrc(inputBuffer,take.start,1));}
     if(analysisPlaylist.voice){const old=analysisPlaylist.voice;old._gain.gain.setTargetAtTime(0,when,.004);old.stop(when+.025);auditionNodes=auditionNodes.filter(n=>n!==old);}
@@ -1608,7 +1617,7 @@ export function setupRecorder(root,api){
       row(btn('song-play','▶ Song with my takes'),btn('song-lead','▶ From the previous section'),btn('stop','■ Stop')),
       row(btn('song-wav','Export the whole part (WAV)'),btn('wav-track','Download the current guitar track'),btn('bounce-undo','↶ Undo bounce')),
       '<label><input type="checkbox" data-set="withExtras"> Include the drones, chords and beat recorded with each take (song playback, export and bounces)</label>',
-      row('<label>Bass level in bounces <input type="range" min="30" max="150" step="5" data-set="bounceLevel" aria-label="Bass level in bounces"> <output data-bounce-level></output></label>',
+      row('<label>Bass level when you Accept <select data-set="bounceLevel" aria-label="Bass level when you Accept"><option value="0">Match what I hear</option>'+[30,40,50,60,70,80,90,100,110,120,130,140,150].map(v=>'<option value="'+v+'">Always '+v+'%</option>').join('')+'</select></label>',
         '<label>Keep earlier versions <select data-set="keepBounces"><option value="2">last 2</option><option value="5">last 5</option><option value="all">all</option></select></label>'),
       '<p class="tape-explain">✓ Approve mixes the take you are happy with into the song as NAME-take-01, -02… and moves the loop on to the next part. Repeat until the end of the song.</p>'],true)+
     cat('setup','Loop &amp; recording setup',[
@@ -1686,7 +1695,7 @@ export function setupRecorder(root,api){
         else if(k==='countIn')setCountMode(el.checked?(song.countPlayback?'both':'record'):'off');
         else if(k==='keyFollow'){song.keyFollow=el.checked;followed='';scheduleSave();status(el.checked?'Follow key changes on: while the song or loop plays, the pads switch to each part’s key.':'Follow key changes off.');}
         else if(k==='withExtras'){song.withExtras=el.checked;scheduleSave();status(el.checked?'Drones, chords and beats recorded with takes are included.':'Takes play and export as bass only.');}
-        else if(k==='bounceLevel'){song.bounceLevel=clamp(+el.value/100,.3,1.5);q('[data-bounce-level]').textContent=Math.round(song.bounceLevel*100)+'%';scheduleSave();}
+        else if(k==='bounceLevel'){if(+el.value)song.bounceLevel=clamp(+el.value/100,.3,1.5);else delete song.bounceLevel;scheduleSave();}
         else if(k==='keepBounces'){song.keepBounces=el.value;scheduleSave();status(el.value==='all'?'Every bounced version is kept. They use storage on this device.':'Keeping the original and the last '+el.value+' versions.');}
         else if(k==='leadIn')setRollFrom(el.checked?'prev':'a');
         else{if(session)stop();

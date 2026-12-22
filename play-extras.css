@@ -97,10 +97,12 @@
 /* Song volume shares the line with the live slider sideways, and gets its own line upright. */
 .rails{display:flex;align-items:center;gap:16px;border-top:1px solid var(--rail);flex:0 0 auto}
 .rails .expression-rail{flex:1 1 auto;min-width:0;border-top:0}
-.song-rail{flex:0 1 32%;min-width:150px;display:flex;align-items:center;gap:8px;min-height:26px;color:#a9d8f5;font:11px var(--mono)}
+.levels{flex:0 1 46%;min-width:0;display:flex;align-items:center;gap:14px}
+.song-rail{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:7px;min-height:26px;color:#a9d8f5;font:11px var(--mono)}
+.bass-rail{color:#ffd9a0}.bass-rail input{accent-color:#ffbd61!important}
 .song-rail input{flex:1;min-width:42px;accent-color:#8fd0ff;touch-action:none}
 .song-rail output{min-width:4ch;text-align:right}
-@media (orientation:portrait) and (max-width:740px){.rails{flex-direction:column;align-items:stretch;gap:0}.song-rail{flex:0 0 auto;min-height:32px}}
+@media (orientation:portrait) and (max-width:740px){.rails{flex-direction:column;align-items:stretch;gap:0}.levels{flex:0 0 auto}.song-rail{min-height:32px}}
 /* Red while recording, green while a take plays back, amber on the way in. */
 .track-scope[data-tone=rec]{border-color:#ff6f61!important;box-shadow:0 0 14px #ff6f6188}
 .track-scope[data-tone=play]{border-color:#5dff9f!important;box-shadow:0 0 14px #5dff9f77}
@@ -147,3 +149,7 @@
 .run-up:has(button[hidden]){padding-right:12px}
 .run-up[hidden],.run-up button[hidden]{display:none}
 .run-up button{pointer-events:auto;min-height:42px;padding:4px 12px;white-space:nowrap;background:#6b4a12;color:#fff3d8;border-color:#ffc060}
+
+.level-note{margin:2px 0 12px;font-size:13px;line-height:1.4;color:#b9cfc2}
+.mix-level{display:flex;align-items:center;gap:10px}.mix-level input{flex:1;min-width:80px;padding:0}.mix-level output{white-space:nowrap;font:600 13px var(--mono)}
+.mix-match{min-height:38px;margin-bottom:4px}.mix-match[hidden]{display:none}
