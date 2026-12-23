@@ -222,6 +222,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     <div class="loop-footer"><span data-line-caption hidden></span><p data-loop-hint id="loop-time-hint" role="status"></p></div>`;
   host.append(panel);
   const q = sel => panel.querySelector(sel);
+  queueMicrotask(() => { const e = q('[data-loop-step]'); if (!e) return; try { const v = localStorage.getItem('phase:nudge'); if ([...e.options].some(o => o.value === v)) e.value = v; } catch { /* private */ } e.addEventListener('change', () => { try { localStorage.setItem('phase:nudge', e.value); } catch { /* private */ } }); });
   const detail = q('[data-loop-detail]'), overview = trigger.querySelector('canvas'), scroll = q('[data-loop-scroll]');
   const fromField = q('[data-loop-from]'), lock = q('[data-loop-lock]'), lane = q('[data-lane]'), cutButton = q('[data-loop-op="cut"]');
   const startField = q('[data-loop-start]'), endField = q('[data-loop-end]');

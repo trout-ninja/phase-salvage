@@ -1,9 +1,10 @@
+import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
 import { setupExpression } from './expression.js';
 import { setupStrikeControls } from './strike-controls.js';
 import { setupPadRange } from './pad-range.js';
 import { setupSavedKeys } from './saved-keys.js';
-import {savedVoices, saveVoiceDialog} from './voice-storage.js';
+import {savedVoices} from './voice-storage.js';
 import { voiceOptions } from './voice-menu.js';
 import { setupBassMonitor } from './bass-monitor.js';
 import { setupTakePlayback } from './take-playback.js';
@@ -46,7 +47,8 @@ const noteName = n => names[((n%12)+12)%12] + (Math.floor(n/12)-1);
 let songTuning=clamp(Number(read('phase:tuning',0))||0,-100,100);
 let selection = read('phase:key',{root:4,scale:'minor'});
 if (!Object.hasOwn(scales,selection?.scale) || !Number.isInteger(selection.root) || selection.root<0 || selection.root>11) selection={root:4,scale:'minor'};
-let transpose = false, shift = 0, transposeOrigin = selection.root;
+const lastTranspose = read('phase:transpose',null);
+let transpose = !!lastTranspose?.on, shift = 0, transposeOrigin = transpose&&Number.isInteger(lastTranspose.origin) ? lastTranspose.origin : selection.root;
 let previousBase=null,previousRows=0;
 const padRange=setupPadRange({read,store,noteName,onRemap:updateGrid,status});
 let patch = read('phase:current-patch',null) || defaultPatch();
@@ -102,7 +104,13 @@ async function audio(){
   // Request resumption inside the initiating gesture on iOS.
   const ready=ctx.state!=='running'?ctx.resume():null;
   if(!engine) {engine=makeEngine(ctx,bassOut());engine.setPatch(patch);}
-  if(ready) await ready;
+  if(ready){
+    // A phone can hold the sound back (a call, Siri, another app). Never wait on it forever.
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    await Promise.race([ready.catch(()=>{}),wait(1200)]);
+    if(ctx.state!=='running'){await Promise.race([Promise.resolve(ctx.suspend?.()).then(()=>ctx.resume()).catch(()=>{}),wait(900)]);}
+    if(ctx.state!=='running')throw Error('Your phone has paused the sound. Tap again to wake it. If it stays quiet, close and reopen the app.');
+  }
   return engine;
 }
 // Ready before the first take, so its opening isn't missed.
@@ -149,15 +157,14 @@ const api = {
   getKey:()=>({...selection}),
   startLiveCapture:async()=>{
     api.adjustments.stop();
-    try {
+    await Promise.all([(async()=>{try {
       const live=await audio();
       if(!captureJob)captureJob=import('./capture.js').then(m=>m.createCapture(ctx,live.analyser)).catch(()=>null);
       captureService=await captureJob;await captureService?.start();
-    } catch {captureService=null;}
-    try {
+    } catch {captureService=null;}})(),(async()=>{try {
       warmExtras();
       extrasCapture=extrasJob?await extrasJob:null;await extrasCapture?.start();
-    } catch {extrasCapture=null;}
+    } catch {extrasCapture=null;}})()]);
   },
   stopLiveCapture:()=>{captureService?.stop();extrasCapture?.stop();},
   getLiveCapture:(start,duration)=>captureService?.slice(start,duration)??Promise.resolve(null),
@@ -188,7 +195,7 @@ function updateVoicePicker(){
   const picker=$('#voice'), saved=savedVoices();
   const signature=JSON.stringify(saved.map(v=>v.name));
   if(picker.dataset.signature!==signature){
-    picker.replaceChildren(new Option('Save voice…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
+    picker.replaceChildren(new Option('💾 Save or load…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
   }
   const userIndex=saved.findIndex(v=>v.name===patch.name);
   const factoryIndex=presets.findIndex(v=>v.name===patch.name);
@@ -208,11 +215,7 @@ function updateVoicePicker(){
 }
 $('#voice').addEventListener('change', e=>{
   const picker=e.target,v=picker.value;
-  if(v==='save'){
-    updateVoicePicker();
-    saveVoiceDialog({kind:'preset',voice:api.getPatch(),onSave:setPatch,status,trigger:picker});
-    return;
-  }
+  if(v==='save'){updateVoicePicker();api.library('synth');return;}
   if(v[0]==='s'){
     const voice=savedVoices().find(item=>item.name===picker.selectedOptions[0]?.dataset.savedName);
     if(voice)setPatch({...voice,voiceOrigin:'saved'});
@@ -309,6 +312,8 @@ function setKey(k){
   if(!Number.isInteger(root)||root<0||root>11||!Object.hasOwn(scales,scale))return;
   selection={root,scale};
   if(transpose)shift=((root-transposeOrigin+18)%12)-6;
+  // The last key you used is the one the app opens with.
+  store('phase:key',selection);store('phase:transpose',{on:transpose,origin:transposeOrigin});
   updateGrid();$('#key-root').value=root;$('#key-scale').value=scale;
   $('#keys').textContent=keyLabel(selection)+(transpose?' ↗':'');
   savedKeys.reflectSelection();
@@ -394,6 +399,8 @@ document.addEventListener('keydown',e=>{
   else if(key==='y'){e.preventDefault();stepHistory(1);}
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInputs()});
+// Nothing waits for a timer when the app is put away.
+for(const [target,type] of [[document,'visibilitychange'],[window,'pagehide']])target.addEventListener(type,()=>{clearTimeout(persistTimer);store('phase:current-patch',patch);});
 window.addEventListener('blur',releaseInputs);
 
 function show(name){
@@ -465,7 +472,10 @@ function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=
 window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
-api.warmExtras=warmExtras;
+const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
+// A dot on the button means the sound has changes you haven't saved.
+let editTimer;const markEdited=()=>{clearTimeout(editTimer);editTimer=setTimeout(()=>$('#save-sound').classList.toggle('edited',library.edited()),300);};patchSubs.add(markEdited);window.addEventListener('phase-library',markEdited);markEdited();$('#transpose').checked=transpose;
+api.warmExtras=warmExtras;api.show=show;api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
 // Links such as index.html#lab/drones open that part of Lab.
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
@@ -544,8 +554,9 @@ function transportDisplay(){
   // Listening before a take: the pads are locked, and say when they open.
   const deck=document.querySelector('.playdeck'),runUp=$('#run-up');
   if(deck.classList.contains('locked')!==t.locked){deck.classList.toggle('locked',t.locked);if(t.locked)releaseNotes();}
-  if(runUp.hidden===t.locked)runUp.hidden=!t.locked;
-  if(t.locked){const text='🔒 Listening · pads open in '+Math.ceil(t.opensIn)+' s';if(runUp.firstChild.textContent!==text)runUp.firstChild.textContent=text;$('#skip-ahead').hidden=!t.canSkip;}
+  // A long lead-up with open pads keeps Skip ahead, below the keys instead of over them.
+  const lead=t.locked||t.canSkip;if(runUp.hidden===lead)runUp.hidden=!lead;runUp.classList.toggle('free',!t.locked);
+  if(lead){const text=t.locked?'🔒 Listening · pads open in '+Math.ceil(t.opensIn)+' s':'Recording in '+Math.ceil(t.startsIn)+' s';if(runUp.firstChild.textContent!==text)runUp.firstChild.textContent=text;$('#skip-ahead').hidden=!t.canSkip;}
   // Rate the take you are hearing, or mark a spot in it to fix.
   const rate=$('#rate-bar');if(rate.hidden===t.rateable){rate.hidden=!t.rateable;document.body.classList.toggle('rating',t.rateable);}
   if(t.rateable)for(const [id,on] of [['#rate-hot',t.rating>0],['#rate-not',t.rating<0]])if($(id).getAttribute('aria-pressed')!==String(on))$(id).setAttribute('aria-pressed',String(on));
@@ -553,16 +564,17 @@ function transportDisplay(){
   // The take box: which take of which part you are on.
   const box=$('#take-box'),boxTone=t.tone||(t.cycle==='wait'?'wait':'');
   let boxText=(boxTone==='rec'?'● ':boxTone==='play'?'▶ ':boxTone===''?'NEXT ':'')+'TAKE '+t.takeNo+(boxTone==='wait'?' ?':'');
+  if(t.free)boxText=t.free.t<0?'● GET READY':'● SONG '+Math.floor(t.free.t/60)+':'+String(Math.floor(t.free.t%60)).padStart(2,'0');
   if(t.fixing)boxText=(boxTone==='rec'?'● ':'')+'✂ FIX';
   if(box.dataset.tone!==boxTone)box.dataset.tone=boxTone;
   if(box.firstChild.textContent!==boxText)box.firstChild.textContent=boxText;
-  if(box.lastChild.textContent!==t.sectionName)box.lastChild.textContent=t.sectionName;
+  const boxPlace=t.free?(t.free.t<0?'after one bar':'bar '+t.free.bar):t.sectionName;if(box.lastChild.textContent!==boxPlace)box.lastChild.textContent=boxPlace;
   const playButton=$('#back-play'),glyph=t.playing||t.cycle==='play'?'■':'▶';
   const scope=$('#track-open'),action=scope.querySelector('.track-action');
   if(scope.dataset.tone!==t.tone)scope.dataset.tone=t.tone;
   const banner=t.tone==='rec'?'● REC':t.tone==='play'?'▶ PLAYBACK':t.tone==='ready'?'GET READY':t.cycle==='wait'?'Your call ›':'Edit loop ›';
   if(action.textContent!==banner)action.textContent=banner;
-  const again=t.cycle==='wait'||t.cycle==='play',recText=again?'Retake':'Rec';
+  const again=!t.free&&t.cycle==='wait'||t.cycle==='play',recText=t.free?'Stop':t.starting?'Starting':again?'Retake':'Rec';
   if($('#rec-label').textContent!==recText)$('#rec-label').textContent=recText;
   const okText=t.recordMode==='cycle'?'Accept':'Approve';
   if($('#approve-label').textContent!==okText){$('#approve-label').textContent=okText;$('#approve-short').textContent=okText==='Accept'?'Accept':'OK';$('#approve').setAttribute('aria-label',okText+' take');}

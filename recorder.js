@@ -1,4 +1,5 @@
 import {numberField} from './adjustment.js';
+import {silentFile,cutParts,nameParts,tidyRun} from './songmaker.js';
 import {makeEngine, presets} from './engine.js';
 import {revoiceTake} from './revoice.js';
 import {drawBackingWave} from './play-loop.js';
@@ -84,7 +85,11 @@ export function setupRecorder(root,api){
   const status=s=>{if(q('[data-feedback]'))q('[data-feedback]').textContent=s;api.status?.(s);};
   const q=sel=>$(root,sel);
   const btn=(id,label,extras='')=>'<button type="button" data-r="'+id+'" '+extras+'>'+label+'</button>';
-  const blankSong=()=>({name:'Wire & wood · demo',sourceKey:'demo',a:0,b:240/84,bpm:84,meter:4,downbeat:0,breather:false,countIn:true,snap:'free',regions:[],takes:[]});
+  // How you like to record carries over to every new song.
+  const habitKeys=['countIn','countPlayback','breather','countOver','snap','recordMode','rollFrom','withExtras'];
+  const habits=()=>{try{const h=JSON.parse(localStorage.getItem('phase:song-habits'))||{};return Object.fromEntries(habitKeys.filter(k=>['boolean','string'].includes(typeof h[k])&&h[k]!=='mark').map(k=>[k,h[k]]));}catch{return {};}};
+  const saveHabits=()=>{try{localStorage.setItem('phase:song-habits',JSON.stringify(Object.fromEntries(habitKeys.map(k=>[k,song[k]]))));}catch{}};
+  const blankSong=()=>({name:'Wire & wood · demo',sourceKey:'demo',a:0,b:240/84,bpm:84,meter:4,downbeat:0,breather:false,countIn:true,snap:'free',regions:[],takes:[],...habits()});
   let song=blankSong();
   // Song folders: each folder is one song project (guitar track, sections, takes). 'song' is the open one.
   let folders={list:[],active:''};
@@ -139,12 +144,12 @@ export function setupRecorder(root,api){
   const earlySeconds=()=>{const beat=60/song.bpm;return flow.early==='bar'?beat*song.meter:flow.early==='free'?beat:Math.max(0,+flow.early||0)*beat;};
   let runOnce=null;
   const inputLocked=()=>!!(session?.lockUntil&&ctx.currentTime<session.lockUntil);
-  const canSkip=()=>!!(session?.lockUntil&&session.passStart===session.origin&&session.passStart-ctx.currentTime>3*60/song.bpm*song.meter);
+  const canSkip=()=>!!(session?.record&&session.preroll&&!session.fix&&session.passStart===session.origin&&session.passStart-ctx.currentTime>3*60/song.bpm*song.meter);
   // Jump to the last two bars before the take.
   async function skipAhead(){
     if(!canSkip())return;
     const from=Math.max(0,song.a-2*60/song.bpm*song.meter);
-    stop();runOnce={from};await start(true);
+    const open=!inputLocked();stop();runOnce={from,open};await start(true);
   }
   const repeatCount=()=>song.breather?'gap':song.countOver?'over':'off';
   function setRepeatCount(mode){
@@ -183,10 +188,10 @@ export function setupRecorder(root,api){
     return null;
   }
   // Red while a take records, green while one plays back, amber on the way in.
-  const toneNow=()=>session?.record?(ctx.currentTime>=session.passStart?'rec':'ready'):reviewing&&Number.isFinite(reviewing.start)?'play':'';
-  const state=()=>({name:song.name,auditioning:isAuditioning(),recording:!!session?.record,playing:!!session||!!fullPlayback,playhead:headNow(),tone:toneNow(),rollFrom:session?.record&&session.rollFrom<song.a?session.rollFrom:rollMode()==='a'?null:rollStart(),locked:inputLocked(),opensIn:session?.lockUntil?Math.max(0,session.lockUntil-ctx.currentTime):0,canSkip:canSkip(),early:flow.early,overlap:flow.overlap,rollMode:rollMode(),recordMode:recordMode(),repeatCount:repeatCount(),
-    after:flow.after,next:flow.next,takeNo:takeNo(),sectionName:currentSection()?.name||sectionLabel(song.a,song.b),sections:orderedSections().map(r=>({a:r.a,b:r.b,name:r.name})),countSound:flow.count,cycle:cycle?.phase||'',fixing:!!session?.fix,rating:ratedTake()?.rating||0,rateable:!!ratedTake()&&!session,songPlaying:!!fullPlayback,a:song.a,b:song.b,
-    bpm:song.bpm,meter:song.meter,downbeat:song.downbeat,snap:song.snap,sourceKey:song.sourceKey,progress:session?clamp((ctx.currentTime-session.passStart)/(song.b-song.a),0,1):0,
+  const toneNow=()=>free?(freeClock()>=0?'rec':'ready'):session?.record?(ctx.currentTime>=session.passStart?'rec':'ready'):reviewing&&Number.isFinite(reviewing.start)?'play':'';
+  const state=()=>({name:song.name,auditioning:isAuditioning(),recording:!!free||!!session?.record,playing:!!free||!!session||!!fullPlayback,free:free?{t:freeClock(),bar:Math.floor(freeClock()/freeBar())+1}:null,playhead:headNow(),tone:toneNow(),rollFrom:session?.record&&session.rollFrom<song.a?session.rollFrom:rollMode()==='a'?null:rollStart(),locked:inputLocked(),opensIn:session?.lockUntil?Math.max(0,session.lockUntil-ctx.currentTime):0,startsIn:session?Math.max(0,session.passStart-ctx.currentTime):0,canSkip:canSkip(),early:flow.early,overlap:flow.overlap,rollMode:rollMode(),recordMode:recordMode(),repeatCount:repeatCount(),
+    after:flow.after,next:flow.next,takeNo:takeNo(),sectionName:currentSection()?.name||sectionLabel(song.a,song.b),sections:orderedSections().map(r=>({a:r.a,b:r.b,name:r.name})),countSound:flow.count,cycle:cycle?.phase||'',fixing:!!session?.fix,starting:!!starting,rating:ratedTake()?.rating||0,rateable:!!ratedTake()&&!session&&!free,songPlaying:!!fullPlayback,a:song.a,b:song.b,
+    bpm:free?free.bpm:song.bpm,meter:free?free.meter:song.meter,downbeat:song.downbeat,snap:song.snap,sourceKey:song.sourceKey,progress:session?clamp((ctx.currentTime-session.passStart)/(song.b-song.a),0,1):0,
     ...countStatus(),countMode:countMode(),peaks:overview,armed:!!session?.record,keeping:!!session?.keepNext,passNumber:session?takeNo():0});
   // Takes are counted per part of the song: "Verse 1 · take 3".
   const triesKey=(a,b)=>a.toFixed(2)+'-'+b.toFixed(2);
@@ -207,7 +212,7 @@ export function setupRecorder(root,api){
   function songWrites(snapshot){syncFolderIndex();return [['song',snapshot],['song:'+snapshot.folderId,snapshot],['folders',clone(folders)]];}
   function scheduleSave(){
     if(!storageReady)return;
-    clearTimeout(saveTimer);
+    saveHabits();clearTimeout(saveTimer);
     saveTimer=setTimeout(()=>{void queueWrite(()=>store('batch',songWrites(clone(song)))).then(markSaved)
       .catch(()=>status('Project settings could not be written to this device.'));},250);
   }
@@ -241,6 +246,8 @@ export function setupRecorder(root,api){
     const activation=api.audio();await restored;liveEngine=await activation;ctx=api.ctx();
     if(!ctx)throw Error('Tap to enable sound first.');
   }
+  // A song made here has a silent backing track, so its waveform is your bass.
+  const songShape=()=>{if(!song.made||!bassBuffer)return peaks(inputBuffer);const p=peaks(bassBuffer),top=Math.max(...p);return top>.001?p.map(v=>v/top*.85):p;};
   const originalKey=s=>s.origKey||s.lineage?.[0]||s.sourceKey;
   const decodeBlob=async blob=>ctx.decodeAudioData(await blob.arrayBuffer());
   // Audio that is lined up with the song sample by sample has to run at the song's own rate. The demo song
@@ -321,7 +328,7 @@ export function setupRecorder(root,api){
     if(key!==song.sourceKey||inputBuffer)return;
     inputBuffer=decoded.input;bassBuffer=decoded.bass;trackLength=inputBuffer.duration;song.duration=trackLength;
     if(decoded.origin&&song.origKey!==decoded.origin){song.origKey=decoded.origin;scheduleSave();}
-    overview=peaks(inputBuffer);zoomStart=0;zoomEnd=trackLength;setRegion(song.a,song.b);
+    overview=songShape();zoomStart=0;zoomEnd=trackLength;setRegion(song.a,song.b);
   }
   // Undo history for loop edits. A drag or a run of nudges within 0.8 s is one step.
   const regionHistory={undo:[],redo:[],stamp:0,restoring:false};
@@ -459,9 +466,9 @@ export function setupRecorder(root,api){
     else s.start(when,Math.max(0,offset),length);
     sourceNodes.add(s);s.onended=()=>{sourceNodes.delete(s);v.disconnect();s.disconnect();};return s;
   }
-  function metronome(start){
-    const beat=60/song.bpm,clicks=[];
-    for(let n=0;n<song.meter;n++){const o=ctx.createOscillator(),v=ctx.createGain(),t=start+beat*n;
+  function metronome(start,bpm=song.bpm,meter=song.meter){
+    const beat=60/bpm,clicks=[];
+    for(let n=0;n<meter;n++){const o=ctx.createOscillator(),v=ctx.createGain(),t=start+beat*n;
       o.frequency.value=n?880:1320;v.gain.setValueAtTime(.0001,t);v.gain.exponentialRampToValueAtTime(n?.12:.18,t+.002);v.gain.exponentialRampToValueAtTime(.0001,t+.055);
       o.connect(v).connect(ctx.destination);o.start(t);o.stop(t+.06);sourceNodes.add(o);o.onended=()=>{sourceNodes.delete(o);o.disconnect();v.disconnect();};clicks.push(o);}
     return clicks;
@@ -486,10 +493,14 @@ export function setupRecorder(root,api){
       if(!automation.length)return;
       t={...t,patch:clone(base.patch),events:sorted([...clone(base.events.filter(e=>e.t<t.duration)),...automation]),name:base.name+' · FX '+session.number};
     }
-    if(!t.events.some(e=>e.type==='on'))return;
+    if(!t.events.some(e=>e.type==='on')){
+      // A drone or chords by themselves are a take too. A beat left running is not.
+      if(!session.record||session.automationBase||punch||!Number.isFinite(t.from)||!api.dronePlayed?.(t.from))return;
+      t.droneOnly=true;t.events=[];
+    }
     if(!session.automationBase&&!punch){
       const a=song.a,b=song.b,no=triesAt(a,b)+1;song.tries={...song.tries,[triesKey(a,b)]:no};scheduleSave();
-      t.name=(sectionAt(a,b)?.name||sectionLabel(a,b))+' · take '+no+(partial?' · partial':'');
+      t.name=(sectionAt(a,b)?.name||sectionLabel(a,b))+' · take '+no+(t.droneOnly?' · drone':'')+(partial?' · partial':'');
     }
     if(punch){const {base,a,b}=punch,clip={...t,events:t.events.map(e=>({...e,t:e.t+a}))};
       t={...clone(base),id:UID(),name:punch.fix?fixName(base):base.name+' · punch',events:sorted([...sliceEvents(base,0,a,'pre:'),...sliceEvents(clip,a,Math.min(b,a+t.duration),'new:',false),...sliceEvents(base,Math.min(b,a+t.duration),base.duration,'post:')])};
@@ -504,7 +515,9 @@ export function setupRecorder(root,api){
     if(session.onePass){delete t.from;return t;}
     session.lastPlayed=t.id;
     if(session.record)reviewChoice='';
-    delete t.from;addRecent(t);
+    delete t.from;
+    if(t.droneOnly){const keepIt=session.keepNext;session.keepNext=false;void Promise.resolve(extrasPassAudio.get(t.id)).then(sound=>{if(!sound)return;addRecent(t);if(keepIt)keep(t);});renderTakes();return;}
+    addRecent(t);
     if(session.keepNext){session.keepNext=false;keep(t);}
     renderTakes();
   }
@@ -569,7 +582,31 @@ export function setupRecorder(root,api){
     q('[data-clock]').textContent=(session.record?'REC ':'PLAY ')+(cue.count?'count '+cue.count:now<session.passStart?(head!=null?'lead-up '+clock(head):'ready'):fmt(song.a+now-session.passStart)+' s');
     draw();
   }
+  // One tap, one start. While a start is on its way, and just after a take begins, another tap on Rec is
+  // a double tap. It used to cancel the take.
+  let starting=0,startedAt=-1e9;
+  async function tapRecord(){
+    if(free){await freeStop();return;}
+    const now=performance.now();if(starting&&now-starting<4000)return;
+    if(session?.record&&now-startedAt<900)return;
+    starting=now;decisionChanged();
+    try{await start(true);if(session)startedAt=performance.now();}finally{starting=0;decisionChanged();}
+  }
+  // The sound clock drives everything. If the phone stops it, say so and let go instead of hanging.
+  let clockSeen=0,clockAt=0;
+  setInterval(()=>{
+    if(!ctx)return;const t=ctx.currentTime,now=performance.now();
+    if(t!==clockSeen||document.hidden||!(session||reviewing||fullPlayback||free)){clockSeen=t;clockAt=now;}
+    else if(now-clockAt>1100){
+      clockAt=now;if(session?.record&&!session.fix&&t>session.passStart+.3){const kept=endPass(true,t-session.passStart);if(kept)addRecent(kept);}
+      stop();stopAudition();if(cycle)cycle.phase=cycle.take?'wait':'rec';if(cycle&&!cycle.take)cycle=null;decisionChanged();
+      status('Your phone paused the sound, so I stopped. Tap to carry on.');void api.audio().catch(()=>{});return;
+    }
+    // A phone sometimes never reports that a take has finished playing.
+    const r=reviewing;if(r&&!r.repeat&&Number.isFinite(r.start)&&t>r.start+r.duration+.6){const done=r.finished;r.finished=null;stopAudition();done?.();}
+  },300);
   async function start(record=false,base=null,resuming=false){
+    if(free){await freeStop();return;}
     if(decision){
       stopAudition();decisionChanged();return;
     }
@@ -577,7 +614,7 @@ export function setupRecorder(root,api){
     if(session?.fix){stop();status('Stopped. The take is as it was.');return;}
     if(session?.onePass){const cycling=session.cycle;stop();status(cycling?(cycle?.take?'Stopped. That unfinished take was dropped. Tap Retake, or Accept the last one.':'Stopped. Tap Rec to start again.'):'One-take recording canceled.');return;}
     if(session){const armFromPlayback=record&&!session.record;stop();if(!armFromPlayback)return;}
-    const request=++startRequest;await ready();if(request!==startRequest)return;stopAudition();await api.startLiveCapture?.();if(request!==startRequest){if(!session)api.stopLiveCapture?.();return;}
+    const request=++startRequest;await ready();if(request!==startRequest)return;stopAudition();await Promise.race([Promise.resolve(api.startLiveCapture?.()).then(()=>{if(!session&&request!==startRequest)api.stopLiveCapture?.();}),slp(90)]);if(request!==startRequest){if(!session)api.stopLiveCapture?.();return;}
     const fresh=record&&!base&&!punch,cycling=fresh&&recordMode()==='cycle',fixing=punch?.fix?punch:null,onePass=cycling||!!fixing||fresh&&recordMode()==='review';
     const gap=song.breather&&!onePass?60/song.bpm*song.meter:0;
     // Lead-up: play the song from an earlier point, with the takes already chosen there, and arrive at A.
@@ -603,7 +640,7 @@ export function setupRecorder(root,api){
     const lead=Math.max(span,firstCount||(record&&punch)?bar:0);
     const origin=ctx.currentTime+.06+lead;
     if(cycling)cycle={...(cycle||{done:0,take:null}),phase:'rec',run:(cycle?.run||0)+1};else cycle=null;
-    followed='';session={record,onePass,cycle:cycling,preroll:fresh,early,earlyEvents:[],lockUntil:fresh&&span>.05&&flow.early!=='free'?origin-early:0,origin,firstCount,passStart:origin,rollFrom:from,gap:record?gap:0,next:origin,number:0,held:new Map(),automationBase:base};
+    followed='';session={record,onePass,cycle:cycling,preroll:fresh,early,earlyEvents:[],lockUntil:run&&!run.open&&span>.05&&flow.early!=='free'?origin-early:0,origin,firstCount,passStart:origin,rollFrom:from,gap:record?gap:0,next:origin,number:0,held:new Map(),automationBase:base};
     if(fixing)Object.assign(session,{fix:fixing,preroll:true,songOnly:inSong(fixing.base),lockUntil:span>.05?origin-Math.min(span,30/song.bpm):0});
     if(firstCount&&!silentCount())metronome(origin-bar);
     if(span){
@@ -623,6 +660,7 @@ export function setupRecorder(root,api){
     status(onePass?'Recording one take. It plays back when the loop reaches C, then you choose Keep or Retake.':record?'Recording. Each trip from B to C is one take. Tap ★ Keep to save the whole one you are playing.':'Playing the guitar loop. Tap ● Rec when you are ready.');
   }
   function stop(){
+    if(free)void freeStop().catch(()=>{});
     startRequest++;stopFullPlayback();if(!session)return;
     if(session.cycle&&cycle){if(cycle.take)cycle.phase='wait';else cycle=null;}
     if(session.onePass){
@@ -680,6 +718,7 @@ export function setupRecorder(root,api){
     for(const level of fade.main){level.setValueAtTime(1,now);level.linearRampToValueAtTime(0,now+.04);level.setValueAtTime(0,Math.max(now+.05,fade.endAt-.04));level.linearRampToValueAtTime(1,Math.max(now+.06,fade.endAt));}
   }
   function event(e){
+    if(free){freeEvent(e);return;}
     if(!session)return;tick();if(!session||!liveCurrent)return;
     if(ctx.currentTime<session.passStart){
       if(session.preroll){
@@ -771,6 +810,7 @@ export function setupRecorder(root,api){
   /* ---------- the red/green cycle ---------- */
   async function cycleTurn(take){
     if(!cycle)return;
+    if(take?.droneOnly){const turn=cycle;if(!await Promise.resolve(extrasPassAudio.get(take.id)))take=null;if(cycle!==turn)return;}
     if(!take){
       // An empty pass ends the cycle, so it never keeps recording an empty room.
       if(cycle.take)cycle.phase='wait';else cycle=null;
@@ -989,7 +1029,7 @@ export function setupRecorder(root,api){
     const update=()=>{if(fullPlayback!==preview)return;api.showCount?.('');q('[data-clock]').textContent='SONG '+fmt(fullHead())+' s';followKey(fullHead());draw();};
     preview.timer=setInterval(update,100);update();
     nodes[0].addEventListener('ended',()=>{if(fullPlayback===preview)stopFullPlayback();},{once:true});
-    status(list.length?'Playing the song with your '+list.length+' section take'+(list.length>1?'s':'')+(from?' from '+clock(from):'')+'.':'No section has a take yet, so this is the guitar alone. Keep a take first.');
+    status(list.length?'Playing the song with your '+list.length+' section take'+(list.length>1?'s':'')+(from?' from '+clock(from):'')+'.':song.regions.some(r=>r.bounced)?'Playing the whole song with everything you have accepted.':'No section has a take yet, so this is the song alone. Keep a take first.');
   }
   async function exportSong(){
     await ready();const list=picked();if(!list.length)throw Error('Keep a take in at least one section first.');
@@ -1024,11 +1064,11 @@ export function setupRecorder(root,api){
     q('[data-name]').textContent=folderName();
     q('[data-folder-sum]').textContent=song.takes.length+' kept take'+(song.takes.length===1?'':'s')+' · '+song.regions.length+' section'+(song.regions.length===1?'':'s')+(song.bounces?' · '+song.bounces+' bounced':'')+' · track: '+song.name;
   }
-  async function newFolder(file){
-    const typed=q('[data-folder-name]').value.trim();
+  async function newFolder(file,{name='',quiet=false}={}){
+    const typed=name||q('[data-folder-name]').value.trim();
     await flushSave();resetSessionState();
     const s=blankSong();s.folderId=UID();s.folderName=(typed||(file?file.name.replace(/\.[^.]+$/,''):'Song '+(folders.list.length+1))).slice(0,80);
-    await openSong(s);if(file)await loadTrack(file);await flushSave();renderFolders();q('[data-folder-name]').value='';
+    await openSong(s);if(file)await loadTrack(file,quiet);await flushSave();renderFolders();q('[data-folder-name]').value='';
     status('Folder "'+folderName()+'" is ready'+(file?' with '+file.name:' with the practice loop. Import your song below')+'.');
   }
   async function switchFolder(id){
@@ -1160,7 +1200,7 @@ export function setupRecorder(root,api){
       const pick=askDialog.querySelector('[data-a=take]'),box=askDialog.querySelector('[data-a=extras]'),where=askDialog.querySelector('[data-a=where]');
       const sync=()=>{const t=list[+pick.value];where.innerHTML='<b>'+safe(t.name)+'</b> ('+safe(sec(t))+', '+clock(t.start)+'–'+clock(t.start+t.duration)+') goes into the song as '+safe(name)+'.';
         box.disabled=!has.get(t.id);box.checked=has.get(t.id)&&song.withExtras!==false;box.parentElement.hidden=!has.get(t.id);
-        const r=sectionAt(t.start,t.start+t.duration),swap=askDialog.querySelector('[data-a=swap]');swap.hidden=!r?.bounced;const ok=!!r&&canReplace(r);swap.querySelector('[value=replace]').disabled=!ok;swap.querySelector(ok?'[value=replace]':'[value=add]').checked=true;};
+        const r=sectionAt(t.start,t.start+t.duration),swap=askDialog.querySelector('[data-a=swap]');swap.hidden=!r?.bounced;const ok=!!r&&canReplace(r);swap.querySelector('[value=replace]').disabled=!ok;swap.querySelector(ok&&!t.droneOnly?'[value=replace]':'[value=add]').checked=true;};
       pick.onchange=sync;sync();
       const done=v=>{askDialog.close();resolve(v);};
       askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked,replace:!askDialog.querySelector('[data-a=swap]').hidden&&askDialog.querySelector('[value=replace]').checked});
@@ -1181,6 +1221,7 @@ export function setupRecorder(root,api){
   }
   let approving=false;
   async function approve(){
+    if(free){await freeStop();return;}
     if(approving)return;approving=true;try{await approveNow();}finally{approving=false;}
   }
   async function approveNow(){
@@ -1274,7 +1315,7 @@ export function setupRecorder(root,api){
     r.pick=t.id;r.bounced=true;r.layers=[...(swap?[]:layersBefore),{id:t.id,extras:false,...(drone?{drone}:{})}];await loadDrones();
     if(cut!=null)r.cutAt=cut;else delete r.cutAt;
     if(under&&prior)prior.cutAt=leadOnset(t);
-    bassBuffer=mixed;delete song.bounceLevel;
+    bassBuffer=mixed;delete song.bounceLevel;if(song.made)overview=songShape();
     await flushSave();await pruneBounces();
     renderSections();renderFolders();draw();
     // The next loop starts exactly where this one ended.
@@ -1289,6 +1330,145 @@ export function setupRecorder(root,api){
     return async()=>{await start(rolling);
     if(rolling){status('Created '+name+'. Next: '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+').');return;}
     status('Created '+name+(drone?' with your drones, chords and beat':'')+'. Now looping '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+'). Tap ● Rec when you are ready.');};
+  }
+
+  /* ---------- song making: play one long run, then cut it into a song ---------- */
+  const FREE_LIMIT=600;   // ten minutes
+  let free=null,plan=null;
+  const freeDialog=document.createElement('dialog');freeDialog.className='approve-dialog free-dialog';document.body.append(freeDialog);
+  const planDialog=document.createElement('dialog');planDialog.className='approve-dialog plan-dialog';document.body.append(planDialog);
+  const freeClock=()=>free?ctx.currentTime-free.origin:0,freeBar=()=>60/free.bpm*free.meter;
+  async function openFree(){
+    if(free){await freeStop();return;}
+    if(session?.record)throw Error('Stop recording first.');
+    stop();stopAudition();const last=await store('get','sketch').catch(()=>null),set=await store('get','free-settings').catch(()=>null)||{};
+    const bpm=Math.round(set.bpm||api.songTempo?.()||96),taps=[];
+    freeDialog.innerHTML='<h2>Make a song</h2><p>Play one long run with your synth and drones, for up to ten minutes. When you stop, it is cut into parts you can repeat, reorder or drop.</p>'+
+      '<div class="free-tempo"><label>Tempo <input type="number" inputmode="numeric" min="40" max="240" step="1" value="'+bpm+'" data-f="bpm"></label><button type="button" data-f="tap">Tap the beat</button><label>Beats in a bar <select data-f="meter">'+[2,3,4,5,6,7].map(n=>'<option'+(n===(set.meter||4)?' selected':'')+'>'+n+'</option>').join('')+'</select></label></div>'+
+      '<label class="approve-extras"><input type="checkbox" data-f="click"'+(set.click===false?'':' checked')+'> Metronome while I play (never recorded)</label>'+
+      '<div class="approve-actions"><button type="button" class="tape-yes" data-f="go">● Start after one bar</button>'+(last?.events?.length||last?.chunks?.length?'<button type="button" data-f="last">Open my last run</button>':'')+'<button type="button" data-f="no">Cancel</button></div>';
+    const f=k=>freeDialog.querySelector('[data-f='+k+']');
+    f('tap').onclick=()=>{const t=performance.now();if(taps.length&&t-taps.at(-1)>2000)taps.length=0;taps.push(t);if(taps.length>6)taps.shift();if(taps.length>2)f('bpm').value=Math.round(clamp(60000*(taps.length-1)/(taps.at(-1)-taps[0]),40,240));};
+    f('no').onclick=()=>freeDialog.close();if(f('last'))f('last').onclick=()=>{freeDialog.close();openPlan(last);};
+    f('go').onclick=()=>{const o={bpm:clamp(Math.round(+f('bpm').value)||96,40,240),meter:+f('meter').value,click:f('click').checked};freeDialog.close();void store('put','free-settings',o).catch(()=>{});freeStart(o).catch(e=>status(e.message));};
+    freeDialog.showModal();settleTaps(freeDialog);
+  }
+  async function freeStart({bpm,meter,click}){
+    const request=++startRequest;await openAudio();cycle=null;clearDecision();api.show?.('play');api.setTempo?.(bpm);
+    await Promise.race([Promise.resolve(api.startLiveCapture?.()),slp(250)]);if(request!==startRequest||session||free)return;
+    const bar=60/bpm*meter,origin=ctx.currentTime+.12+bar;
+    free={bpm,meter,click,origin,events:[],held:new Map(),patch:clone(api.getPatch()),beat:0,nextBar:-1,chunks:[],from:0,busy:Promise.resolve(),saved:0};
+    window.dispatchEvent(new CustomEvent('phase-pass',{detail:{time:origin,bpm,meter,length:FREE_LIMIT}}));
+    free.timer=setInterval(freeTick,90);freeTick();decisionChanged();status('Get ready. Recording starts after one bar. Tap ● Stop when you are done.');
+  }
+  function freeTick(){
+    if(!free)return;const now=ctx.currentTime,bar=freeBar(),t=now-free.origin;
+    // One count-in bar always clicks. After that it is up to the switch.
+    while(free.origin+free.nextBar*bar<now+.35){if(free.click||free.nextBar<0)metronome(free.origin+free.nextBar*bar,free.bpm,free.meter);free.nextBar++;}
+    const clockText=q('[data-clock]');clockText.textContent=t<0?'count '+Math.min(free.meter,Math.floor((t+bar)/(60/free.bpm))+1):'SONG '+clock(t);
+    api.showCount?.(t<0?String(Math.min(free.meter,Math.floor((t+bar)/(60/free.bpm))+1)):'');
+    // Drones, chords and beats are saved in pieces as you go, so a long run never fills the memory.
+    const piece=Math.max(1,Math.round(12/bar))*bar;if(t>free.from+piece+.3)freePiece(piece);
+    if(t-free.saved>10&&free.events.length){free.saved=t;const s=freeSketch(t);void store('put','sketch',{...s,chunks:s.chunks.slice()}).catch(()=>{});}
+    if(t>FREE_LIMIT)void freeStop('That is ten minutes, the longest run.');
+  }
+  function freePiece(len){
+    const run=free,at=run.from;run.from+=len;if(!(len>.05)||!api.getExtrasCapture||!api.extrasSounding?.(run.origin+at))return;
+    const got=api.getExtrasCapture(run.origin+at,len);run.busy=run.busy.then(()=>got).then(buf=>{if(buf&&audible(buf))run.chunks.push({at,len,blob:wav(buf)});}).catch(()=>{});
+  }
+  function freeEvent(e){
+    const t=(e.time??ctx.currentTime)-free.origin;
+    if(t<0&&t>-.15&&e.type==='on'||t>=0){if(t>=0&&!free.begun){free.begun=true;for(const h of free.held.values())free.events.push({...h,t:0});free.held.clear();}
+      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
+    if(e.type==='on')free.held.set(e.id,{type:'on',id:e.id,midi:e.midi,accent:e.accent,ghost:e.ghost});if(e.type==='off')free.held.delete(e.id);if(e.type==='mute')free.held.clear();if(e.type==='patch'&&e.patch)free.patch=clone(e.patch);
+  }
+  function freeSketch(t){const bar=60/free.bpm*free.meter,whole=Math.floor(t/bar),over=t-whole*bar,
+    // Tapping Stop a moment after the bar line shouldn't leave an almost empty bar behind.
+    bars=Math.max(1,over<bar*.4&&!free.events.some(e=>e.type==='on'&&e.t>=whole*bar-.02)?whole:whole+1);return {bpm:free.bpm,meter:free.meter,events:sorted(clone(free.events)),patch:free.patch,duration:bars*bar,bars,chunks:free.chunks,when:Date.now()};}
+  async function freeStop(note=''){
+    if(!free)return;const run=free,t=freeClock();clearInterval(run.timer);
+    if(t>run.from+.05)freePiece(t-run.from);
+    const sketch=freeSketch(Math.max(.2,t));free=null;
+    if(api.endSinglePass)api.endSinglePass();else liveEngine?.mute();
+    for(const s of sourceNodes){try{s.stop();}catch{}}sourceNodes.clear();api.showCount?.('');q('[data-clock]').textContent='STOP';decisionChanged();
+    if(!sketch.events.some(e=>e.type==='on')){await run.busy;if(!run.chunks.length){api.stopLiveCapture?.();status('Nothing was played in that run. Try again when you are ready.');return;}}
+    await whileBusy('Cutting your run into parts…',async()=>{await run.busy;api.stopLiveCapture?.();sketch.chunks=run.chunks;await store('put','sketch',sketch).catch(()=>{});});
+    // The drone and beat were part of the run. Silence them so you can hear the parts.
+    api.hush?.();openPlan(sketch);if(note)status(note);
+  }
+  const planBar=()=>60/plan.sketch.bpm*plan.sketch.meter,kept=()=>plan.parts.filter(p=>!p.drop);
+  function openPlan(sketch){
+    const bar=60/sketch.bpm*sketch.meter;
+    plan={sketch,parts:cutParts(sketch.events,bar,sketch.meter,sketch.bars,sketch.chunks),name:'Song '+(folders.list.length+1),sounds:new Map(),playing:null};
+    if(!plan.parts.length){status('No notes were found in that run.');plan=null;return;}
+    drawPlan();if(!planDialog.open)planDialog.showModal();settleTaps(planDialog);
+  }
+  function closePlan(){planStop();planDialog.close();plan=null;}
+  planDialog.addEventListener('cancel',e=>{e.preventDefault();closePlan();status('Your run is saved. Open it again from ♫ Make a song.');});
+  function drawPlan(){
+    const bars=kept().reduce((n,p)=>n+(p.to-p.from)*p.times,0),top=planDialog.scrollTop;
+    planDialog.innerHTML='<h2>Your song <small>'+bars+' bars · '+clock(bars*planBar())+'</small></h2><label class="plan-name">Name <input maxlength="60" data-p="name" value="'+safe(plan.name)+'"></label>'+
+      '<ol class="plan-list">'+plan.parts.map((p,i)=>'<li class="'+(p.drop?'dropped':'')+(plan.playing===i?' playing':'')+'" data-i="'+i+'"><button type="button" data-p="play" aria-label="Play part '+safe(p.name)+'">'+(plan.playing===i?'■':'▶')+'</button><b>'+safe(p.name)+'</b><span>'+(p.to-p.from)+' bar'+(p.to-p.from>1?'s':'')+' · '+p.notes+' ♪</span>'+
+        '<span class="plan-times"><button type="button" data-p="less" aria-label="Play it fewer times"'+(p.times<2?' disabled':'')+'>−</button><output>×'+p.times+'</output><button type="button" data-p="more" aria-label="Play it more times"'+(p.times>15?' disabled':'')+'>＋</button></span>'+
+        '<button type="button" data-p="drop">'+(p.drop?'Put back':'Drop')+'</button><button type="button" data-p="edit" aria-expanded="'+(plan.open===i)+'" aria-label="More for part '+safe(p.name)+'">⋯</button>'+
+        (plan.open===i?'<div class="plan-more"><button type="button" data-p="up"'+(i?'':' disabled')+'>↑ Earlier</button><button type="button" data-p="down"'+(i<plan.parts.length-1?'':' disabled')+'>↓ Later</button><button type="button" data-p="split"'+(p.to-p.from>1?'':' disabled')+'>Split in half</button><button type="button" data-p="join"'+(plan.parts[i+1]?.from===p.to?'':' disabled')+'>Join with next</button><button type="button" data-p="copy">Copy</button></div>':'')+'</li>').join('')+'</ol>'+
+      '<p class="tape-explain">Tap ▶ to hear a part. Nothing here changes your run, and it stays saved until you make another.</p>'+
+      '<div class="approve-actions"><button type="button" class="tape-yes" data-p="build"'+(bars?'':' disabled')+'>Build the song</button><button type="button" data-p="all">'+(plan.playing==='all'?'■ Stop':'▶ Hear it all')+'</button><button type="button" data-p="again">● Record again</button><button type="button" data-p="close">Close</button></div>';
+    planDialog.scrollTop=top;
+  }
+  planDialog.addEventListener('input',e=>{if(e.target.dataset.p==='name'&&plan)plan.name=e.target.value;});
+  planDialog.addEventListener('click',e=>{
+    const b=e.target.closest('button[data-p]');if(!b||!plan||b.disabled)return;const i=+b.closest('li')?.dataset.i,p=plan.parts[i],list=plan.parts,rename=()=>nameParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,list);
+    const act={play:()=>plan.playing===i?planStop():void planPlay([p],i),all:()=>plan.playing==='all'?planStop():void planPlay(kept().flatMap(x=>Array(x.times).fill(x)),'all'),less:()=>p.times--,more:()=>p.times++,drop:()=>{p.drop=!p.drop;},edit:()=>{plan.open=plan.open===i?-1:i;},
+      up:()=>{list.splice(i-1,0,...list.splice(i,1));plan.open=i-1;},down:()=>{list.splice(i+1,0,...list.splice(i,1));plan.open=i+1;},split:()=>{const mid=p.from+Math.ceil((p.to-p.from)/2);list.splice(i+1,0,{...p,from:mid});p.to=mid;rename();},join:()=>{p.to=list[i+1].to;list.splice(i+1,1);rename();},copy:()=>{list.splice(i+1,0,{...p,times:1});rename();},
+      close:()=>{closePlan();status('Your run is saved. Open it again from ♫ Make a song.');},again:()=>{closePlan();openFree().catch(x=>status(x.message));},build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
+    if(!act)return;if(!['play','all','close','again','build','edit'].includes(b.dataset.p))planStop();act();if(plan&&b.dataset.p!=='build')drawPlan();
+  });
+  // One part as a take, starting at zero, with the sound that was set when it was played.
+  function partTake(p){
+    const bar=planBar(),a=p.from*bar,b=p.to*bar,s=plan.sketch,cuts=[...new Set(plan.parts.flatMap(x=>[x.from,x.to]))].map(n=>n*bar),run={patch:s.patch,duration:s.duration,events:tidyRun(s.events,cuts)};
+    const events=sliceEvents(run,a,b,'').map(e=>({...e,t:clamp(e.t-a,0,b-a)})),patch=events[0]?.type==='patch'?events.shift().patch:s.patch;
+    return {id:UID(),name:p.name,patch:clone(patch),events:sorted(events),duration:b-a,start:0,...(events.some(e=>e.type==='on')?{}:{droneOnly:true})};
+  }
+  // The rendered bass and the drone under one part. Kept, so repeats cost nothing.
+  function partSound(p){
+    const key=p.from+'-'+p.to+'|'+plan.parts.map(x=>x.from).join();if(!plan.sounds.has(key))plan.sounds.set(key,(async()=>{
+      const take=partTake(p),bass=await render(take),a=p.from*planBar(),len=take.duration,hits=plan.sketch.chunks.filter(c=>c.at<a+len&&c.at+c.len>a);let drone=null;
+      if(hits.length){const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,Math.ceil(len*ctx.sampleRate),ctx.sampleRate);
+        for(const c of hits){const buf=await decodeBlob(c.blob),s=oc.createBufferSource(),skip=Math.max(0,a-c.at);s.buffer=buf;s.connect(oc.destination);s.start(Math.max(0,c.at-a),skip);}
+        drone=await oc.startRendering();if(!audible(drone))drone=null;}
+      return {take,bass,drone};})());
+    return plan.sounds.get(key);
+  }
+  function planStop(){if(!plan||plan.playing==null)return;plan.playing=null;plan.run=(plan.run||0)+1;clearTimeout(plan.timer);for(const n of plan.nodes||[]){try{n.stop();}catch{}}plan.nodes=[];}
+  async function planPlay(list,mark){
+    planStop();if(!list.length)return;const mine=plan;mine.playing=mark;const run=mine.run=(mine.run||0)+1;mine.nodes=[];
+    try{await openAudio();let at=null;
+      for(const p of list){const s=await partSound(p);if(plan!==mine||mine.run!==run)return;at=Math.max(at??0,ctx.currentTime+.08);
+        if(s.bass)mine.nodes.push(source(s.bass,at,0,s.bass.duration,1,false,false));if(s.drone)mine.nodes.push(source(s.drone,at,0,s.drone.duration,1,false,'drone'));at+=s.take.duration;}
+      mine.timer=setTimeout(()=>{if(plan===mine&&mine.run===run){planStop();drawPlan();}},Math.max(0,(at-ctx.currentTime)*1000)+150);
+    }catch(error){if(plan===mine){planStop();drawPlan();}status(error.message);}
+  }
+  async function buildSong(){
+    planStop();const mine=plan,{sketch}=mine,bar=planBar(),name=(mine.name||'').trim()||'My song',list=kept().flatMap(p=>Array.from({length:p.times},(_,n)=>({p,n})));if(!list.length)return;
+    const total=list.reduce((n,x)=>n+(x.p.to-x.p.from)*bar,0);if(total>FREE_LIMIT*2)throw Error('That is over twenty minutes. Use fewer repeats.');
+    await whileBusy('Building '+name+'…',async()=>{
+      await openAudio();const sounds=[];for(const {p} of list)sounds.push(await partSound(p));
+      await newFolder(silentFile(total,name),{name,quiet:true});
+      song.bpm=sketch.bpm;song.meter=sketch.meter;song.downbeat=0;song.made=true;song.snap='bar';
+      const rate=inputBuffer.sampleRate,len=inputBuffer.length,mixed=ctx.createBuffer(2,len,rate),origin=song.sourceKey,writes=[],wavs=new Map();let at=0;
+      for(let k=0;k<list.length;k++){const {p,n}=list[k],s=sounds[k],length=s.take.duration,label=p.name+(p.times>1?' ('+(n+1)+')':''),r=ensureSection(at,at+length,label);r.part=true;
+        {const t={...clone(s.take),id:UID(),name:label+' · first run',start:at,sourceKey:origin};song.takes.push(t);r.pick=t.id;r.bounced=true;r.layers=[{id:t.id,extras:false,...(s.drone?{drone:{at,len:length}}:{})}];
+          if(!wavs.has(s))wavs.set(s,{bass:wav(s.bass,0,audibleFrames(s.bass,t.duration)),drone:s.drone?wav(s.drone):null});const w=wavs.get(s);writes.push(['audio:'+t.id,w.bass]);if(w.drone){t.extras=true;writes.push(['extras:'+t.id,w.drone]);}
+          renders.set(t.id,Promise.resolve(s.bass));const part=await takePart(t,false);for(let c=0;c<2;c++)addPart(mixed.getChannelData(c),c,part,1);renders.delete(t.id);}
+        at+=length;await slp(0);}
+      for(let c=0;c<2;c++){const d=mixed.getChannelData(c);for(let i=0;i<len;i++)if(d[i])d[i]=softClip(d[i]);await slp(0);}
+      const key=UID(),blob=await wavSliced(mixed,()=>slp(0));await queueWrite(()=>store('batch',[...writes,['bass:'+key,blob]]));
+      song.origKey=origin;song.lineage=[origin];song.baseName=name;song.sourceKey=key;song.name=name;bassBuffer=mixed;overview=songShape();await loadDrones();
+      const first=orderedSections()[0];setRegion(first.a,first.b);api.setTempo?.(song.bpm);await flushSave();refreshInputs();renderSections();renderTakes();renderFolders();draw();
+    });
+    planDialog.close();plan=null;api.show?.('play');decisionChanged();
+    status('"'+name+'" is ready. Tap Hear all to play it, or ● Rec to redo a part. ♩ Click gives you a metronome.');
   }
   /* ---------- after a take is accepted: where next? ---------- */
   async function whatNext(t,name){
@@ -1616,6 +1796,7 @@ export function setupRecorder(root,api){
     const d=q('details[data-cat=mix]');d.open=true;requestAnimationFrame(()=>d.scrollIntoView({block:'start'}));
   }
   function quickKeep(){
+    if(free)return freeStop();
     if(decision)return passAction('keep');
     if(cycle?.take)return keep(cycle.take);
     if(session?.onePass){status(session.cycle?'Finish this first take, then keep it.':'This pass will play back before you choose Keep or Retake.');return;}
@@ -1642,7 +1823,7 @@ export function setupRecorder(root,api){
     session.keepNext=true;status('This played pass will save at the loop end or when you stop.');
   }
   function stopAudition(){
-    const finished=reviewing?.finished;
+    const finished=reviewing?.finished;api.hushDrones?.(false);
     stopMix();reviewing=null;compareSequence++;analysisPlaylist=null;auditionId++;for(const n of auditionNodes){try{n.stop();}catch{}}auditionNodes=[];
     finished?.(true);
   }
@@ -1659,6 +1840,7 @@ export function setupRecorder(root,api){
       const voiced=patch?await splitRender({...revoiceTake(t,patch),lead:t.lead,leadEvents:t.leadEvents}):null;
       const b=voiced?voiced.main:await getRendered(t),leadPart=repeat||skip>0?null:voiced?voiced.lead:await getLead(t),before=leadPart?leadPart.duration:0;
       const under=leadPart&&matching?await getUnder(t.start).catch(()=>null):null;
+      const drone=song.withExtras!==false?await getExtras(t).catch(()=>null):null;
       if(token!==auditionId)return;
       // skip starts partway through; start stays the moment the take would have begun.
       const start=ctx.currentTime+.045+before-skip,length=Math.min(t.duration,b.duration,until);
@@ -1676,11 +1858,16 @@ export function setupRecorder(root,api){
         else auditionNodes.push(source(inputBuffer,start-before+skip,from,span,1,repeat));
       }
       if(leadPart)auditionNodes.push(source(leadPart,start-before,0,before));
-      const audibleLength=repeat||until<t.duration?length:audibleFrames(b,t.duration)/b.sampleRate;
+      if(drone&&skip<drone.duration-.02){
+        auditionNodes.push(source(drone,start+skip,skip,Math.max(.02,Math.min(drone.duration,length)-skip),1,repeat,'drone'));
+        // One you are still holding steps aside, or you would hear it twice.
+        api.hushDrones?.(true);
+      }
+      const audibleLength=repeat||t.droneOnly||until<t.duration?length:audibleFrames(b,t.duration)/b.sampleRate;
       const bass=source(b,start+skip,skip,Math.max(.05,audibleLength-skip),1,repeat);
       auditionNodes.push(bass);
       bass.addEventListener('ended',()=>{
-        if(token===auditionId){reviewing=null;auditionNodes=[];status('Finished '+t.name+'.');finished?.();}
+        if(token===auditionId){reviewing=null;auditionNodes=[];api.hushDrones?.(false);status('Finished '+t.name+'.');finished?.();}
       },{once:true});
       status((repeat?'Repeating ':'Playing ')+t.name+(canMix?' with guitar.':withGuitar?' · bass solo (different backing).':' · bass solo.'));
     }catch(error){if(token!==auditionId)return;stopAudition();throw error;}
@@ -1947,7 +2134,7 @@ export function setupRecorder(root,api){
     extrasPassAudio.clear();extrasBuffers.clear();droneBuffers.clear();for(const [id,ba] of extrasList){await store('put','extras:'+id,ba);}
     if(data.voice)api.setPatch(data.voice);api.restoreSettings?.(data.settings);api.setTempo?.(song.bpm);recentReady=true;renderTakes();refreshInputs();draw();scheduleSave();renderFolders();status('Project restored as the folder "'+folderName()+'".');
   }
-  async function loadTrack(file){
+  async function loadTrack(file,quiet=false){
     const token=++gen;await openAudio();status('Decoding '+file.name+'…');
     const b=await ctx.decodeAudioData(await file.arrayBuffer());if(token!==gen)return;
     clearDecision();stop();stopAudition();cycle=null;delete song.rollMark;if(song.rollFrom==='mark')delete song.rollFrom;inputBuffer=b;bassBuffer=null;delete song.origKey;delete song.under;delete song.mixTrim;trackLength=b.duration;overview=peaks(b);backingBlob=file;
@@ -1960,7 +2147,7 @@ export function setupRecorder(root,api){
     }catch{
       if(token===gen)status('Backing loaded in this session. Keep take can retry device storage.');
     }
-    if(token===gen)void showAnalyzer(file.name);
+    if(token===gen&&!quiet)void showAnalyzer(file.name);
   }
   async function showAnalyzer(name){
     const d=q('details[data-cat=analyze]');if(d){d.open=true;requestAnimationFrame(()=>d.scrollIntoView({block:'start',behavior:'smooth'}));}
@@ -2121,7 +2308,7 @@ export function setupRecorder(root,api){
     cat('folder','Song folder <small data-folder-sum></small>',[
       '<p>A folder holds one song: its guitar track, its sections and every take you keep.</p>',
       row('<label>Open <select data-folders aria-label="Song folders"></select></label>'),
-      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
+      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('song-new','♫ Make a song from scratch'),btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
       '<label>New folder from a song file <input type="file" accept="'+audioTypes+'" data-new-track></label>',
       '<label>Replace this folder’s guitar track <input type="file" accept="'+audioTypes+'" data-track></label>',
       row(btn('folder-clear','Clear this folder’s takes','class="tape-danger"'),btn('folder-delete','Delete this folder','class="tape-danger"')),
@@ -2256,7 +2443,8 @@ export function setupRecorder(root,api){
         case 'set-a':case 'set-b':{if(!session)throw Error('Play the loop, then mark the point as it passes.');
           const t=grid(song.a+clamp(ctx.currentTime-session.passStart,0,song.b-song.a));await setPlayRegion(op==='set-a'?t:song.a,op==='set-b'?t:song.b);break;}
         case 'play':await start(false);break;
-        case 'rec':await start(true);break;
+        case 'rec':await tapRecord();break;
+        case 'song-new':await openFree();break;
         case 'stop':stop();stopAudition();status('Stopped.');break;
         case 'keep':await quickKeep();break;
         case 'save-at-end':markAtEnd();break;
@@ -2427,7 +2615,7 @@ export function setupRecorder(root,api){
     if(!isNew&&(song.takes.length||recent.length||song.sourceKey!=='demo'))status('Picked up “'+folderName()+'” where you left off.'+(recent.length?' '+recent.length+' unkept take'+(recent.length>1?'s are':' is')+' waiting in Takes.':''));
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=recentReady=true;api.setTempo?.(song.bpm);decisionChanged();}})();
   return {event,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>inputBuffer,openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
-    setPlayRegion,quickRecord:()=>start(true),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
+    setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},
     setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength}),
     undoLoop:()=>stepRegion(-1),redoLoop:()=>stepRegion(1),undoTake,canUndoLoop:()=>regionHistory.undo.some(s=>s.key===song.sourceKey)};

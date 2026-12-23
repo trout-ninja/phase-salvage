@@ -59,6 +59,8 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     }
     running = true;
     const session = ++epoch;
+    // Only the last run is still needed. Older sound would just fill the phone's memory.
+    blocks = blocks.filter(b => b.session >= session - 1); bytes = blocks.reduce((n, b) => n + b.pcm.byteLength, 0);
     const ok = await send('start', session);
     if (!ok && epoch === session) {running = false;detach();}
     return ok;

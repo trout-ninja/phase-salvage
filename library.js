@@ -1,0 +1,71 @@
+// Phase Salvage · Save & load: one sheet for synth sounds, drones and whole setups.
+import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
+import { makeFactoryPatch, presets } from './engine.js';
+import { download } from './tape-tools.js';
+const clone = x => JSON.parse(JSON.stringify(x));
+const read = (k, f) => { try { return JSON.parse(localStorage.getItem(k)) ?? f; } catch { return f; } };
+const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// What makes a sound that sound. Its name, the song's tempo and the tuning don't count as edits.
+const bare = p => { const { name, bpm, tuning, voiceOrigin, saved, when, ...rest } = p || {}; const sort = v => Array.isArray(v) ? v.map(sort) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sort(v[k])])) : typeof v === 'number' ? +v.toPrecision(6) : v; return JSON.stringify(sort(rest)); };
+
+export function setupLibrary({ api, extras, status }) {
+  const kinds = {
+    synth: { tab: 'Synth', noun: 'synth sound', list: () => savedVoices('preset'), put: v => replaceVoices(v), now: () => api.getPatch(), origin: () => { const p = api.getPatch(); return p.voiceOrigin === 'saved' || !presets.some(v => v.name === p.name) ? p.name : ''; }, title: () => api.getPatch().name || 'My sound',
+      load: e => { api.setPatch({ ...clone(e), voiceOrigin: 'saved' }); api.adjustments?.preview(); }, saved: e => api.setPatch({ ...api.getPatch(), name: e.name, voiceOrigin: 'saved' }) },
+    drone: { tab: 'Drone', noun: 'drone', list: () => read('phase:drone-presets', []), put: v => write('phase:drone-presets', v), now: () => extras()?.currentDrone(), origin: () => extras()?.currentDrone()?.saved || '', title: () => extras()?.currentDrone()?.name || 'My drone', none: 'Make a drone first: tap ∿ Drone + Synth on Play, or open Drones in Lab.',
+      load: e => extras().loadDrone({ ...clone(e), saved: e.name }), saved: e => extras().nameDrone(e.name) },
+    setup: { tab: 'Everything', noun: 'setup', about: 'Your synth, drones, arp, chords, beat, key and levels together.', list: () => read('phase:setups', []), put: v => write('phase:setups', v), now: () => snapshot(), origin: () => read('phase:setup-name', ''), title: () => read('phase:setup-name', '') || 'My setup',
+      load: e => { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); write('phase:setup-name', e.name); }, saved: e => write('phase:setup-name', e.name) }
+  };
+  const snapshot = () => ({ patch: api.getPatch(), play: extras().getSetup(), settings: api.getSettings(), levels: { bass: api.bassVolume(), drone: api.droneVolume() } });
+  const same = (kind, a, b) => kind === 'setup' ? bare({ ...a, when: 0 }) === bare({ ...b, when: 0 }) : bare(a) === bare(b);
+  // Has the synth sound been changed since it was picked?
+  function edited() {
+    const p = api.getPatch(), mine = p.voiceOrigin === 'saved' && savedVoices('preset').find(v => v.name === p.name);
+    if (mine) return !same('synth', mine, p); if (!presets.some(v => v.name === p.name)) return true;
+    return !same('synth', makeFactoryPatch(p.name, p.bpm), p);
+  }
+  const box = document.createElement('dialog'); box.className = 'approve-dialog library'; box.id = 'library'; document.body.append(box);
+  let kind = 'synth', name = '', open = -1, undo = null, note = '';
+  const fresh = K => copyName((K.title() || 'My ' + K.noun).slice(0, 60), [...K.list().map(v => v.name), ...(kind === 'synth' ? presets.map(v => v.name) : [])]);
+  function draw() {
+    const K = kinds[kind], list = K.list(), now = K.now(), from = K.origin(), known = list.find(v => v.name === from), changed = known && now && !same(kind, known, now);
+    box.innerHTML = '<div class="lib-top"><h2>Save &amp; load</h2><button type="button" data-l="close" aria-label="Close">✕</button></div>' +
+      '<div class="lib-tabs" role="tablist">' + Object.entries(kinds).map(([k, v]) => '<button type="button" role="tab" data-l="tab" data-kind="' + k + '" aria-selected="' + (k === kind) + '">' + v.tab + '</button>').join('') + '</div>' +
+      (K.about ? '<p class="tape-explain">' + K.about + '</p>' : '') +
+      (!now ? '<p class="tape-explain">' + K.none + '</p>' : (changed ? '<button type="button" class="tape-yes lib-update" data-l="update">Update “' + esc(known.name) + '”</button>' : known ? '<p class="lib-ok">✓ “' + esc(known.name) + '” is saved, with no changes since.</p>' : '') +
+        '<form class="lib-save"><input data-l="name" maxlength="60" enterkeyhint="done" autocomplete="off" aria-label="Name" value="' + esc(name) + '"><button type="submit"' + (changed ? '' : ' class="tape-yes"') + '>Save' + (known ? ' as new' : '') + '</button></form>') +
+      '<p class="lib-note" role="status">' + esc(note) + (undo ? ' <button type="button" data-l="undo">↶ Undo</button>' : '') + '</p>' +
+      (list.length ? '<ul class="lib-list">' + list.map((v, i) => '<li data-i="' + i + '"' + (v.name === from ? ' class="on"' : '') + '><button type="button" data-l="load"><b>' + esc(v.name) + '</b><small>' + (v.name === from ? (changed ? 'in use · changed' : 'in use') : 'tap to load') + '</small></button><button type="button" data-l="more" aria-expanded="' + (open === i) + '" aria-label="More for ' + esc(v.name) + '">⋯</button>' +
+        (open === i ? '<div class="plan-more"><button type="button" data-l="rename">Rename</button><button type="button" data-l="delete">Delete</button></div>' : '') + '</li>').join('') + '</ul>' : '<p class="tape-explain">No saved ' + K.noun + 's yet.</p>') +
+      '<div class="lib-files"><button type="button" data-l="export">Back up all to a file</button><label>Bring back from a file<input type="file" accept=".json,application/json" data-l="import"></label></div>';
+  }
+  const mark = (text, back = null) => { note = text; undo = back; status(text); };
+  const store = (K, list, text, before) => { if (K.put(list) === false) { mark('This phone has no room to save it. Delete something, or back up to a file.'); return false; } mark(text, before ? () => K.put(before) : null); return true; };
+  function show(which = kind) { kind = kinds[which] ? which : 'synth'; open = -1; undo = null; note = ''; name = fresh(kinds[kind]); draw(); if (!box.open) box.showModal(); box.scrollTop = 0; }
+  box.addEventListener('input', e => { if (e.target.dataset.l === 'name') name = e.target.value; });
+  box.addEventListener('submit', e => {
+    e.preventDefault(); const K = kinds[kind], list = K.list(), wanted = (name.trim() || fresh(K)).slice(0, 60), final = copyName(wanted, list.map(v => v.name)), entry = { ...clone(K.now()), name: final, when: Date.now() }; delete entry.saved; if (kind === 'synth') entry.voiceOrigin = 'saved';
+    if (store(K, [entry, ...list], 'Saved “' + final + '”.' + (final !== wanted ? ' That name was taken, so I added a number.' : ''), list)) { K.saved(entry); name = fresh(K); } document.activeElement?.blur(); draw();
+  });
+  box.addEventListener('click', e => {
+    if (e.target === box) { box.close(); return; } const b = e.target.closest('button[data-l]'); if (!b) return; const K = kinds[kind], list = K.list(), i = +(b.closest('li')?.dataset.i ?? -1), v = list[i];
+    const act = { close: () => box.close(), tab: () => show(b.dataset.kind), more: () => { open = open === i ? -1 : i; }, undo: () => { undo?.(); mark('Undone.'); },
+      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(); next[at] = { ...clone(K.now()), name: from, when: Date.now() }; delete next[at].saved; if (kind === 'synth') next[at].voiceOrigin = 'saved'; store(K, next, 'Updated “' + from + '”.', list); },
+      load: () => { K.load(v); mark('Loaded “' + v.name + '”.'); name = fresh(K); },
+      rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
+      delete: () => { store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); open = -1; },
+      export: () => { const all = Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])); download(new Blob([JSON.stringify({ format: 'phase-salvage-sounds', version: 1, ...all })], { type: 'application/json' }), 'Phase-Salvage-sounds.json'); mark('Backed up ' + Object.values(all).flat().length + ' saved sounds.'); } }[b.dataset.l];
+    act?.(); if (box.open && b.dataset.l !== 'tab') draw();
+  });
+  box.addEventListener('change', async e => {
+    if (e.target.dataset.l !== 'import' || !e.target.files[0]) return;
+    try { const data = JSON.parse(await e.target.files[0].text()); if (data.format !== 'phase-salvage-sounds') throw 0; let n = 0;
+      const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play };
+      for (const [k, K] of Object.entries(kinds)) { const list = K.list(), add = []; for (const v of Array.isArray(data[k]) ? data[k] : []) { if (!good[k](v) || typeof v.name !== 'string') continue; const twin = list.find(x => x.name === v.name); if (twin && same(k, twin, v)) continue; add.push({ ...v, name: copyName(v.name.slice(0, 60), [...list, ...add].map(x => x.name)) }); } if (add.length && K.put([...add, ...list]) !== false) n += add.length; }
+      mark(n ? 'Brought back ' + n + ' saved sound' + (n > 1 ? 's' : '') + '.' : 'Everything in that file is already here.');
+    } catch { mark('That is not a Phase Salvage sounds file.'); } draw();
+  });
+  return { open: show, edited, drones: kinds.drone.list };
+}

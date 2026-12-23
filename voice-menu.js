@@ -2,7 +2,7 @@ import { presets, voiceFamilies, voiceFamily } from './engine.js';
 
 // Use native option groups so iPhone pickers can show families while saved
 // performances and existing menu shortcuts continue to use the same indices.
-export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', savedGroup = 'Your presets') {
+export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', savedGroup = 'Your saved sounds') {
   const groups = new Map(voiceFamilies.map(family => {
     const group = document.createElement('optgroup');
     group.label = family;
@@ -19,7 +19,7 @@ export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', saved
       const option = new Option(voice.name, savedPrefix + index);
       option.dataset.savedName = voice.name; group.append(option);
     });
-    options.push(group);
+    options.unshift(group);
   }
   return options;
 }

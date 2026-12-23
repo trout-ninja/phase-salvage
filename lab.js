@@ -1,6 +1,6 @@
 import {numberField, onRangeCommit} from './adjustment.js';
 import { defaultPatch, makeFactoryPatch, presets, makePedal, pedalDefs } from './engine.js';
-import {savedVoices, saveVoice, saveVoiceDialog} from './voice-storage.js';
+import {savedVoices, saveVoiceDialog} from './voice-storage.js';
 import { voiceOptions } from './voice-menu.js';
 
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -141,10 +141,6 @@ export function setupLab(root, api) {
     const patch = api.getPatch();
     const strip=node('section','vl-bank');
     const saved=savedVoices();
-    const nameInput=node('input','vl-preset-name');
-    nameInput.type='text'; nameInput.maxLength=80; nameInput.placeholder='Name this preset';
-    nameInput.setAttribute('aria-label','Preset name'); nameInput.value=store.savedName || patch.name || '';
-    nameInput.oninput=()=>store.savedName=nameInput.value;
     const picker=select('Recall', [['','Choose a preset'],['init','New voice · sine'],['default','Factory combination']], '',v=>{
       if(!v) return;
       let p=defaultPatch();
@@ -156,22 +152,8 @@ export function setupLab(root, api) {
       else if(v.startsWith('v')) {const voice=presets[+v.slice(1)];p=makeFactoryPatch(voice.name,api.songTempo?.() ?? patch.bpm);}
       store.savedName=p.name; comparePatch=null;baseline=copy(p);apply(p);preview();
     },voiceOptions('v',saved,'u'));
-    const save=button('Save preset',async()=>{
-      const name=nameInput.value.trim(); if(!name){nameInput.focus();return announce('Give this preset a name.');}
-      const p=copy(api.getPatch());save.disabled=true;
-      try {
-        let result=await saveVoice('preset',name,p);
-        if(result.collision){
-          if(!window.confirm('Replace your saved version of “'+name+'”?')) return;
-          result=await saveVoice('preset',name,p,result.collision);
-          if(result.collision)return announce('This preset changed in another tab. Save again to review it.');
-        }
-        store.savedName=name;baseline=copy(result.saved);comparePatch=null;apply(result.saved);
-        announce('Saved '+name+' on this device.');
-      } catch(err) { announce(err.message); }
-      finally {save.disabled=false;}
-    });
-    strip.append(picker,nameInput,save,button(comparePatch?'Hear edits':'Compare original',()=>{
+    const save=button('💾 Save or load',()=>api.library?.('synth'));
+    strip.append(picker,save,button(comparePatch?'Hear edits':'Compare original',()=>{
       if(comparePatch) {const edited=comparePatch;comparePatch=null;apply(edited);}
       else {comparePatch=copy(api.getPatch());apply(copy(baseline));}
       preview();

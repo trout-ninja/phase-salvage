@@ -226,3 +226,28 @@ body:is(.drone-split,.has-drones,.drones-on) .levels{flex-basis:56%;gap:9px}
 .dk-more{grid-column:1/-1;border:1px solid #4d6862;border-radius:5px;padding:8px 10px}.dk-more summary{font:600 13px var(--mono);color:#ffdca6}.dk-beat{margin:0}
 
 .px-tabs button[aria-pressed=true]{color:#282015!important}
+
+.run-up.free{position:fixed;top:auto;bottom:60px}
+@media (orientation:portrait) and (max-width:740px){.run-up.free{bottom:226px}}
+
+/* Song making */
+.free-dialog,.plan-dialog{width:min(94vw,620px)}.plan-dialog{max-height:94dvh;overflow:auto}
+.free-tempo{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:10px 0}.free-tempo label{display:grid;gap:4px;font:600 12px var(--mono)}.free-tempo input,.free-tempo select{min-height:44px;font-size:18px;width:6em}.free-tempo button{min-height:44px}
+.plan-dialog h2 small{font-size:.65em;opacity:.8;margin-left:6px}.plan-name{display:flex;gap:8px;align-items:center;font:600 12px var(--mono)}.plan-name input{flex:1;min-width:0;min-height:40px;font-size:16px}
+.plan-list{list-style:none;margin:10px 0;padding:0;display:grid;gap:6px}
+.plan-list li{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto 40px;gap:2px 8px;align-items:center;padding:6px;border:1px solid #4d6862;border-radius:7px;background:#14211f}
+.plan-list li>button{min-height:42px;padding:2px 8px}.plan-list li>b{font:400 18px var(--display);color:#ffdca6;grid-column:2;align-self:end}.plan-list li>span:not(.plan-times){grid-column:2;grid-row:2;font:11px var(--mono);opacity:.8;align-self:start;white-space:nowrap}
+.plan-list li>*:not(b):not(span):not(.plan-more),.plan-times{grid-row:1/3}
+.plan-times{display:flex;align-items:center;gap:3px}.plan-times button{min-width:38px;min-height:42px;padding:0}.plan-times output{min-width:2.4ch;text-align:center;font:600 14px var(--mono)}
+.plan-list li.dropped{opacity:.55}.plan-list li.dropped b{text-decoration:line-through}.plan-list li.playing{border-color:#5dff9f;box-shadow:0 0 10px #5dff9f55}
+.plan-more{grid-column:1/-1;grid-row:3;display:flex;flex-wrap:wrap;gap:6px;padding-top:6px}.plan-more button{min-height:38px;font-size:12px}
+@media (max-width:480px){.plan-dialog .approve-actions{display:grid;grid-template-columns:1fr 1fr}.plan-list li{grid-template-columns:42px minmax(0,1fr) auto auto 36px;gap:2px 5px}.plan-list li>button{padding:2px 5px;font-size:12px}.plan-times button{min-width:32px}}
+
+/* Save & load */
+#save-sound{flex:0 0 auto;min-width:42px;padding:2px 8px;font-size:16px;position:relative}#save-sound.edited::after{content:'';position:absolute;top:4px;right:4px;width:8px;height:8px;border-radius:50%;background:#ffb14a}
+.library{width:min(94vw,560px);max-height:94dvh;overflow:auto}.lib-top{display:flex;justify-content:space-between;align-items:center}.lib-top button{min-width:44px;min-height:44px}
+.lib-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:6px 0 12px}.lib-tabs button{min-height:44px;font-weight:600}.lib-tabs [aria-selected=true]{background:#ffbd61;color:#282015;border-color:#ffe0ad}
+.lib-update{width:100%;min-height:50px;margin-bottom:8px}.lib-ok{color:#a9e8c0;margin:4px 0 8px}.lib-save{display:flex;gap:8px}.lib-save input{flex:1;min-width:0;min-height:48px;font-size:17px}.lib-save button{min-height:48px;white-space:nowrap}
+.lib-note{min-height:1.4em;margin:8px 0;color:#ffdca6}.lib-note button{min-height:36px;margin-left:6px}
+.lib-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}.lib-list li{display:grid;grid-template-columns:minmax(0,1fr) 48px;gap:6px}.lib-list li>button{min-height:50px}.lib-list [data-l=load]{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left}.lib-list b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}.lib-list small{opacity:.75;white-space:nowrap}.lib-list .on [data-l=load]{border-color:#5dff9f}
+.lib-files{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.lib-files button,.lib-files label{min-height:44px;font-size:13px}.lib-files label{display:flex;align-items:center;padding:4px 12px;border:1px solid #6a8a82;border-radius:6px;cursor:pointer;position:relative}.lib-files input{position:absolute;inset:0;opacity:0;width:100%}

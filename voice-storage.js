@@ -18,9 +18,14 @@ export function savedVoices(kind = 'preset') {
   try { return rows(kind).filter(entry => valid(kind, entry)); }
   catch { return []; }
 }
+// The whole list at once, for the Save & load sheet. False means the phone is out of room.
+export function replaceVoices(list, kind = 'preset') {
+  try { localStorage.setItem(keys[kind], JSON.stringify(list)); window.dispatchEvent(new Event('phase-library')); return true; } catch { return false; }
+}
 export function copyName(name, names) {
-  let candidate = name, index = 2;
-  while (names.includes(candidate)) candidate = name + ' ' + index++;
+  // Round Bass, Round Bass 2, Round Bass 3.
+  const base = name.replace(/ \d+$/, '') || name; let candidate = name, index = 2;
+  while (names.includes(candidate)) candidate = base + ' ' + index++;
   return candidate;
 }
 
