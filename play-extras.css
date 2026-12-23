@@ -219,3 +219,10 @@ button.dkey.down{color:#1d1206;background:#fff1b3;box-shadow:inset 0 0 0 2px #ff
 /* Messages never sit on the rating buttons, and never catch a tap. */
 #toast{pointer-events:none}body.rating[data-view=play] #toast{bottom:64px}
 @media (orientation:portrait) and (max-width:740px){body.rating[data-view=play] #toast{bottom:236px}}
+
+.drone-rail{color:#f0b98a;display:none}.drone-rail input{accent-color:#e08a4a!important}body:is(.drone-split,.has-drones,.drones-on) .drone-rail{display:flex}
+body:is(.drone-split,.has-drones,.drones-on) .levels{flex-basis:56%;gap:9px}
+@media (max-width:900px){body:is(.drone-split,.has-drones,.drones-on) .song-rail{gap:4px;font-size:10px}body:is(.drone-split,.has-drones,.drones-on) .song-rail output{display:none}}
+.dk-more{grid-column:1/-1;border:1px solid #4d6862;border-radius:5px;padding:8px 10px}.dk-more summary{font:600 13px var(--mono);color:#ffdca6}.dk-beat{margin:0}
+
+.px-tabs button[aria-pressed=true]{color:#282015!important}
