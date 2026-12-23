@@ -1,0 +1,119 @@
+// Phase Salvage · the drone instrument.
+// Each drone is one machine: stacked oscillators left, right and centre, a sub, air, grit, a steep filter that wanders,
+// a pulse gate, an arpeggiator, ducking under the synth, and its own echo and reverb.
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const mtof = m => 440 * 2 ** ((m - 69) / 12);
+
+export const DRONE_WAVES = {
+  sine: ['Sine · pure'], triangle: ['Triangle · soft'], pulse: ['Pulse · nasal'], sawtooth: ['Saw · bright'],
+  organ: ['Organ pipes', [1, .75, .5, .6, .08, .35, .04, .42, 0, .12, 0, .2]],
+  reed: ['Reed · bagpipe', [.55, .7, 1, .85, .7, .75, .5, .55, .3, .35, .2, .22, .12, .12, .08]],
+  choir: ['Choir · vowel', [1, .55, .3, .25, .5, .75, .5, .2, .1, .08, .16, .2, .1]],
+  glass: ['Glass · bell-like', [1, 0, .32, 0, .1, 0, .24, 0, 0, .1, 0, 0, .12]]
+};
+export const ARP_SOUNDS = { pluck: 'Pluck', glass: 'Glass', square: 'Square', bass: 'Deep' };
+
+let noise = null, curve = null; const rooms = new Map();
+function noiseBuffer(ctx) {
+  if (noise?.sampleRate === ctx.sampleRate) return noise;
+  const n = ctx.sampleRate * 4; noise = ctx.createBuffer(1, n, ctx.sampleRate); const d = noise.getChannelData(0);
+  let a = 0, b = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; a = .985 * a + .05 * w; b = .86 * b + .13 * w; d[i] = (a + b + w * .12) * 1.4; }
+  for (let i = 0; i < 4000; i++) { const k = i / 4000; d[i] = d[i] * k + d[n - 4000 + i] * (1 - k); }
+  return noise;
+}
+function tanhCurve() {
+  if (curve) return curve; curve = new Float32Array(2049);
+  // A little lopsided, so it adds even harmonics as well as odd ones.
+  for (let i = 0; i < 2049; i++) { const x = (i / 1024 - 1) * 5; curve[i] = Math.tanh(x + .12 * x * x / (1 + Math.abs(x))); }
+  return curve;
+}
+function room(ctx, seconds) {
+  const s = Math.round(clamp(seconds, .6, 9) * 2) / 2, key = ctx.sampleRate + ':' + s; if (rooms.has(key)) return rooms.get(key);
+  const n = Math.round(ctx.sampleRate * s), buf = ctx.createBuffer(2, n, ctx.sampleRate); let e = 0;
+  for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); let y = 0;
+    for (let i = 0; i < n; i++) { const t = i / n, damp = .55 - .47 * Math.min(1, t * 2.2); y += damp * ((Math.random() * 2 - 1) - y); d[i] = y * Math.min(1, i / 900) * Math.exp(-6.2 * t); e += d[i] * d[i]; } }
+  const g = 1 / Math.sqrt(e / 2); for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) d[i] *= g; }
+  if (rooms.size > 5) rooms.delete(rooms.keys().next().value); rooms.set(key, buf); return buf;
+}
+
+export function makeDrone(ctx, dest, setWave, tempo) {
+  const G = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
+  const F = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+  const O = (type, f) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; return o; };
+  const all = [], keep = n => { all.push(n); return n; }, sources = [];
+  const left = keep(ctx.createStereoPanner()), right = keep(ctx.createStereoPanner()), centre = keep(G(1)), pre = keep(G(.2));
+  const f1 = keep(F('lowpass', 900, .7)), f2 = keep(F('lowpass', 900, .7)), shaper = keep(ctx.createWaveShaper()), post = keep(G(1)), dc = keep(F('highpass', 24, .5));
+  shaper.curve = tanhCurve(); shaper.oversample = '2x';
+  left.connect(f1); right.connect(f1); centre.connect(f1); f1.connect(f2).connect(pre).connect(shaper).connect(post).connect(dc);
+  const body = keep(G(1)), env = keep(G(0)), gate = keep(G(1)), trem = keep(G(1)), pan = keep(ctx.createStereoPanner()), duck = keep(G(1)), level = keep(G(0));
+  dc.connect(body).connect(env).connect(gate).connect(trem).connect(pan).connect(duck).connect(level).connect(dest);
+  // The sub skips the grit, so the bottom stays solid.
+  const sub = O('sine', 55), subG = keep(G(0)); sub.connect(subG).connect(body); sources.push(sub);
+  const air = ctx.createBufferSource(); air.buffer = noiseBuffer(ctx); air.loop = true;
+  const airF = keep(F('bandpass', 1500, .6)), airG = keep(G(0)); air.connect(airF).connect(airG).connect(body); sources.push(air);
+  // Echo and reverb of its own.
+  const verbSend = keep(G(0)), verb = keep(ctx.createConvolver()), echoSend = keep(G(0)), echo = keep(ctx.createDelay(4)), back = keep(G(.48)), tone = keep(F('lowpass', 2600, .4)), low = keep(F('highpass', 140, .5));
+  verb.normalize = false; level.connect(verbSend).connect(low).connect(verb).connect(dest);
+  level.connect(echoSend).connect(echo).connect(tone).connect(back).connect(echo); tone.connect(dest); tone.connect(verbSend);
+  // Movement: one chosen oscillation, plus two slow drifts that never line up.
+  const lfo = O('sine', .1), w1 = O('sine', .071), w2 = O('sine', .113); sources.push(lfo, w1, w2);
+  const lCut = keep(G(0)), lPitch = keep(G(0)), lAmp = keep(G(0)), lPan = keep(G(0)), wCut = keep(G(0)), wA = keep(G(0)), wB = keep(G(0));
+  lfo.connect(lCut); lfo.connect(lPitch); lfo.connect(lAmp).connect(trem.gain); lfo.connect(lPan).connect(pan.pan);
+  w1.connect(wCut); w2.connect(wCut); w1.connect(wA); w2.connect(wB);
+  for (const f of [f1, f2]) { lCut.connect(f.detune); wCut.connect(f.detune); } lCut.connect(airF.detune);
+  const plucks = keep(G(.6)); plucks.connect(duck);
+  let spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
+  const at = () => ctx.currentTime, to = (p, v, tc = .04) => p.setTargetAtTime(v, at(), tc);
+  const waveOf = w => DRONE_WAVES[w]?.[1] ? { wave: 'custom', harmonics: DRONE_WAVES[w][1] } : { wave: w, pw: .3 };
+  function addNote(f) {
+    const n = { f, o: [], g: [] };
+    [left, right, centre].forEach((bus, i) => { const o = O('sine', f), g = G(0); setWave(o, waveOf(spec.wave)); o.connect(g).connect(bus); lPitch.connect(o.detune); (i ? i === 1 ? wB : null : wA)?.connect(o.detune); o.start(); n.o.push(o); n.g.push(g); });
+    stack.push(n); return n;
+  }
+  function drop(n) { n.g.forEach(g => to(g.gain, 0, .06)); n.o.forEach(o => o.stop(at() + .5)); n.o[0].onended = () => { n.o.forEach(o => { try { lPitch.disconnect(o.detune); } catch { /* gone */ } o.disconnect(); }); n.g.forEach(g => g.disconnect()); }; }
+  // Change the sound and the notes while it plays. Notes that stay slide to their new pitch.
+  function set(d, notes, glide = 0) {
+    if (dead) return; const x = clamp(d.intensity ?? .5, 0, 1) * 2 - 1, up = Math.max(0, x), first = !spec; spec = d;
+    const now = at(), u = clamp(d.unison | 0, 1, 3), spread = clamp(d.width + x * .25, 0, 1), cents = (3 + 17 * spread) * (u > 1 ? 1 : 0);
+    const freq = notes.map((m, j) => mtof(m) + (j ? d.beat * j : 0));
+    while (stack.length > freq.length) drop(stack.pop());
+    const amp = .62 / Math.sqrt(Math.max(1, freq.length)) / Math.sqrt(u);
+    freq.forEach((f, j) => { const fresh = !stack[j], n = stack[j] || addNote(f), on = u === 1 ? [0, 0, 1] : u === 2 ? [1, 1, 0] : [1, 1, 1];
+      n.o.forEach((o, i) => { if (wave0 && wave0 !== d.wave && !fresh) setWave(o, waveOf(d.wave)); if (glide > 0 && !fresh) o.frequency.setTargetAtTime(f, now, glide / 3); else o.frequency.setTargetAtTime(f, now, .005);
+        to(o.detune, i === 0 ? -cents : i === 1 ? cents : 0); to(n.g[i].gain, on[i] * amp, fresh && !first ? .12 : .03); }); n.f = f; });
+    wave0 = d.wave;
+    // Below the lowest note, but never lower than a speaker can move.
+    let s = Math.min(...freq); if (s > 62) s /= 2; if (s > 110) s /= 2;
+    if (glide > 0 && !first) sub.frequency.setTargetAtTime(s, now, glide / 3); else sub.frequency.setTargetAtTime(s, now, .005);
+    to(subG.gain, clamp(d.sub * (1 + .5 * x), 0, 1.3) * .55); left.pan.setTargetAtTime(-spread, now, .05); right.pan.setTargetAtTime(spread, now, .05);
+    cutoffNow = clamp(d.cutoff * 2 ** (x * 2.2), 60, 15000); to(f1.frequency, cutoffNow); to(f2.frequency, cutoffNow * 1.08); to(f1.Q, .4); to(f2.Q, d.q * 1.25);
+    const grit = clamp(d.grit + up * .45, 0, 1), drive = .06 + grit * grit * 1.5; to(pre.gain, drive); to(post.gain, 1 / Math.min(5 * drive, .9 + 2.2 * drive) * (1 - .25 * grit));
+    to(airF.frequency, clamp(cutoffNow * 1.8, 300, 9000)); to(airG.gain, clamp(d.air * (1 + x) + up * .06, 0, 1.4) * .7);
+    const o = d.osc, depth = o.type === 'none' ? 0 : o.depth; to(lfo.frequency, Math.max(.01, o.rate));
+    to(lCut.gain, o.type === 'filter' ? depth * 2400 : 0); to(lPitch.gain, o.type === 'vibrato' ? depth * 60 : 0); to(lAmp.gain, o.type === 'tremolo' ? depth / 2 : 0); to(trem.gain, o.type === 'tremolo' ? 1 - depth / 2 : 1); to(lPan.gain, o.type === 'pan' ? depth : 0);
+    const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);
+    to(level.gain, d.level * d.level * 1.15 * (1 - .12 * x)); to(body.gain, d.arp?.on && d.arp.only ? 0 : 1, .08); to(plucks.gain, d.arp?.level ?? .6);
+    const size = Math.round(d.size * 2) / 2; if (size !== room0) { room0 = size; verb.buffer = room(ctx, size); }
+    to(verbSend.gain, d.space * (1 + .3 * x) * .75); to(echoSend.gain, d.echo * .8); echo.delayTime.setTargetAtTime(clamp(60 / tempo() * d.echoDiv, .02, 3.9), now, .08);
+  }
+  const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };
+  function on() { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, spec.swell / 3.2)); }
+  function off() { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(0, t, Math.max(.006, spec.release / 4.5)); }
+  function pulse(t, len, c) {
+    const g = gate.gain, floor = 1 - c.depth, a = Math.min(Math.max(.002, c.attack), len); hold(g, t); g.setTargetAtTime(floor, t, .0015);
+    g.setValueAtTime(floor, t + .008); g.linearRampToValueAtTime(1, t + .008 + a); g.setValueAtTime(1, t + .008 + Math.max(len, a)); g.setTargetAtTime(floor, t + .008 + Math.max(len, a), Math.max(.004, c.decay / 4));
+  }
+  function steady() { const t = at(); hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
+  // One arpeggio note. It opens with Brightness and Intensity like the drone does.
+  function pluck(m, t, len, kind, accent) {
+    const f = mtof(kind === 'bass' ? m - 12 : m), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, 3), g = G(0), extra = [o], peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
+    const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
+    if (kind === 'glass') { const mod = O('sine', f * 3.5), mg = G(0); mg.gain.setValueAtTime(f * 5, t); mg.gain.setTargetAtTime(0, t, .09); mod.connect(mg).connect(o.frequency); extra.push(mod); }
+    o.connect(lp).connect(g).connect(plucks); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .004); g.gain.setTargetAtTime(peak * .35, t + .004, .12); g.gain.setTargetAtTime(0, t + Math.max(.03, len), .05);
+    for (const s of extra) { s.start(t); s.stop(t + len + .4); } o.onended = () => { o.disconnect(); lp.disconnect(); g.disconnect(); };
+  }
+  function dip(amount) { if (!(amount > 0)) return; const t = at(), g = duck.gain; hold(g, t); g.setTargetAtTime(1 - .92 * amount, t, .008); g.setTargetAtTime(1, t + .09, .16); }
+  function dispose() { if (dead) return; dead = true; for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
+  const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
+  return { set, on, off, pulse, steady, pluck, dip, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+}

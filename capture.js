@@ -70,7 +70,8 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     await send('stop', session);
     if (!running && epoch === session) detach();
   }
-  async function slice(startTime, duration) {
+  // patch: fill missing moments with silence instead of giving up (for sound that can't be rendered again).
+  async function slice(startTime, duration, {patch=false}={}) {
     if (!epoch || !Number.isFinite(startTime) || !Number.isFinite(duration) || duration <= 0) return null;
     const rate = ctx.sampleRate, first = Math.round(startTime * rate);
     const last = Math.round((startTime + duration) * rate), count = last - first;
@@ -82,17 +83,19 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     let cursor = first;
     for (const block of blocks) {
       if (block.session !== session || block.frame + block.count <= cursor) continue;
-      if (block.frame > cursor) break; // Missing PCM is rendered from events by the caller.
+      if (block.frame > cursor && !patch) break; // Missing PCM is rendered from events by the caller.
       chunks.push(block);
       cursor = Math.min(last, block.frame + block.count);
       if (cursor >= last) break;
     }
-    if (cursor < last) return null;
+    if (cursor < last && !patch || !chunks.length) return null;
+    if (patch && chunks.reduce((n, b) => n + Math.min(last, b.frame + b.count) - Math.max(first, b.frame), 0) < count * .5) return null;
     let audio;
     try { audio = ctx.createBuffer(2, count, rate); } catch { return null; }
     const left = audio.getChannelData(0), right = audio.getChannelData(1);
     let out = 0;
     for (const block of chunks) {
+      if (block.frame > first + out) out = block.frame - first;
       let pos = Math.max(0, first + out - block.frame);
       const stopAt = Math.min(block.count, last - block.frame);
       for (; pos < stopAt; pos++,out++) {

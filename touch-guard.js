@@ -19,7 +19,7 @@
   document.addEventListener('touchstart', event => {
     const target = targetOf(event);
     if (event.touches.length !== 1 || !target || target.closest(nativeField) ||
-        (target.closest(interactive) && !target.closest('#pads .pad'))) {
+        (target.closest(interactive) && !target.closest('#pads .pad, .dkey'))) {
       start = previous = null;
       return;
     }

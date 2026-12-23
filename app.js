@@ -92,7 +92,9 @@ async function audio(){
   if(ready) await ready;
   return engine;
 }
-function recordEvent(e){if(ctx) recorder?.event({...e,time:ctx.currentTime});}
+// Ready before the first take, so its opening isn't missed.
+function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);}
+function recordEvent(e){if(ctx) recorder?.event({time:ctx.currentTime,...e});}
 // Undo history for sound changes. A slider drag or expression sweep counts as one step:
 // edits arriving less than 0.7 s apart join the step that is already open.
 const history={undo:[],redo:[],stamp:0,restoring:false};
@@ -140,7 +142,7 @@ const api = {
       captureService=await captureJob;await captureService?.start();
     } catch {captureService=null;}
     try {
-      if(extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);
+      warmExtras();
       extrasCapture=extrasJob?await extrasJob:null;await extrasCapture?.start();
     } catch {extrasCapture=null;}
   },
@@ -148,7 +150,7 @@ const api = {
   getLiveCapture:(start,duration)=>captureService?.slice(start,duration)??Promise.resolve(null),
   // Drones, chords and the beat are captured on their own bus so a take can carry them.
   extrasSounding:t0=>!!extras?.sounding?.(t0),
-  getExtrasCapture:(start,duration)=>extrasCapture?.slice(start,duration)??Promise.resolve(null),
+  getExtrasCapture:(start,duration)=>extrasCapture?.slice(start,duration,{patch:true})??Promise.resolve(null),
   getSettings:()=>({key:{...selection},transpose,transposeOrigin,shift,range:padRange.snapshot(),tuning:songTuning}),
   restoreSettings:s=>{
     if(!s?.key)return;
@@ -236,24 +238,42 @@ function startNote(id,midi){
     if(engine&&ctx.state==='running')begin();else audio().then(begin).catch(err=>status(err.message));
     if(!extras.chordWithBass())return;
   }
+  if(extras?.arpActive()){
+    if(arpPads.has(id)){arpPads.delete(id);clearPad(id);}
+    arpPads.add(id);light(id,midi);
+    const begin=()=>{if(arpPads.has(id))extras.arpDown(id,midi);};
+    if(engine&&ctx.state==='running')begin();else audio().then(begin).catch(err=>{stopNote(id);status(err.message);});
+    return;
+  }
   if(held.has(id))stopNote(id);
   const entry={midi,started:false,ghost:strikes.active('ghost'),accent:strikes.active('accent')};
   held.set(id,entry);light(id,midi);
   const play=e=>{
     if(held.get(id)!==entry)return;
     const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent};
-    e.on(id,entry.midi,event);entry.started=true;recordEvent(event);
+    e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck();
   };
   if(engine && ctx.state==='running'){play(engine);return;}
   audio().then(play).catch(err=>{stopNote(id);status(err.message);});
 }
+// Arpeggio notes are real notes: they play through your voice and go into the take at their exact time.
+const arpPads=new Set();let arpSerial=0;
+function playArp(midi,at,length){
+  if(!engine||recorder?.inputLocked?.()||strikes.active('mute'))return;
+  const id='arp'+(++arpSerial),on={type:'on',id,midi,ghost:strikes.active('ghost'),accent:strikes.active('accent')},end=at+length;
+  engine.on(id,midi,on,at);engine.off(id,end);
+  const send=(e,time)=>setTimeout(()=>recordEvent({...e,time}),Math.max(0,(time-ctx.currentTime)*1000));
+  send(on,at);send({type:'off',id},end);extras?.noteStruck();
+}
 function stopNote(id){
+  if(arpPads.has(id)){arpPads.delete(id);extras?.arpUp(id);clearPad(id);}
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(held.get(id)?.started){engine?.off(id);recordEvent({type:'off',id});}
   held.delete(id);clearPad(id);
 }
 function moveNote(id,midi){
   if(chordPads.has(id)){if(chordPads.get(id)!==midi)startNote(id,midi);return;}
+  if(arpPads.has(id)){if(activeNotes.get(id)!==midi){light(id,midi);extras.arpDown(id,midi);}return;}
   const entry=held.get(id);if(!entry||entry.midi===midi)return;
   if(entry.ghost || entry.accent!==strikes.active('accent') || entry.ghost!==strikes.active('ghost')){
     startNote(id,midi);return;
@@ -262,7 +282,7 @@ function moveNote(id,midi){
   if(entry.started){engine.slide(id,midi);recordEvent({type:'slide',id,midi});}
 }
 function releaseNotes(){
-  for(const id of [...new Set([...held.keys(),...chordPads.keys()])])stopNote(id);
+  for(const id of [...new Set([...held.keys(),...chordPads.keys(),...arpPads])])stopNote(id);
 }
 function releaseInputs(){
   releaseNotes();strikes.releaseFingers();
@@ -322,7 +342,7 @@ function createPad(i){
     try{pad.setPointerCapture?.(e.pointerId);}catch{/* The touch has already ended. */}
     startNote('pad'+e.pointerId,Number(pad.dataset.midi));
   };
-  pad.onpointermove=e=>{const id='pad'+e.pointerId;if(!held.has(id)&&!chordPads.has(id))return;
+  pad.onpointermove=e=>{const id='pad'+e.pointerId;if(!held.has(id)&&!chordPads.has(id)&&!arpPads.has(id))return;
     const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.pad');
     if(hit)moveNote(id,Number(hit.dataset.midi));
   };
@@ -353,7 +373,7 @@ document.addEventListener('keydown',e=>{
  if(e.code in keymap&&keymap[e.code]<padRange.rows*12){e.preventDefault();startNote(e.code,padRange.soundingBase(shift)+keymap[e.code]);}
  if(e.code==='Escape')silence();
 });
-document.addEventListener('keyup',e=>{if(held.has(e.code))stopNote(e.code)});
+document.addEventListener('keyup',e=>{if(held.has(e.code)||arpPads.has(e.code))stopNote(e.code)});
 document.addEventListener('keydown',e=>{
   if(!(e.ctrlKey||e.metaKey)||e.altKey||e.target.closest?.('input,textarea,[contenteditable]'))return;
   const key=e.key.toLowerCase();
@@ -432,7 +452,9 @@ function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=
 window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
-extras=setupPlayExtras({api,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
+api.warmExtras=warmExtras;
+api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};
+extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
@@ -505,7 +527,7 @@ function transportDisplay(){
   if(runUp.hidden===t.locked)runUp.hidden=!t.locked;
   if(t.locked){const text='🔒 Listening · pads open in '+Math.ceil(t.opensIn)+' s';if(runUp.firstChild.textContent!==text)runUp.firstChild.textContent=text;$('#skip-ahead').hidden=!t.canSkip;}
   // Rate the take you are hearing, or mark a spot in it to fix.
-  const rate=$('#rate-bar');if(rate.hidden===t.rateable)rate.hidden=!t.rateable;
+  const rate=$('#rate-bar');if(rate.hidden===t.rateable){rate.hidden=!t.rateable;document.body.classList.toggle('rating',t.rateable);}
   if(t.rateable)for(const [id,on] of [['#rate-hot',t.rating>0],['#rate-not',t.rating<0]])if($(id).getAttribute('aria-pressed')!==String(on))$(id).setAttribute('aria-pressed',String(on));
   const all=$('#hear-all');if(all.getAttribute('aria-pressed')!==String(t.songPlaying)){all.setAttribute('aria-pressed',String(t.songPlaying));all.textContent=t.songPlaying?'■ Stop':'Hear all';}
   // The take box: which take of which part you are on.
