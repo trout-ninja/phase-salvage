@@ -839,7 +839,8 @@ export function setupRecorder(root,api){
   /* ---------- rating and rejecting takes ---------- */
   const mark=t=>t.rejected?'✗ ':t.rating>0?'🔥 ':t.rating<0?'👎 ':'';
   const worth=t=>t.rejected?-2:t.rating||0;
-  const saveMarks=t=>{if(song.takes.some(v=>v.id===t.id))scheduleSave();renderTakes();};
+  // The lists are redrawn a moment later, so a tap during playback stays instant.
+  let marksLater=0;const saveMarks=t=>{if(song.takes.some(v=>v.id===t.id))scheduleSave();clearTimeout(marksLater);marksLater=setTimeout(renderTakes,250);};
   // The take on the speakers now, or the one waiting for Retake or Accept.
   const ratedTake=()=>reviewing&&Number.isFinite(reviewing.start)?getTake(reviewing.id):cycle?.phase==='wait'?cycle.take:null;
   function rateTake(value,t=ratedTake()){

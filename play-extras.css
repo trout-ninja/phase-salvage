@@ -155,9 +155,12 @@
 .mix-match{min-height:38px;margin-bottom:4px}.mix-match[hidden]{display:none}
 
 /* Rating a take while it plays, over the pads. */
-.rate-bar{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:4;display:flex;gap:6px;width:max-content;max-width:calc(100% - 12px);padding:4px;border:1px solid #5dff9f;border-radius:10px;background:#0b1a1cf2}
+.rate-bar{display:flex;gap:3px;flex:0 0 auto}
 .rate-bar[hidden]{display:none}
-.rate-bar button{min-height:44px;min-width:48px;padding:4px 10px;font-size:17px;white-space:nowrap}.rate-bar #fix-spot{font:600 13px var(--mono)}
+.performance-bar .rate-bar button{min-width:38px;padding:2px 7px;font-size:15px;border-color:#5dff9f88;white-space:nowrap}.performance-bar .rate-bar #fix-spot{font:600 12px var(--mono)}
+/* It borrows the space of a neighbour, never the keys. */
+body.rating .performance-bar .range-shortcut{display:none}
+@media (orientation:portrait) and (max-width:740px){body.rating .performance-bar #keys,.rate-bar #fix-spot span{display:none}body.rating .performance-bar .range-shortcut{display:flex}}
 .rate-bar button[aria-pressed=true]{background:#0c6a37;box-shadow:inset 0 0 0 2px #5dff9f}
 .take-review #hear-all{margin-left:4px;border-radius:4px;color:#ffd9a0}
 /* Fix a spot, Replay, and replacing accepted bass */
@@ -180,3 +183,39 @@ button.link{display:inline;min-height:0;padding:2px 4px;border:0;background:none
 .busy-dialog{width:auto;max-width:88vw}.busy-dialog p{margin:6px 10px;font-weight:600}
 .busy-dot{display:inline-block;width:12px;height:12px;margin-right:6px;border-radius:50%;background:#ffb14a;vertical-align:-1px;animation:busy-dot .8s ease-in-out infinite alternate}
 @keyframes busy-dot{to{opacity:.25}}
+
+/* Drone + Synth: drone keys share the deck with the pads. */
+.px-split{border-color:#c98b3c!important;color:#ffdca6}
+.px-arp.on{background:linear-gradient(#3b3a66,#282748);color:#ece9ff;border-color:#a9a3ff;box-shadow:0 0 10px #a9a3ff55}
+.px-row .px-rate{min-width:34px;padding-inline:5px;margin-left:-4px;color:#ffdca6}
+.dk-tools{display:flex;gap:5px;flex:0 0 auto;align-items:stretch}
+.dk-voicing{margin-left:4px}.dk-tools select{font:600 clamp(11px,1.05vw,14px) var(--mono);min-height:34px;max-width:138px;padding:2px 6px}
+.dk-tools .on{background:linear-gradient(#5a4320,#3d2e16);color:#fff3dc;border-color:#ffc060;box-shadow:0 0 10px #ffc06055}
+.dk-a,.dk-b{display:flex;gap:5px;align-items:stretch;min-width:0}
+.dk-power{display:flex;align-items:center;gap:6px;font:600 10px var(--mono);color:#ffdca6}
+.dk-power input{width:110px;margin:0;accent-color:#ffc060}
+.dk-panel{flex:0 0 25%;min-width:0;min-height:0;display:flex}
+.dk-keys{flex:1;min-width:0;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:4px;touch-action:none;user-select:none;-webkit-user-select:none;padding:3px;border-radius:7px;background:#1c130a;box-shadow:inset 0 0 0 1px #7a5426}
+button.dkey{min-width:0;min-height:0;margin:0;padding:0;font:400 clamp(12px,1.9vw,20px)/1 var(--display);border-radius:5px;border:1px solid #5b452c;color:#a98e6b;background:linear-gradient(150deg,#3a2c1c,#291e12);box-shadow:inset 0 -3px #1a120a,0 2px 2px #000a;touch-action:none}
+button.dkey.inkey{color:#38230c;border-color:#e4b071;background:linear-gradient(150deg,#dba564,#b97f3d);box-shadow:inset 0 2px #f1c78f,inset 0 -3px #87592a,0 2px 2px #000a}
+button.dkey.root{background:linear-gradient(150deg,#ffc97d,#f1ac4f);border-color:#ffe0ad}
+button.dkey.down{color:#1d1206;background:#fff1b3;box-shadow:inset 0 0 0 2px #ff9a3c,0 0 18px #ff9a3caa;animation:dk-glow 1.8s ease-in-out infinite alternate}
+@keyframes dk-glow{to{box-shadow:inset 0 0 0 2px #ff9a3c,0 0 7px #ff9a3c77}}
+@media (orientation:landscape) and (max-height:590px){.dk-tools select{min-height:28px;font-size:11px;padding:1px 4px;max-width:112px}.dk-power input{width:84px}.dk-power span{display:none}body.drone-split #pads .pad{font-size:clamp(10px,1.6vw,16px)}}
+@media (orientation:portrait) and (max-width:740px){
+  .px-row.split{overflow:visible}.dk-tools{flex:1 1 100%;flex-direction:column;min-width:0}.dk-tools select{max-width:112px}
+  .dk-a>.dk-power{flex:1 1 90px}.dk-power span{display:none}.dk-power input{flex:1;width:60px;min-width:0}
+  .dk-b{overflow-x:auto;scrollbar-width:none}.dk-b::-webkit-scrollbar{display:none}.dk-b>*{flex:0 0 auto}
+  .px-row.split .px-group,.px-row.split .px-spacer{display:none}
+  /* The keys need the room. The rest is one tap away: close the split. */
+  body.drone-split .performance-bar :is(.take-review,.range-shortcut,.favorites,.px-slots,#keys,#status){display:none}
+  body.drone-split .performance-bar .bar-field{flex:1}body.drone-split #play{overflow-y:auto}body.drone-split .playdeck{min-height:330px}
+  .dk-panel{flex:0 0 96px}.dk-keys{grid-template-columns:repeat(6,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+}
+.px-recipes{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:7px}
+.px-recipes button{display:grid;gap:2px;text-align:left;padding:8px 10px;white-space:normal}.px-recipes b{font:600 14px var(--mono);color:#ffdca6}.px-recipes small{font:12px/1.35 var(--mono);opacity:.85}.px-recipes .on{border-color:#ffc060}
+.px-editor h4 small{margin-left:8px;opacity:.75;font-weight:400}.dk-again{grid-column:1/-1}.dk-again[open]{display:grid;gap:8px}
+
+/* Messages never sit on the rating buttons, and never catch a tap. */
+#toast{pointer-events:none}body.rating[data-view=play] #toast{bottom:64px}
+@media (orientation:portrait) and (max-width:740px){body.rating[data-view=play] #toast{bottom:236px}}
