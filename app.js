@@ -72,6 +72,19 @@ function bassOut(){
   if(!bassBus){bassBus=ctx.createGain();bassBus.gain.value=bassLevel;bassBus.connect(ctx.destination);}
   return bassBus;
 }
+// Drones, chords and the beat have their own level, live and in the finished mix.
+let droneBus=null,droneLevel=Math.max(0,Math.min(1.5,Number(read('phase:drone-volume',1))));
+if(!Number.isFinite(droneLevel))droneLevel=1;
+function droneOut(){
+  if(!droneBus){droneBus=ctx.createGain();droneBus.gain.value=droneLevel;droneBus.connect(ctx.destination);}
+  return droneBus;
+}
+function setDroneVolume(value){
+  droneLevel=Math.max(0,Math.min(1.5,value));extras?.setLevel?.(droneLevel);
+  if(droneBus)droneBus.gain.setTargetAtTime(droneLevel,ctx.currentTime,.007);
+  store('phase:drone-volume',droneLevel);
+  window.dispatchEvent(new CustomEvent('phase-drone-volume',{detail:droneLevel}));
+}
 function setBassVolume(value){
   bassLevel=Math.max(0,Math.min(1.5,value));
   if(bassBus)bassBus.gain.setTargetAtTime(bassLevel,ctx.currentTime,.007);
@@ -130,7 +143,7 @@ function setPatch(next){
 const api = {
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{releaseNotes();engine?.mute();},
-  audio, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
+  audio, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   getKey:()=>({...selection}),
@@ -453,6 +466,9 @@ window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
 api.warmExtras=warmExtras;
+// Links such as index.html#lab/drones open that part of Lab.
+function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
+window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
 api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 lab=setupLab($('#lab-content'),api);
@@ -484,6 +500,10 @@ songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0
 const bassRail=document.createElement('label');bassRail.className='song-rail bass-rail';
 bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0" max="150" step="1" aria-label="Bass listening volume"><output></output>';
 const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
+const droneRail=document.createElement('label');droneRail.className='song-rail drone-rail';
+droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="150" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
+const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
+droneRail.querySelector('input').oninput=e=>setDroneVolume(+e.target.value/100);window.addEventListener('phase-drone-volume',reflectDroneVolume);reflectDroneVolume();
 const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);
 const bassSlider=bassRail.querySelector('input'),bassReadout=bassRail.querySelector('output');
 function reflectBassVolume(){const v=Math.round(bassLevel*100);if(+bassSlider.value!==v)bassSlider.value=v;bassReadout.textContent=v+'%';}

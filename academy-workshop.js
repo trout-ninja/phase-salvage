@@ -15,7 +15,7 @@ A.workshop.screen = function () {
   el.append(h('section', { class: 'hero' }, h('h1', null, 'Workshop'), h('p', null, 'Tools for getting the sound out of your head and onto a synth or a circuit board.')));
   el.append(h('div', { class: 'cards gamegrid' }, ...TOOLS.map(t => h('a', { class: 'card game', href: '#tool/' + t.id }, h('i', { class: 'gico' }, t.ico), h('b', null, t.name), h('span', null, t.blurb))),
     h('a', { class: 'card game', href: '#chords' }, h('i', { class: 'gico' }, '♯'), h('b', null, 'Chord Grid'), h('span', null, 'Tap chords in any key, from triads to the weird ones; split with single notes; cycle, step or pulse through progressions.')),
-    h('a', { class: 'card game', href: '#drone' }, h('i', { class: 'gico' }, '∿'), h('b', null, 'Drone Lab'), h('span', null, 'Drone voices, a pulse shaper and a 64-second drum memory.'))));
+    h('a', { class: 'card game', href: '#drone' }, h('i', { class: 'gico' }, '▦'), h('b', null, 'Drum memory'), h('span', null, 'Record and layer up to 64 seconds of drums.'))));
   if ((S().myRiffs || []).length) el.append(h('section', { class: 'panel' }, h('h2', null, 'Your saved riffs'), h('ul', { class: 'plain' }, ...S().myRiffs.map((r, i) => h('li', null, r.name + ' · ' + r.notes.length + ' notes ', btn('Practise', () => app().go('game/simon/riffs'), 'mini'), btn('Delete', async () => { if (await UI.sure('Delete "' + r.name + '"?', 'Delete')) { S().myRiffs.splice(i, 1); app().save(); app().go('workshop'); } }, 'mini danger'))))));
   return { el };
 };

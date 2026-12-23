@@ -22,7 +22,7 @@ app.xp = (n, why) => {
 app.flag = k => { if (!S.flags[k]) { S.flags[k] = true; app.save(); } };
 
 /* ---------- shell ---------- */
-const TABS = [['path', 'Path', 'Ⅰ'], ['chords', 'Chords', '♯'], ['drone', 'Drone', '∿'], ['pedals', 'Pedals', '◧'], ['games', 'Games', '◆'], ['workshop', 'Tools', '⚒']];
+const TABS = [['path', 'Path', 'Ⅰ'], ['chords', 'Chords', '♯'], ['drone', 'Drums', '▦'], ['pedals', 'Pedals', '◧'], ['games', 'Games', '◆'], ['workshop', 'Tools', '⚒']];
 let main, sheet, topXp, current = null;
 app.start = function () {
   document.body.append(

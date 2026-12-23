@@ -307,7 +307,8 @@ export function setupRecorder(root,api){
     return bass;
   }
   let decoding=null;
-  async function ready(){
+  async function ready(){await readySong();await loadDrones();}
+  async function readySong(){
     await openAudio();if(inputBuffer)return;
     if(!backingBlob&&originalKey(song)!=='demo')throw Error('The saved backing audio is unavailable here. Import the file or restore a project backup.');
     const key=song.sourceKey;
@@ -409,6 +410,34 @@ export function setupRecorder(root,api){
       const t=Math.max(ctx.currentTime,when+s.at-offset);param.setValueAtTime(level,t);param.linearRampToValueAtTime(s.level,t+.02);level=s.level;}
   }
   const takeDestination=()=>api.bassOut?.()||ctx.destination;
+  const droneDestination=()=>api.droneOut?.()||ctx.destination;
+  /* ---------- the drone track ---------- */
+  // Drones, chords and beats you accepted, each kept as its own clip at its place in the song.
+  const droneBuffers=new Map();
+  const droneClips=()=>song.regions.filter(r=>r.bounced).flatMap(r=>(r.layers||[]).filter(v=>v.drone).map(v=>({id:v.id,at:v.drone.at,len:v.drone.len}))).sort((a,b)=>a.at-b.at);
+  // Every clip any undo step could bring back.
+  const droneKept=()=>new Set([...song.regions.flatMap(r=>r.layers||[]),...(song.bounceHistory||[]).flatMap(h=>h.was?.layers||[])].filter(v=>v.drone).map(v=>v.id));
+  async function loadDrones(){
+    const clips=droneClips();document.body.classList.toggle('has-drones',clips.length>0);const need=new Set(clips.map(c=>c.id));for(const id of [...droneBuffers.keys()])if(!need.has(id))droneBuffers.delete(id);
+    for(const {id} of clips){if(droneBuffers.has(id))continue;
+      const p=extrasPassAudio.get(id),blob=(p?await p:null)||await store('get','extras:'+id).catch(()=>null);if(!blob)continue;
+      const buf=await decodeAt(blob,inputBuffer?.sampleRate||ctx.sampleRate).catch(()=>null);if(!buf)continue;
+      // A hair of fade at each end, so clips never click where they meet.
+      const n=Math.min(buf.length>>1,Math.round(buf.sampleRate*.003));for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);for(let i=0;i<n;i++){const k=i/n;d[i]*=k;d[d.length-1-i]*=k;}}
+      droneBuffers.set(id,buf);}
+  }
+  const clipLength=(c,b)=>Math.min(c.len,b.duration);
+  // The clips over a stretch of the song, for the speakers. A repeating loop gets one buffer that repeats with it.
+  function droneSources(when,offset,length,gain,repeat){
+    const out=[],clips=droneClips().map(c=>({...c,buf:droneBuffers.get(c.id)})).filter(c=>c.buf&&c.at<offset+length&&c.at+clipLength(c,c.buf)>offset);if(!clips.length)return out;
+    if(repeat){
+      const rate=clips[0].buf.sampleRate,n=Math.max(1,Math.round(length*rate)),mix=ctx.createBuffer(2,n,rate);
+      for(const c of clips){const from=Math.round((c.at-offset)*rate),m=Math.round(clipLength(c,c.buf)*rate);for(let ch=0;ch<2;ch++){const d=mix.getChannelData(ch),x=c.buf.getChannelData(Math.min(ch,c.buf.numberOfChannels-1));for(let i=Math.max(0,-from);i<m&&i+from<n;i++)d[i+from]+=x[i];}}
+      out.push(source(mix,when,0,length,gain,true,'drone'));return out;
+    }
+    for(const c of clips){const skip=Math.max(0,offset-c.at),len=Math.min(clipLength(c,c.buf)-skip,offset+length-Math.max(c.at,offset));if(len>.002)out.push(source(c.buf,when+Math.max(0,c.at-offset),skip,len,gain,false,'drone'));}
+    return out;
+  }
   function backingDestination(){
     if(!backingBus){
       backingBus=ctx.createGain();backingBus.gain.value=guitarLevel();backingBus.connect(ctx.destination);
@@ -416,11 +445,15 @@ export function setupRecorder(root,api){
     return backingBus;
   }
   function source(buffer,when,offset,length,gain=1,repeat=false,backing=buffer===inputBuffer){
-    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?ctx.destination:backing==='stem'?partLevels(when,offset,length,repeat):backing?backingDestination():takeDestination());s.level=v.gain;
+    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?ctx.destination:backing==='drone'?droneDestination():backing==='stem'?partLevels(when,offset,length,repeat):backing?backingDestination():takeDestination());s.level=v.gain;
     if(backing===true&&buffer===inputBuffer&&bassBuffer&&offset<bassBuffer.duration){
       // Accepted bass runs in step with the song, through the Bass slider.
       const mate=source(bassBuffer,when,Math.max(0,offset),Math.min(length,bassBuffer.duration-Math.max(0,offset)),gain,repeat,'stem'),halt=s.stop.bind(s);
       s.bassLevel=mate.level;s.stop=(...at)=>{halt(...at);try{mate.stop(...at);}catch{}};
+    }
+    if(backing===true&&buffer===inputBuffer){
+      const mates=droneSources(when,Math.max(0,offset),length,gain,repeat);
+      if(mates.length){const halt=s.stop.bind(s);s.stop=(...at)=>{halt(...at);for(const m of mates){try{m.stop(...at);}catch{}}};}
     }
     if(repeat){s.loop=true;s.loopStart=offset;s.loopEnd=offset+length;s.start(when,offset);}
     else s.start(when,Math.max(0,offset),length);
@@ -950,7 +983,7 @@ export function setupRecorder(root,api){
     const bufs=await takeBuffers(list);if(request!==startRequest)return;
     const origin=ctx.currentTime+.08-from,nodes=[source(inputBuffer,origin+from,from,trackLength-from)];
     for(const p of placements(list,bufs)){if(p.end<=from)continue;const off=Math.max(0,from-p.start);nodes.push(source(p.buf,origin+p.start+off,off,p.end-p.start-off));
-      const ex=song.withExtras!==false?await getExtras(p.x.take):null;if(ex&&off<ex.duration)nodes.push(source(ex,origin+p.start+off,off,Math.min(ex.duration,p.end-p.start)-off,1,false,'direct'));}
+      const ex=song.withExtras!==false?await getExtras(p.x.take):null;if(ex&&off<ex.duration)nodes.push(source(ex,origin+p.start+off,off,Math.min(ex.duration,p.end-p.start)-off,1,false,'drone'));}
     followed='';const preview={origin,passStart:origin,firstCount:false,gap:0,nodes};
     fullPlayback=preview;
     const update=()=>{if(fullPlayback!==preview)return;api.showCount?.('');q('[data-clock]').textContent='SONG '+fmt(fullHead())+' s';followKey(fullHead());draw();};
@@ -1003,7 +1036,9 @@ export function setupRecorder(root,api){
     await flushSave();const s=await store('get','song:'+id);if(!s){renderFolders();throw Error('That folder could not be read on this device.');}
     resetSessionState();await openSong(s);await flushSave();status('Opened "'+folderName()+'".');
   }
-  async function deleteAudio(ids){for(const id of ids){await queueWrite(()=>store('delete','audio:'+id)).catch(()=>{});await queueWrite(()=>store('delete','lead:'+id)).catch(()=>{});await queueWrite(()=>store('delete','live:'+id)).catch(()=>{});await queueWrite(()=>store('delete','extras:'+id)).catch(()=>{});}}
+  async function deleteAudio(ids){for(const id of ids){await queueWrite(()=>store('delete','audio:'+id)).catch(()=>{});await queueWrite(()=>store('delete','lead:'+id)).catch(()=>{});await queueWrite(()=>store('delete','live:'+id)).catch(()=>{});
+    // An accepted drone stays in the song even when its take is removed.
+    if(!droneKept().has(id))await queueWrite(()=>store('delete','extras:'+id)).catch(()=>{});}}
   async function clearFolder(){
     const n=song.takes.length;
     if(!confirm('Remove all '+n+' kept take'+(n===1?'':'s')+(recent.length?' and '+recent.length+' unkept':'')+' from "'+folderName()+'"? Sections and the guitar track stay. This cannot be undone.'))return;
@@ -1204,7 +1239,7 @@ export function setupRecorder(root,api){
   async function bounce(t,withExtras=false,{replace=false,quiet=false}={}){
     await ready();const name=bounceName();status('Adding '+t.name+' to the song…');
     if(!song.takes.some(x=>x.id===t.id)){await keep(t);if(!song.takes.some(x=>x.id===t.id))throw Error('The take could not be saved, so nothing was bounced. Free some space and try again.');}
-    const rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=2,origin=originalKey(song),part=await takePart(t,withExtras),{off,frames}=part;
+    const rate=inputBuffer.sampleRate,len=inputBuffer.length,ch=2,origin=originalKey(song),part=await takePart(t,false),{off,frames}=part,drone=withExtras&&await extrasBlobOf(t)?{at:t.start,len:t.duration}:null;
     const under=part.lead?await getUnder(t.start).catch(()=>null):null;
     const here=ensureSection(t.start,t.start+t.duration),before=clone({pick:here.pick,layers:here.layers,cutAt:here.cutAt,bounced:!!here.bounced}),layersBefore=here.bounced?layerList(here):[];
     const prior=orderedSections().filter(r=>r.bounced&&r!==here&&near(r.b,t.start)).pop(),priorCut=prior?.cutAt;
@@ -1231,12 +1266,12 @@ export function setupRecorder(root,api){
     catch(error){old.forEach((x,c)=>mixed.getChannelData(c).set(x,s0));throw error;}
     song.origKey=origin;
     const r=here;
-    song.bounceHistory=[...(song.bounceHistory||[]),{sourceKey:song.sourceKey,name:song.name,section:r.id,pick:r.pick,extras:part.extras,was:before,prior:prior?{id:prior.id,cutAt:priorCut??null}:null}];
+    song.bounceHistory=[...(song.bounceHistory||[]),{sourceKey:song.sourceKey,name:song.name,section:r.id,pick:r.pick,extras:false,was:before,prior:prior?{id:prior.id,cutAt:priorCut??null}:null}];
     song.lineage=[...(song.lineage||[]),song.sourceKey];song.baseName=song.baseName||trackBase();
     song.under=bare?{stem:true,sourceKey:key,start:u0/rate,next:nextAt}:null;underBuffer=bare?{key,buf:bare}:null;
     if(bare)await queueWrite(()=>store('put','under:'+song.folderId,wav(bare,0,bare.length))).catch(()=>{});
     song.bounces=(song.bounces||0)+1;song.sourceKey=key;song.name=name+'.wav';
-    r.pick=t.id;r.bounced=true;r.layers=[...(swap?[]:layersBefore),{id:t.id,extras:part.extras}];
+    r.pick=t.id;r.bounced=true;r.layers=[...(swap?[]:layersBefore),{id:t.id,extras:false,...(drone?{drone}:{})}];await loadDrones();
     if(cut!=null)r.cutAt=cut;else delete r.cutAt;
     if(under&&prior)prior.cutAt=leadOnset(t);
     bassBuffer=mixed;delete song.bounceLevel;
@@ -1253,7 +1288,7 @@ export function setupRecorder(root,api){
     const rolling=recordMode()==='cycle'&&flow.after==='go';
     return async()=>{await start(rolling);
     if(rolling){status('Created '+name+'. Next: '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+').');return;}
-    status('Created '+name+(part.extras?' with your drones, chords and beat':'')+'. Now looping '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+'). Tap ● Rec when you are ready.');};
+    status('Created '+name+(drone?' with your drones, chords and beat':'')+'. Now looping '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+'). Tap ● Rec when you are ready.');};
   }
   /* ---------- after a take is accepted: where next? ---------- */
   async function whatNext(t,name){
@@ -1456,10 +1491,10 @@ export function setupRecorder(root,api){
   function bringBack(){for(const t of rejectedTakes())delete t.rejected;for(const r of song.regions)delete r.seen;scheduleSave();renderTakes();status('Every take is back in Replay.');}
   replayDialog.addEventListener('cancel',e=>{e.preventDefault();if(!replay?.busy)closeReplay();});
   /* ---------- final mix ---------- */
-  // Everything here is a level on top of the two tracks. Nothing is written until a file is saved.
+  // Everything here is a level on top of the three tracks. Nothing is written until a file is saved.
   const mix={player:null,peak:null,run:0,cache:null,timer:0,at:0};
   const mixTrim=()=>Number.isFinite(song.mixTrim)?song.mixTrim:1;
-  const mixLevels=()=>({song:guitarLevel(),bass:api.bassVolume?.()??1,trim:mixTrim()});
+  const mixLevels=()=>({song:guitarLevel(),bass:api.bassVolume?.()??1,drone:api.droneVolume?.()??1,trim:mixTrim()});
   // Accepted bass plus the chosen takes that were kept but not accepted yet.
   async function mixBass(){
     await ready();
@@ -1472,17 +1507,24 @@ export function setupRecorder(root,api){
       const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,inputBuffer.length,rate);
       const put=(b,at,length)=>{const s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start(at,0,length);};
       if(bassBuffer)put(bassBuffer,0,bassBuffer.duration);
-      for(const p of parts){put(p.buf,p.start,p.end-p.start);const ex=song.withExtras!==false?await getExtras(p.x.take):null;if(ex)put(ex,p.start,Math.min(ex.duration,p.end-p.start));}
+      for(const p of parts){put(p.buf,p.start,p.end-p.start);}
       buf=await oc.startRendering();
     }
     mix.cache={key,buf,waiting:list.length};return mix.cache;
   }
+  // Drone clips for the mix: the accepted ones, plus those under kept takes that are waiting.
+  async function mixDrones(){
+    await ready();const out=droneClips().map(c=>({at:c.at,buf:droneBuffers.get(c.id),len:c.len})).filter(c=>c.buf).map(c=>({...c,len:clipLength(c,c.buf)}));
+    if(song.withExtras!==false){const list=picked().filter(x=>!x.r.bounced);
+      for(const p of placements(list,await takeBuffers(list))){const blob=p.x.take.id?await extrasBlobOf(p.x.take).catch(()=>null):null;if(!blob)continue;const buf=await decodeAt(blob,inputBuffer.sampleRate).catch(()=>null);if(buf)out.push({at:p.start,buf,len:Math.min(buf.duration,p.end-p.start)});}}
+    return out;
+  }
   // Walk the finished mix a slice at a time, so a phone stays responsive and never holds a second copy of it.
   async function walkMix(kind,visit,alive=()=>true){
-    const {buf}=await mixBass(),{song:S,bass:B,trim}=mixLevels(),steps=partSteps(),rate=inputBuffer.sampleRate,len=inputBuffer.length,size=1<<17;
+    const {buf}=await mixBass(),clips=kind==='mix'||kind==='drone'?await mixDrones():[],{song:S,bass:B,drone:D,trim}=mixLevels(),steps=partSteps(),rate=inputBuffer.sampleRate,len=inputBuffer.length,size=1<<17;
     const chan=(b,c)=>b?b.getChannelData(Math.min(c,b.numberOfChannels-1)):null,l=new Float32Array(size),r=new Float32Array(size);
     const songTracks=[chan(inputBuffer,0),chan(inputBuffer,1)],bassTracks=[chan(buf,0),chan(buf,1)];
-    const gainS=kind==='bass'?0:S*trim,gainB=kind==='song'?0:B*trim,ramp=.02*rate;
+    const gainS=kind==='bass'||kind==='drone'?0:S*trim,gainB=kind==='song'||kind==='drone'?0:B*trim,gainD=D*trim,ramp=.02*rate;
     const marks=steps.map(s=>({i:Math.round(s.at*rate),level:s.level}));
     let k=0,level=1,from=1,since=-1e9;while(k<marks.length&&marks[k].i<=0){level=from=marks[k].level;k++;}
     for(let start=0;start<len;start+=size){
@@ -1493,13 +1535,15 @@ export function setupRecorder(root,api){
         l[i]=songTracks[0][f]*gainS+(bassTracks[0]&&f<bassTracks[0].length?bassTracks[0][f]*g:0);
         r[i]=songTracks[1][f]*gainS+(bassTracks[1]&&f<bassTracks[1].length?bassTracks[1][f]*g:0);
       }
+      for(const c of clips){const at=Math.round(c.at*rate),end=at+Math.min(c.buf.length,Math.round(c.len*rate));if(end<=start||at>=start+n)continue;
+        const x=chan(c.buf,0),y=chan(c.buf,1);for(let f=Math.max(at,start),stopAt=Math.min(end,start+n);f<stopAt;f++){l[f-start]+=x[f-at]*gainD;r[f-start]+=y[f-at]*gainD;}}
       visit(l,r,n,start);await slp(0);if(!alive())return false;
     }
     return true;
   }
   function mixChanged(){
     const p=mix.player;
-    if(p){const v=mixLevels(),t=ctx.currentTime;p.song.gain.setTargetAtTime(v.song,t,.01);p.bass.gain.setTargetAtTime(v.bass,t,.01);p.trim.gain.setTargetAtTime(v.trim,t,.01);
+    if(p){const v=mixLevels(),t=ctx.currentTime;p.song.gain.setTargetAtTime(v.song,t,.01);p.bass.gain.setTargetAtTime(v.bass,t,.01);p.drone.gain.setTargetAtTime(v.drone,t,.01);p.trim.gain.setTargetAtTime(v.trim,t,.01);
       p.parts.gain.cancelScheduledValues(t);const now=t-p.origin;schedulePartLevels(p.parts.gain,partSteps(),t,Math.max(0,now),Infinity);}
     showMix();clearTimeout(mix.timer);if(mixOpen())mix.timer=setTimeout(()=>void measureMix().catch(()=>{}),220);
   }
@@ -1519,7 +1563,7 @@ export function setupRecorder(root,api){
   function showMix(){
     if(!q('[data-mix=song]'))return;
     const v=mixLevels(),set=(k,x)=>{const e=q('[data-mix='+k+']');e.value=Math.round(x*100);e.nextElementSibling.textContent=Math.round(x*100)+'%';};
-    set('song',v.song);set('bass',v.bass);set('trim',v.trim);
+    set('song',v.song);set('bass',v.bass);set('drone',v.drone);set('trim',v.trim);
     const list=orderedSections().filter(r=>r.bounced||pickOf(r)),box=q('[data-mix-parts]'),sig=list.map(r=>r.id+r.name).join('|');
     if(box.dataset.sig!==sig){box.dataset.sig=sig;
       box.innerHTML=list.length?list.map(r=>'<label class="mix-row"><button type="button" data-r="mix-from" data-at="'+r.a+'" aria-label="Play the mix from '+safe(r.name)+'">▶</button><span>'+safe(r.name)+'</span><input type="range" min="0" max="200" step="1" data-mix-part="'+r.id+'" aria-label="Bass level in '+safe(r.name)+'"><output></output></label>').join(''):'<p>No bass in the song yet. Accept a take and its part appears here.</p>';}
@@ -1533,12 +1577,13 @@ export function setupRecorder(root,api){
   }
   async function playMix(from=0){
     stop();stopAudition();const request=++startRequest;status('Getting the mix ready…');
-    const {buf}=await mixBass();if(request!==startRequest)return;
+    const {buf}=await mixBass(),clips=await mixDrones();if(request!==startRequest)return;
     if(from>=trackLength-.1)from=0;
-    const v=mixLevels(),gain=x=>{const g=ctx.createGain();g.gain.value=x;return g;},p={song:gain(v.song),bass:gain(v.bass),parts:gain(1),trim:gain(v.trim),sources:[]};
-    const meter=ctx.createAnalyser();meter.fftSize=2048;p.song.connect(p.trim);p.parts.connect(p.bass).connect(p.trim);p.trim.connect(meter).connect(ctx.destination);
+    const v=mixLevels(),gain=x=>{const g=ctx.createGain();g.gain.value=x;return g;},p={song:gain(v.song),bass:gain(v.bass),drone:gain(v.drone),parts:gain(1),trim:gain(v.trim),sources:[]};
+    const meter=ctx.createAnalyser();meter.fftSize=2048;p.song.connect(p.trim);p.parts.connect(p.bass).connect(p.trim);p.drone.connect(p.trim);p.trim.connect(meter).connect(ctx.destination);
     const when=ctx.currentTime+.06;p.origin=when-from;
     for(const [b,to] of [[inputBuffer,p.song],[buf,p.parts]]){if(!b||from>=b.duration)continue;const s=ctx.createBufferSource();s.buffer=b;s.connect(to);s.start(when,from);p.sources.push(s);}
+    for(const c of clips){const skip=Math.max(0,from-c.at);if(skip>=c.len)continue;const s=ctx.createBufferSource();s.buffer=c.buf;s.connect(p.drone);s.start(when+Math.max(0,c.at-from),skip,c.len-skip);p.sources.push(s);}
     schedulePartLevels(p.parts.gain,partSteps(),when,from,Infinity);
     mix.player=p;q('[data-r=mix-play]').textContent='■ Stop';
     p.sources[0].onended=()=>{if(mix.player===p){stopMix();mix.at=0;seekView();}};
@@ -1555,15 +1600,16 @@ export function setupRecorder(root,api){
   }
   async function saveMix(kind){
     status('Making the file…');const peak=kind==='mix'?await measureMix():null;
-    if(kind!=='song'&&!(await mixBass()).buf)throw Error('There is no bass in the song yet. Accept a take first.');
+    if(kind==='drone'&&!(await mixDrones()).length)throw Error('There are no drones in the song yet. Accept a take with “Include the drones” ticked.');
+    if(kind==='bass'&&!(await mixBass()).buf)throw Error('There is no bass in the song yet. Accept a take first.');
     if(peak>.995&&!confirm('This mix is too loud in places and will distort. Save it anyway? Tap Cancel, then Make it safe, to fix it.')){status('Not saved.');return;}
     const len=inputBuffer.length,rate=inputBuffer.sampleRate,head=wav(ctx.createBuffer(2,1,rate),0,1),bytes=new ArrayBuffer(44+len*4),d=new DataView(bytes);
     new Uint8Array(bytes).set(new Uint8Array(await head.arrayBuffer()).subarray(0,44));d.setUint32(4,36+len*4,true);d.setUint32(40,len*4,true);
     const out=new Int16Array(bytes,44),to16=v=>{const x=v<-1?-1:v>1?1:v;return Math.round(x*(x<0?32768:32767));};
     await walkMix(kind,(l,r,n,start)=>{for(let i=0;i<n;i++){out[(start+i)*2]=to16(l[i]);out[(start+i)*2+1]=to16(r[i]);}});
     const base=(folderName()||'song').replace(/\.[^.]+$/,'').replace(/[^\w.\- ]+/g,'-');
-    download(new Blob([bytes],{type:'audio/wav'}),base+{mix:'_final-mix',bass:'_bass-only',song:'_song-only'}[kind]+'.wav');
-    status({mix:'Saved the final mix.',bass:'Saved the bass by itself, at its level in the mix.',song:'Saved the song without your bass, at its level in the mix.'}[kind]);
+    download(new Blob([bytes],{type:'audio/wav'}),base+{mix:'_final-mix',bass:'_bass-only',drone:'_drones-only',song:'_song-only'}[kind]+'.wav');
+    status({mix:'Saved the final mix.',bass:'Saved the bass by itself, at its level in the mix.',drone:'Saved the drones, chords and beat by themselves, at their level in the mix.',song:'Saved the song without your bass, at its level in the mix.'}[kind]);
   }
   function openMix(){
     document.querySelector('[data-tab=takes]')?.click();
@@ -1870,6 +1916,7 @@ export function setupRecorder(root,api){
       const b=originalAudio.get(t.id)||await store('get','audio:'+t.id).catch(()=>null);
       if(b)json.audio[t.id]=await readAsDataURL(b);else {const buf=await getRendered(t);json.audio[t.id]=await readAsDataURL(wav(buf,0,audibleFrames(buf,t.duration)));}
     }
+    for(const id of droneKept())if(!json.extras[id]){const blob=await store('get','extras:'+id).catch(()=>null);if(blob)json.extras[id]=await readAsDataURL(blob);}
     download(new Blob([JSON.stringify(json)],{type:'application/json'}),'Phase-Salvage.project.json');
     status('Project exported with backing, kept performances and rendered audio.');
   }
@@ -1897,7 +1944,7 @@ export function setupRecorder(root,api){
     delete song.under;
     livePassAudio.clear();for(const [id,ba] of lives){livePassAudio.set(id,Promise.resolve(ba));await store('put','live:'+id,ba);}
     for(const [id,ba] of audios){originalAudio.set(id,ba);await store('put','audio:'+id,ba);}
-    extrasPassAudio.clear();extrasBuffers.clear();for(const [id,ba] of extrasList){await store('put','extras:'+id,ba);}
+    extrasPassAudio.clear();extrasBuffers.clear();droneBuffers.clear();for(const [id,ba] of extrasList){await store('put','extras:'+id,ba);}
     if(data.voice)api.setPatch(data.voice);api.restoreSettings?.(data.settings);api.setTempo?.(song.bpm);recentReady=true;renderTakes();refreshInputs();draw();scheduleSave();renderFolders();status('Project restored as the folder "'+folderName()+'".');
   }
   async function loadTrack(file){
@@ -2101,15 +2148,16 @@ export function setupRecorder(root,api){
       row('<label>Keep earlier versions <select data-set="keepBounces"><option value="2">last 2</option><option value="5">last 5</option><option value="all">all</option></select></label>'),
       '<p class="tape-explain">✓ Approve mixes the take you are happy with into the song as NAME-take-01, -02… and moves the loop on to the next part. Repeat until the end of the song.</p>'],true)+
     cat('mix','Final mix <small>levels and saving</small>',[
-      '<p>The song and your bass are on separate tracks. These are the same Song and Bass levels as on Play. What you hear here is what gets saved.</p>',
+      '<p>The song, your bass and your drones are on separate tracks. These are the same levels as on Play. What you hear here is what gets saved.</p>',
       '<label class="mix-row"><span>Song</span><input type="range" min="0" max="100" step="1" data-mix="song" aria-label="Song level"><output></output></label>',
       '<label class="mix-row mix-bass"><span>Bass</span><input type="range" min="0" max="150" step="1" data-mix="bass" aria-label="Bass level"><output></output></label>',
+      '<label class="mix-row mix-drone"><span>Drones</span><input type="range" min="0" max="150" step="1" data-mix="drone" aria-label="Drone level"><output></output></label>',
       '<div class="mix-player">'+btn('mix-play','▶ Play the mix')+'<input type="range" min="0" max="1" step=".01" value="0" data-mix-seek aria-label="Position in the mix"><output></output></div>',
       '<div class="mix-meter" aria-hidden="true"><i data-mix-live></i></div>',
       '<div class="mix-safe"><output data-mix-peak>Checking the level…</output>'+btn('mix-safe','Make it safe','hidden')+'</div>',
       '<h4>Bass level in each part</h4><div data-mix-parts></div><p data-mix-note></p>',
       '<label class="mix-row"><span>Overall</span><input type="range" min="5" max="400" step="1" data-mix="trim" aria-label="Overall level"><output></output></label>',
-      row(btn('mix-save','Save the final mix','class="tape-yes"'),btn('mix-save-bass','Bass only'),btn('mix-save-song','Song only'))])+
+      row(btn('mix-save','Save the final mix','class="tape-yes"'),btn('mix-save-bass','Bass only'),btn('mix-save-drone','Drones only'),btn('mix-save-song','Song only'))])+
     cat('setup','Loop &amp; recording setup',[
       row(number('a','B · seconds','.001',0,86400),number('b','C · seconds','.001',0,86400),
       '<label>Snap <select data-set="snap"><option value="free">Free</option><option value="beat">Beat</option><option value="bar">Bar</option><option value="section">Section</option></select></label>'),
@@ -2256,6 +2304,7 @@ export function setupRecorder(root,api){
         case 'mix-safe':await mixSafe();break;
         case 'mix-save':await saveMix('mix');break;
         case 'mix-save-bass':await saveMix('bass');break;
+        case 'mix-save-drone':await saveMix('drone');break;
         case 'mix-save-song':await saveMix('song');break;
         case 'folder-new':await newFolder(null);break;
         case 'folder-rename':{const nm=q('[data-folder-name]').value.trim();if(!nm)throw Error('Type the new folder name first.');song.folderName=nm.slice(0,80);q('[data-folder-name]').value='';scheduleSave();renderFolders();status('Renamed this folder "'+song.folderName+'".');break;}
@@ -2355,11 +2404,12 @@ export function setupRecorder(root,api){
     song.padKey={root:k.root,scale:k.scale};scheduleSave();
   });
   // Final mix controls
-  window.addEventListener('phase-bass-volume',mixChanged);
+  window.addEventListener('phase-bass-volume',mixChanged);window.addEventListener('phase-drone-volume',mixChanged);
   root.addEventListener('input',e=>{
     const el=e.target;
     if(el.dataset.mix==='song')setSongVolume(+el.value/100);
     else if(el.dataset.mix==='bass')api.setBassVolume?.(+el.value/100);
+    else if(el.dataset.mix==='drone')api.setDroneVolume?.(+el.value/100);
     else if(el.dataset.mix==='trim'){song.mixTrim=+el.value/100;scheduleSave();mixChanged();}
     else if(el.dataset.mixPart){const r=song.regions.find(x=>x.id===el.dataset.mixPart);if(r){r.bassLevel=+el.value/100;scheduleSave();mixChanged();}}
     else if('mixSeek' in el.dataset){el.dataset.held='1';el.nextElementSibling.textContent=clock(+el.value)+' / '+clock(trackLength);}

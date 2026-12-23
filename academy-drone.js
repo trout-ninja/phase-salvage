@@ -1,4 +1,4 @@
-/* Phase Salvage Academy · Drone Lab: drone voices, a pulse shaper with ramps, and a drum memory of up to 64 s. */
+/* Phase Salvage Academy · Drum memory: up to 64 s of layered drums. The drones that used to be here are in play-extras.js and drone-engine.js. */
 (function () {
 'use strict';
 const A = window.PSA, UI = A.ui, V = A.viz, { h, btn } = UI, { clamp, mtof, noteName } = A.util;
@@ -132,8 +132,9 @@ A.drone.screen = function () {
 
   /* ---- layout ---- */
   const el = h('div', { class: 'screen drone' });
-  el.append(h('section', { class: 'hero' }, h('h1', null, 'Drone Lab'),
-    h('p', null, 'Build drones from up to four voices, make them breathe with the pulse shaper (gap, attack and decay that change over time), and record up to 64 seconds of drums to loop underneath or to trigger the pulses. Listen for the beating between voices: it is the life of a drone.')));
+  el.append(h('section', { class: 'hero' }, h('h1', null, 'Drum memory'),
+    h('p', null, 'Record up to 64 seconds of drums and loop them. Each pass adds a layer, and ↶ Undo takes one off.'),
+    h('a', { class: 'card game', href: './index.html#lab/drones' }, h('i', { class: 'gico' }, '∿'), h('b', null, 'Looking for the drones? They moved to Lab'), h('span', null, 'One drone maker now, with everything that was here and more. Your last sound is waiting there as “My old drone”.'))));
   const scope = h('canvas', { class: 'cv' }), spec = h('canvas', { class: 'cv' }), pulseCv = h('canvas', { class: 'cv' }), tl = h('canvas', { class: 'cv tall timeline' });
   disposers.push(V.add(V.scope(scope, () => an, { ms: 60 })), V.add(V.spectrum(spec, () => an, { fundamental: () => playing ? mtof(D.root) : 0 })));
   const pulsePlot = V.plot(pulseCv, (c, w, hh) => {
@@ -164,7 +165,7 @@ A.drone.screen = function () {
     if (near >= 0) DR.hits.splice(near, 1); else { DR.hits.push({ d: name, t, v: .9, pass: 0 }); hitDrum(name, ctx.currentTime); }
     save();
   });
-  el.append(h('div', { class: 'views two' }, h('figure', { class: 'view' }, scope, h('figcaption', null, 'Oscilloscope · 60 ms')), h('figure', { class: 'view' }, spec, h('figcaption', null, 'Spectrum · amber line = the root'))));
+  el.append(h('div', { class: 'views two' }, h('figure', { class: 'view' }, scope, h('figcaption', null, 'Oscilloscope · 60 ms')), h('figure', { class: 'view' }, spec, h('figcaption', null, 'Spectrum'))));
   const beatInfo = h('p', { class: 'readout' });
   const updBeat = () => {
     const on = D.voices.filter(v => v.on);
@@ -178,14 +179,11 @@ A.drone.screen = function () {
     }
     beatInfo.textContent = out2.join(' · ');
   };
-  el.append(beatInfo);
 
   // root + tuning
   const rootSel = h('select', { 'aria-label': 'Root note', on: { change: e => { D.root = +e.target.value; voices.forEach(applyVoice); updBeat(); } } }, ...Array.from({ length: 25 }, (_, i) => 26 + i).map(n => h('option', { value: n, selected: n === D.root }, noteName(n) + ' · ' + mtof(n).toFixed(1) + ' Hz')));
   const just = UI.segmented({ label: 'Tuning', options: [['eq', 'Equal (piano)'], ['just', 'Just (pure ratios)']], value: D.just ? 'just' : 'eq', onInput: v => { D.just = v === 'just'; voices.forEach(applyVoice); updBeat(); } });
   const presetRow = h('div', { class: 'row wrap' }, ...PRESETS.map(([n, sts, why]) => btn(n, () => { D.voices.forEach((v, i) => { v.on = i < sts.length; if (i < sts.length) v.st = sts[i]; v.beat = n === 'Beating unison' && i === 1 ? .7 : 0; }); voices.forEach(applyVoice); renderVoices(); updBeat(); UI.toast(why, 3500); }, 'chip')));
-  el.append(h('section', { class: 'panel' }, h('h2', null, 'Drone'), h('div', { class: 'row' }, h('label', { class: 'ctl' }, h('span', { class: 'lbl' }, 'Root'), rootSel), just), presetRow,
-    h('p', { class: 'hint' }, 'Equal tuning shades every interval slightly off the pure ratio, so equal-tempered fifths and thirds beat slowly. Just tuning locks them. Switch and listen to the beating stop.')));
   const vbox = h('div', { class: 'voices' });
   function renderVoices() {
     vbox.replaceChildren(...voices.map((x, i) => {
@@ -210,7 +208,6 @@ A.drone.screen = function () {
     }));
   }
   renderVoices(); updBeat();
-  el.append(vbox);
 
   // pulse shaper panel
   const p = D.pulse;
@@ -222,19 +219,6 @@ A.drone.screen = function () {
   const wake = () => { if (p.source === 'off' || voices.some(x => x.v.pulse && x.v.on)) return; for (const x of voices) if (x.v.on) x.v.pulse = true; voices.forEach(applyVoice); renderVoices(); UI.toast('The voices that are on now pulse. Set one back to Steady above.'); };
   const EUCLID = { k: 1, n: 1, rot: 1 };
   const pctl = (label, k, min, max, step, unit, log) => UI.slider({ label, min, max, step, unit, log, value: p[k], onInput: v => { p[k] = v; if (!EUCLID[k] || p.euclid) wake(); save(); } });
-  el.append(h('section', { class: 'panel' }, h('h2', null, 'Pulse shaper'),
-    h('p', { class: 'hint' }, 'Set a voice to "Pulsed", then shape each pulse. Gate is how much of each cycle is on, so lowering it widens the gap. A ramp slowly moves one setting over many pulses: the gap growing, attacks softening, decays stretching, or the rate speeding up.'),
-    h('figure', { class: 'view' }, pulseCv),
-    UI.segmented({ label: 'What triggers the pulses', options: [['clock', 'Clock'], ['drums:kick', 'Kick hits'], ['drums:snare', 'Snare hits'], ['drums:hat', 'Hat hits'], ['off', 'Off (steady)']], value: p.source, onInput: v => { p.source = v; if (v !== 'off') wake(); voices.forEach(applyVoice); save(); } }),
-    UI.segmented({ label: 'Rate (locked to tempo)', options: SYNCS.map(([n], i) => [i, n]), value: p.sync, onInput: v => { p.sync = +v; wake(); save(); } }),
-    pctl('Free rate (when "free")', 'hz', .1, 30, .01, 'Hz', true), pctl('Gate (on-time) · lower = bigger gap', 'gate', .02, 1, .01, '%'),
-    pctl('Attack', 'attack', .001, 2, .001, 's', true), pctl('Decay into the gap', 'decay', .005, 3, .005, 's', true), pctl('Depth', 'depth', 0, 1, .01, '%'),
-    UI.segmented({ label: 'Ramp this setting', options: [['none', 'None'], ['gate', 'Gap/gate'], ['attack', 'Attack'], ['decay', 'Decay'], ['rate', 'Rate']], value: p.ramp, onInput: v => { p.ramp = v; const r = RAMPS[v]; if (r && (p.rampTo < r[0] || p.rampTo > r[1])) p.rampTo = r[4]; renderRampTo(); save(); } }),
-    rampBox, pctl('Ramp over (pulses)', 'rampOver', 2, 128, 1, ''),
-    UI.segmented({ label: 'Ramp shape', options: [['once', 'Once'], ['loop', 'Loop (saw)'], ['bounce', 'Bounce']], value: p.rampMode, onInput: v => { p.rampMode = v; save(); } }),
-    UI.segmented({ label: 'Euclidean pattern (spread k hits over n steps)', options: [[0, 'Off'], [1, 'On']], value: p.euclid ? 1 : 0, onInput: v => { p.euclid = !!+v; wake(); save(); } }),
-    pctl('k hits', 'k', 1, 16, 1, ''), pctl('n steps', 'n', 2, 16, 1, ''), pctl('Rotate', 'rot', 0, 15, 1, ''), pctl('Chance each pulse plays', 'prob', 0, 1, .01, '%')));
-
   // drum memory panel
   const lenCtl = UI.slider({ label: 'Loop length (up to 64 s)', min: 1, max: 64, step: .01, unit: 's', value: DR.length, onInput: v => { DR.length = v; save(); } });
   const bars = UI.segmented({ label: 'Or set it in bars at the tempo', options: [[1, '1 bar'], [2, '2'], [4, '4'], [8, '8'], [12, '12'], [16, '16']], value: 0, onInput: v => { DR.length = Math.min(64, +v * (DR.meter || 4) * 60 / D.bpm); lenCtl.setValue(DR.length); save(); } });
@@ -250,7 +234,7 @@ A.drone.screen = function () {
   const renderSlots = () => slots.replaceChildren(...Array.from({ length: 6 }, (_, i) => { const sl = S.drumSlots[i]; return h('span', { class: 'slot' }, btn((sl ? '▣ ' : '□ ') + (i + 1), () => { if (!sl) return UI.toast('Empty slot. Tap Save first.'); remember(); DR.hits = JSON.parse(JSON.stringify(sl.hits)); DR.length = sl.length; D.bpm = sl.bpm; lenCtl.setValue(DR.length); save(); UI.toast('Loaded pattern ' + (i + 1)); }, 'mini'), btn('Save', () => { S.drumSlots[i] = { hits: JSON.parse(JSON.stringify(DR.hits)), length: DR.length, bpm: D.bpm }; app().save(); renderSlots(); UI.toast('Saved in slot ' + (i + 1)); }, 'mini')); }));
   renderSlots();
   el.append(h('section', { class: 'panel' }, h('h2', null, 'Drum memory'),
-    h('p', { class: 'hint' }, 'Play the pads live, or tap ● Rec and play: each pass layers on top (overdub) while the loop repeats. ↶ Undo removes the last pass. Tap the timeline to add or remove single hits. "Wash" sends the drums into the drone\'s echo and reverb so they melt into the drone.'),
+    h('p', { class: 'hint' }, 'Play the pads live, or tap ● Rec and play: each pass layers on top (overdub) while the loop repeats. ↶ Undo removes the last pass. Tap the timeline to add or remove single hits. "Wash" sends the drums into the echo and reverb.'),
     h('figure', { class: 'view' }, tl), lenCtl, meterSeg, bars,
     UI.slider({ label: 'Tempo', min: 40, max: 200, step: 1, unit: 'BPM', value: D.bpm, onInput: v => { D.bpm = v; fx.setBpm(v); save(); } }),
     UI.segmented({ label: 'Snap new hits to', options: [[0, 'Off'], [1, '1/8'], [2, '1/16'], [3, '1/16T'], [4, '1/32']], value: DR.quant, onInput: v => { DR.quant = +v; save(); } }),
@@ -262,9 +246,9 @@ A.drone.screen = function () {
   // master + record
   let recTimer = 0;
   const wavBtn = btn('● Record WAV', () => {
-    if (window.PSA_STANDALONE) return UI.toast('WAV recording works in the Phase Salvage app (Learn → Drone Lab). This preview can\'t download files.', 4000);
+    if (window.PSA_STANDALONE) return UI.toast('WAV recording works in the Phase Salvage app (Learn → Drum memory). This preview can\'t download files.', 4000);
     if (!A.recorder.rec) { A.recorder.start(600); wavBtn.textContent = '■ Stop & save WAV'; wavBtn.setAttribute('aria-pressed', 'true'); recTimer = setInterval(() => { wavBtn.textContent = '■ Stop & save WAV · ' + A.recorder.seconds().toFixed(0) + ' s'; }, 500); }
-    else { clearInterval(recTimer); const blob = A.recorder.stop(); wavBtn.textContent = '● Record WAV'; wavBtn.setAttribute('aria-pressed', 'false'); if (blob) { const a = h('a', { href: URL.createObjectURL(blob), download: 'drone-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.wav' }); document.body.append(a); a.click(); a.remove(); UI.toast('WAV saved: ready for Ardour.'); } }
+    else { clearInterval(recTimer); const blob = A.recorder.stop(); wavBtn.textContent = '● Record WAV'; wavBtn.setAttribute('aria-pressed', 'false'); if (blob) { const a = h('a', { href: URL.createObjectURL(blob), download: 'drums-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.wav' }); document.body.append(a); a.click(); a.remove(); UI.toast('WAV saved: ready for Ardour.'); } }
   }, 'btn');
   disposers.push(() => { clearInterval(recTimer); if (A.recorder.rec) A.recorder.stop(); });
   el.append(h('section', { class: 'panel' }, h('h2', null, 'Space & output'),
@@ -279,7 +263,7 @@ A.drone.screen = function () {
       { who: 'Pauline Oliveros, Stuart Dempster & Panaiotis', song: 'Deep Listening', year: 1989, what: 'Played in a cistern with a 45-second reverb: the room itself becomes the drone.' }])));
   const dockEl = h('div', { class: 'dock' });
   const fold = btn('▾ Pads', e => { const c = dockEl.classList.toggle('compact'); e.target.textContent = c ? '▸ Pads' : '▾ Pads'; }, 'btn fold');
-  dockEl.append(h('div', { class: 'row transport' }, playBtn, drumPlay, recBtn, fold), kitPads);
+  dockEl.append(h('div', { class: 'row transport' }, drumPlay, recBtn, fold), kitPads);
   el.append(h('div', { class: 'dock-wrap' }, dockEl));
   return { el, dispose() { disposers.forEach(f => { try { f(); } catch (e) { /* */ } }); playing = false; drumsOn = false; voices.forEach(x => { if (x.id) x.syn.noteOff(x.id); x.syn.dispose(); }); setTimeout(() => { fx.dispose(); [out, voiceBus, drumBus, drumDry, drumWash].forEach(A.nodes.off); }, 2500); save(); } };
 };

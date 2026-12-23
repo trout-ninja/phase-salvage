@@ -3,6 +3,9 @@
 // a pulse gate, an arpeggiator, ducking under the synth, and its own echo and reverb.
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mtof = m => 440 * 2 ** ((m - 69) / 12);
+// Pure ratios, counted from the drone's root. A piano is a little off every one of them, which makes slow beating.
+const PURE = [1, 16 / 15, 9 / 8, 6 / 5, 5 / 4, 4 / 3, 45 / 32, 3 / 2, 8 / 5, 5 / 3, 9 / 5, 15 / 8];
+export const droneFreq = (m, root, pure) => pure ? mtof(root) * 2 ** Math.floor((m - root) / 12) * PURE[((m - root) % 12 + 12) % 12] : mtof(m);
 
 export const DRONE_WAVES = {
   sine: ['Sine · pure'], triangle: ['Triangle · soft'], pulse: ['Pulse · nasal'], sawtooth: ['Saw · bright'],
@@ -62,7 +65,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   w1.connect(wCut); w2.connect(wCut); w1.connect(wA); w2.connect(wB);
   for (const f of [f1, f2]) { lCut.connect(f.detune); wCut.connect(f.detune); } lCut.connect(airF.detune);
   const plucks = keep(G(.6)); plucks.connect(duck);
-  let spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
+  let root = 40, spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
   const at = () => ctx.currentTime, to = (p, v, tc = .04) => p.setTargetAtTime(v, at(), tc);
   const waveOf = w => DRONE_WAVES[w]?.[1] ? { wave: 'custom', harmonics: DRONE_WAVES[w][1] } : { wave: w, pw: .3 };
   function addNote(f) {
@@ -75,7 +78,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   function set(d, notes, glide = 0) {
     if (dead) return; const x = clamp(d.intensity ?? .5, 0, 1) * 2 - 1, up = Math.max(0, x), first = !spec; spec = d;
     const now = at(), u = clamp(d.unison | 0, 1, 3), spread = clamp(d.width + x * .25, 0, 1), cents = (3 + 17 * spread) * (u > 1 ? 1 : 0);
-    const freq = notes.map((m, j) => mtof(m) + (j ? d.beat * j : 0));
+    const freq = notes.map((m, j) => droneFreq(m, notes[0], d.pure) + (j ? d.beat * j : 0)); root = notes[0];
     while (stack.length > freq.length) drop(stack.pop());
     const amp = .62 / Math.sqrt(Math.max(1, freq.length)) / Math.sqrt(u);
     freq.forEach((f, j) => { const fresh = !stack[j], n = stack[j] || addNote(f), on = u === 1 ? [0, 0, 1] : u === 2 ? [1, 1, 0] : [1, 1, 1];
@@ -106,7 +109,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   function steady() { const t = at(); hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
   // One arpeggio note. It opens with Brightness and Intensity like the drone does.
   function pluck(m, t, len, kind, accent) {
-    const f = mtof(kind === 'bass' ? m - 12 : m), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, 3), g = G(0), extra = [o], peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
+    const f = droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, 3), g = G(0), extra = [o], peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
     const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
     if (kind === 'glass') { const mod = O('sine', f * 3.5), mg = G(0); mg.gain.setValueAtTime(f * 5, t); mg.gain.setTargetAtTime(0, t, .09); mod.connect(mg).connect(o.frequency); extra.push(mod); }
     o.connect(lp).connect(g).connect(plucks); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .004); g.gain.setTargetAtTime(peak * .35, t + .004, .12); g.gain.setTargetAtTime(0, t + Math.max(.03, len), .05);
