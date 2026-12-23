@@ -40,7 +40,7 @@ async function store(op,key,value){
 }
 function applyEvent(engine,e,t){
   if(e.type==='on')engine.on(e.id,e.midi,{accent:e.accent,ghost:e.ghost},t);
-  if(e.type==='off')engine.off(e.id,t);
+  if(e.type==='off')engine.off(e.id,t,e.fade);
   if(e.type==='slide')engine.slide(e.id,e.midi,t);
   if(e.type==='mute')engine.mute(t);
   if(e.type==='patch')engine.setPatch(e.patch,t);
@@ -57,7 +57,7 @@ async function render(take,progress){
       chainTail+=sec;
     }return release+chainTail;
   };
-  const tail=clamp(Math.max(patchTail(take.patch),...take.events.filter(e=>e.type==='patch').map(e=>patchTail(e.patch)))+0.25,1,30);
+  const tail=clamp(Math.max(patchTail(take.patch),...take.events.map(e=>e.fade>0?patchTail({...take.patch,layers:take.patch.layers.map(l=>({...l,release:e.fade}))}):0),...take.events.filter(e=>e.type==='patch').map(e=>patchTail(e.patch)))+0.25,1,30);
   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   if(!Offline)throw Error('Offline audio rendering unavailable in this browser.');
   if(take.duration>900)throw Error('Choose a loop of 15 minutes or less for a phone render.');
@@ -716,7 +716,7 @@ export function setupRecorder(root,api){
     const from=run.passStart-run.early,open=new Map(),out=[];let begun=false;
     if(!(run.early>0))return null;
     const begin=()=>{if(begun)return;begun=true;for(const v of open.values())out.push({...v,t:0});};
-    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost'])if(e[k]!=null)v[k]=e[k];return v;};
+    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost','fade'])if(e[k]!=null)v[k]=e[k];return v;};
     for(const e of run.earlyEvents){
       if(e.time>=from){begin();out.push(tidy(e));continue;}
       if(e.type==='on')open.set(e.id,tidy(e));if(e.type==='off')open.delete(e.id);if(e.type==='mute')open.clear();
@@ -769,7 +769,7 @@ export function setupRecorder(root,api){
     }
     if(session.automationBase&&!['mute','patch'].includes(e.type))return;
     const ev={type:e.type,t:clamp((e.time??ctx.currentTime)-session.passStart,0,song.b-song.a)};
-    for(const k of ['id','midi','accent','ghost','patch'])if(e[k]!=null)ev[k]=clone(e[k]);
+    for(const k of ['id','midi','accent','ghost','fade','patch'])if(e[k]!=null)ev[k]=clone(e[k]);
     if(ev.type==='on')session.held.set(ev.id,ev);
     if(ev.type==='slide'&&session.held.has(ev.id))session.held.set(ev.id,{...session.held.get(ev.id),midi:ev.midi});
     if(ev.type==='off')session.held.delete(ev.id);if(ev.type==='mute')session.held.clear();
@@ -915,7 +915,7 @@ export function setupRecorder(root,api){
   // The capture stops at C. Only the ring-out after it has to be made, from the last few seconds of notes.
   async function withTail(t,body){
     let a=Math.max(0,t.duration-4);const on=new Map(),spans=[];
-    for(const e of t.events){if(e.type==='on')on.set(e.id,e.t);if((e.type==='off'||e.type==='mute')){for(const id of e.type==='mute'?[...on.keys()]:[e.id])if(on.has(id)){spans.push([on.get(id),e.t]);on.delete(id);}}}
+    for(const e of t.events){if(e.type==='on')on.set(e.id,e.t);if((e.type==='off'||e.type==='mute')){for(const id of e.type==='mute'?[...on.keys()]:[e.id])if(on.has(id)){spans.push([on.get(id),e.t+(e.fade||0)]);on.delete(id);}}}
     for(const s of on.values())spans.push([s,Infinity]);
     // Start before any note that is still sounding, so it rings the way it did.
     for(let n=0;n<4;n++)for(const [s,e] of spans)if(s<a&&e>a)a=Math.max(0,s-.01,t.duration-30);
@@ -1466,7 +1466,7 @@ export function setupRecorder(root,api){
   function freeEvent(e){
     const t=(e.time??ctx.currentTime)-free.origin;
     if(t<0&&t>-.15&&e.type==='on'||t>=0){if(t>=0&&!free.begun){free.begun=true;for(const h of free.held.values())free.events.push({...h,t:0});free.held.clear();}
-      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
+      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','fade','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
     if(e.type==='on')free.held.set(e.id,{type:'on',id:e.id,midi:e.midi,accent:e.accent,ghost:e.ghost});if(e.type==='off')free.held.delete(e.id);if(e.type==='mute')free.held.clear();if(e.type==='patch'&&e.patch)free.patch=clone(e.patch);
   }
   function freeSketch(t){const bar=60/free.bpm*free.meter,whole=Math.floor(t/bar),over=t-whole*bar,
@@ -1691,7 +1691,7 @@ export function setupRecorder(root,api){
     const y=k=>replayDialog.querySelector('[data-y='+k+']'),act=(k,fn)=>{const b=y(k);if(b)b.onclick=()=>{if(!replay||replay.busy)return;Promise.resolve().then(fn).catch(e=>{if(replay)replay.busy=false;status(e.message);});};};
     act('close',closeReplay);const sure=fn=>()=>{if(performance.now()<(replay.guard||0))return;return fn();};
     act('yes',sure(()=>replayApprove(t,r)));act('no',sure(()=>replayReject(t,r)));act('skip',replayNext);act('undo',replayUndo);act('all',()=>openReplay({all:true}));
-    act('next',()=>replayShow(list[n%list.length].id));act('hot',()=>{rateTake(1,t);y('hot').setAttribute('aria-pressed',String(t.rating>0));replayDialog.querySelector('.replay-take b').textContent=mark(t)+t.name;});
+    act('next',()=>{replay.guard=0;replayShow(list[n%list.length].id);});act('hot',()=>{rateTake(1,t);y('hot').setAttribute('aria-pressed',String(t.rating>0));replayDialog.querySelector('.replay-take b').textContent=mark(t)+t.name;});
     act('play',()=>{if(reviewing){replay.token++;stopAudition();y('play').textContent='▶ Play';}else replayPlay(t);});
     act('fix',()=>{const back=v=>openReplay({at:r.id});replay.token++;const keepUndo=replay;openFix(v=>{replay=keepUndo;back(v);},t);replayDialog.close();});
     replayPlay(t);
@@ -1707,7 +1707,7 @@ export function setupRecorder(root,api){
     }).catch(e=>status(e.message));
     const step=()=>{if(!alive()||!bar.isConnected)return;if(reviewing&&Number.isFinite(reviewing.start))bar.style.width=clamp((ctx.currentTime-reviewing.start)/reviewing.duration*100,0,100)+'%';requestAnimationFrame(step);};step();
   }
-  function replayNext(){replay.i++;replay.rounds=0;replay.token++;stopAudition();replayShow();}
+  function replayNext(){replay.guard=0;replay.i++;replay.rounds=0;replay.token++;stopAudition();replayShow();}
   const seen=r=>{r.seen=replayTakes(r).map(t=>t.id);};
   async function replayApprove(t,r){
     replay.token++;stopAudition();replay.busy=true;
@@ -1731,7 +1731,7 @@ export function setupRecorder(root,api){
     if(replayTakes(r).length)replayShow(after);else replayNext();
   }
   async function replayUndo(){
-    const step=replay.undo.pop();if(!step)return;
+    const step=replay.undo.pop();if(!step)return;replay.guard=0;
     replay.token++;stopAudition();replay.busy=true;
     try{if(step.swapped)await undoBounce(true);}finally{if(replay)replay.busy=false;}
     const r=song.regions.find(v=>v.id===step.part),t=getTake(step.take);
