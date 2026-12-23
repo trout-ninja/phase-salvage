@@ -153,3 +153,25 @@
 .level-note{margin:2px 0 12px;font-size:13px;line-height:1.4;color:#b9cfc2}
 .mix-level{display:flex;align-items:center;gap:10px}.mix-level input{flex:1;min-width:80px;padding:0}.mix-level output{white-space:nowrap;font:600 13px var(--mono)}
 .mix-match{min-height:38px;margin-bottom:4px}.mix-match[hidden]{display:none}
+
+/* Rating a take while it plays, over the pads. */
+.rate-bar{position:absolute;top:6px;left:50%;transform:translateX(-50%);z-index:4;display:flex;gap:6px;width:max-content;max-width:calc(100% - 12px);padding:4px;border:1px solid #5dff9f;border-radius:10px;background:#0b1a1cf2}
+.rate-bar[hidden]{display:none}
+.rate-bar button{min-height:44px;min-width:48px;padding:4px 10px;font-size:17px;white-space:nowrap}.rate-bar #fix-spot{font:600 13px var(--mono)}
+.rate-bar button[aria-pressed=true]{background:#0c6a37;box-shadow:inset 0 0 0 2px #5dff9f}
+.take-review #hear-all{margin-left:4px;border-radius:4px;color:#ffd9a0}
+/* Fix a spot, Replay, and replacing accepted bass */
+.approve-swap{margin:8px 0;padding:6px 10px;border:1px solid #6d8a7c;border-radius:6px}.approve-swap[hidden]{display:none}.approve-swap label{display:flex;align-items:center;gap:8px;min-height:40px}
+.fix-dialog,.replay-dialog{width:min(94vw,640px);max-height:94dvh;overflow:auto}
+.fix-notes{display:block;width:100%;height:92px;border:1px solid #567468;border-radius:5px;touch-action:none}
+.fix-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}.fix-row button{min-width:48px;min-height:44px}.fix-row output{font:600 14px var(--mono);min-width:9.5em;text-align:center}.fix-row select{min-height:42px}
+.replay-dialog h2 small{font-size:.7em;opacity:.8;white-space:nowrap}
+.replay-take{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;margin:4px 0}.replay-take b{font-size:1.15em}.replay-take span{opacity:.85}
+.replay-bar{height:8px;border-radius:4px;background:#0b1a1c;overflow:hidden}.replay-bar i{display:block;height:100%;width:0;background:#5dff9f}
+.replay-main{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0 8px}.replay-main button{min-height:60px;font-size:1.1em}.replay-main [data-y=no]{background:#5a2420}
+.replay-more{display:flex;flex-wrap:wrap;gap:6px}.replay-more button{min-height:44px;flex:1 1 auto;padding:4px 10px}.replay-more button[aria-pressed=true]{background:#0c6a37}
+.replay-list{margin:4px 0;padding-left:1.1em;columns:2;list-style:none}
+button.link{display:inline;min-height:0;padding:2px 4px;border:0;background:none;color:#8fd0ff;text-decoration:underline;font:inherit}
+@media (max-height:480px) and (orientation:landscape){.replay-dialog p.tape-explain,.replay-take{margin:3px 0}.replay-main{margin:6px 0}.replay-main button{min-height:50px}.fix-notes{height:74px}}
+
+@media (max-width:480px){.fix-dialog .approve-actions,.replay-dialog .approve-actions{display:grid;grid-template-columns:1fr 1fr}}

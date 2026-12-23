@@ -448,7 +448,11 @@ function reflectSetup(){
     :t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
 }
 const setupChange=(select,change)=>select.onchange=()=>{try{change(select.value);}catch(err){status(err.message);}reflectSetup();};
-setupChange(earlyChoice,v=>recorder.setEarly(v));setupChange(overlapChoice,v=>recorder.setOverlap(v));$('#skip-ahead').onclick=()=>recorder.skipAhead().catch(err=>status(err.message));
+setupChange(earlyChoice,v=>recorder.setEarly(v));setupChange(overlapChoice,v=>recorder.setOverlap(v));$('#rate-hot').onclick=()=>recorder.rateTake(1);$('#rate-not').onclick=()=>recorder.rateTake(-1);
+$('#fix-spot').onclick=()=>{try{recorder.openFix();}catch(err){status(err.message);}};
+$('#hear-all').onclick=async()=>{try{await recorder.hearAll();}catch(err){status(err.message);}};
+$('#open-replay').onclick=()=>{$('#review-dialog').close();try{recorder.openReplay();}catch(err){status(err.message);}};
+$('#skip-ahead').onclick=()=>recorder.skipAhead().catch(err=>status(err.message));
 setupChange(nextChoice,v=>recorder.setNext(v));setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
 setupChange(rollChoice,v=>recorder.setRollFrom(v));setupChange(repeatChoice,v=>recorder.setRepeatCount(v));
 modeChoice.addEventListener('phase-mode',reflectSetup);
@@ -500,9 +504,14 @@ function transportDisplay(){
   if(deck.classList.contains('locked')!==t.locked){deck.classList.toggle('locked',t.locked);if(t.locked)releaseNotes();}
   if(runUp.hidden===t.locked)runUp.hidden=!t.locked;
   if(t.locked){const text='🔒 Listening · pads open in '+Math.ceil(t.opensIn)+' s';if(runUp.firstChild.textContent!==text)runUp.firstChild.textContent=text;$('#skip-ahead').hidden=!t.canSkip;}
+  // Rate the take you are hearing, or mark a spot in it to fix.
+  const rate=$('#rate-bar');if(rate.hidden===t.rateable)rate.hidden=!t.rateable;
+  if(t.rateable)for(const [id,on] of [['#rate-hot',t.rating>0],['#rate-not',t.rating<0]])if($(id).getAttribute('aria-pressed')!==String(on))$(id).setAttribute('aria-pressed',String(on));
+  const all=$('#hear-all');if(all.getAttribute('aria-pressed')!==String(t.songPlaying)){all.setAttribute('aria-pressed',String(t.songPlaying));all.textContent=t.songPlaying?'■ Stop':'Hear all';}
   // The take box: which take of which part you are on.
-  const box=$('#take-box'),boxTone=t.tone||(t.cycle==='wait'?'wait':''),
-    boxText=(boxTone==='rec'?'● ':boxTone==='play'?'▶ ':boxTone===''?'NEXT ':'')+'TAKE '+t.takeNo+(boxTone==='wait'?' ?':'');
+  const box=$('#take-box'),boxTone=t.tone||(t.cycle==='wait'?'wait':'');
+  let boxText=(boxTone==='rec'?'● ':boxTone==='play'?'▶ ':boxTone===''?'NEXT ':'')+'TAKE '+t.takeNo+(boxTone==='wait'?' ?':'');
+  if(t.fixing)boxText=(boxTone==='rec'?'● ':'')+'✂ FIX';
   if(box.dataset.tone!==boxTone)box.dataset.tone=boxTone;
   if(box.firstChild.textContent!==boxText)box.firstChild.textContent=boxText;
   if(box.lastChild.textContent!==t.sectionName)box.lastChild.textContent=t.sectionName;
