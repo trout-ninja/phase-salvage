@@ -450,6 +450,12 @@ export function setupPlayExtras({ api, rowHost, labHost, slotsHost, takes }) {
       return box;
     }
     const upd = (fn, restart) => { fn(d); save(); if (restart && live[i]) { droneOff(i); setTimeout(() => droneOn(i), 80); } else droneRefresh(i); renderRow(); };
+    // A pulse or movement control always does something: touching one switches its section on.
+    const show = () => setTimeout(renderLab, 0);
+    const pulse = fn => { const was = d.pulse.on; upd(x => { fn(x.pulse); x.pulse.on = true; }); if (!was) lateShow(); };
+    const move = fn => { const was = d.osc.type; upd(x => { if (x.osc.type === 'none') x.osc.type = 'filter'; if (!x.osc.depth) x.osc.depth = .5; fn(x.osc); }); if (was === 'none') lateShow(); };
+    // Redraw after the finger lifts, so a slider isn't replaced in the middle of a drag.
+    let late = false; const lateShow = () => { if (late) return; late = true; const go = () => { late = false; show(); }; addEventListener('pointerup', go, { once: true }); };
     const nameIn = el('input'); nameIn.value = d.name; nameIn.maxLength = 18; nameIn.onchange = () => upd(x => x.name = nameIn.value.trim() || 'Drone');
     const voices = el('div', 'px-chips');
     const drawVoices = () => { voices.replaceChildren(el('span', 'px-label', 'Voices (semitones from the root)'), ...d.voices.map((st, j) => button((st > 0 ? '+' : '') + st + ' ✕', () => { if (d.voices.length > 1) { d.voices.splice(j, 1); upd(() => {}, true); drawVoices(); } }, 'chip')));
@@ -467,16 +473,16 @@ export function setupPlayExtras({ api, rowHost, labHost, slotsHost, takes }) {
       slider('Beat between voices (Hz)', 0, 4, .01, d.beat, v => upd(x => x.beat = v)),
       slider('Brightness · cutoff (Hz)', 80, 8000, 1, d.cutoff, v => upd(x => x.cutoff = v), v => Math.round(v)),
       slider('Resonance', .5, 14, .1, d.q, v => upd(x => x.q = v)),
-      slider('Swell in (s)', .01, 8, .01, d.swell, v => upd(x => x.swell = v)), slider('Fade out (s)', .05, 8, .01, d.release, v => upd(x => x.release = v)),
+      slider('Swell in (s) · heard when it starts', .01, 8, .01, d.swell, v => upd(x => x.swell = v)), slider('Fade out (s) · heard when it stops', .05, 8, .01, d.release, v => upd(x => x.release = v)),
       el('h4', '', 'Oscillation'),
-      choice('Moves', [['none', 'Still'], ['filter', 'Filter sweep'], ['vibrato', 'Vibrato (pitch)'], ['tremolo', 'Tremolo (volume)'], ['pan', 'Pan left-right']], d.osc.type, v => upd(x => x.osc.type = v)),
-      slider('Oscillation rate (Hz)', .02, 12, .01, d.osc.rate, v => upd(x => x.osc.rate = v)), slider('Oscillation depth', 0, 1, .01, d.osc.depth, v => upd(x => x.osc.depth = v)),
+      choice('Moves', [['none', 'Still'], ['filter', 'Filter sweep'], ['vibrato', 'Vibrato (pitch)'], ['tremolo', 'Tremolo (volume)'], ['pan', 'Pan left-right']], d.osc.type, v => { upd(x => { x.osc.type = v; if (v !== 'none' && !x.osc.depth) x.osc.depth = .5; }); show(); }),
+      slider('Oscillation rate (Hz)', .02, 12, .01, d.osc.rate, v => move(o => o.rate = v)), slider('Oscillation depth', 0, 1, .01, d.osc.depth, v => move(o => o.depth = v)),
       el('h4', '', 'Pulse'),
       toggle('Pulse in time with the song tempo', d.pulse.on, v => upd(x => x.pulse.on = v)),
-      choice('Pulse every', DIVS.map(([t, v]) => [v, t]), d.pulse.div, v => upd(x => x.pulse.div = +v)),
-      slider('Gate · lower = bigger gap', .05, 1, .01, d.pulse.gate, v => upd(x => x.pulse.gate = v)),
-      slider('Pulse attack (s)', .001, .6, .001, d.pulse.attack, v => upd(x => x.pulse.attack = v)), slider('Pulse decay (s)', .005, 1.5, .005, d.pulse.decay, v => upd(x => x.pulse.decay = v)),
-      slider('Pulse depth', 0, 1, .01, d.pulse.depth, v => upd(x => x.pulse.depth = v)),
+      choice('Pulse every', DIVS.map(([t, v]) => [v, t]), d.pulse.div, v => { pulse(q => q.div = +v); show(); }),
+      slider('Gate · lower = bigger gap', .05, 1, .01, d.pulse.gate, v => pulse(q => q.gate = v)),
+      slider('Pulse attack (s)', .001, .6, .001, d.pulse.attack, v => pulse(q => q.attack = v)), slider('Pulse decay (s)', .005, 1.5, .005, d.pulse.decay, v => pulse(q => q.decay = v)),
+      slider('Pulse depth', 0, 1, .01, d.pulse.depth, v => pulse(q => q.depth = v)),
       el('h4', '', 'Level'), slider('Volume', 0, 1, .01, d.level, v => upd(x => x.level = v)), slider('Space (reverb)', 0, 1, .01, d.space, v => upd(x => x.space = v)),
       button('Delete drone ' + (i + 1), () => { if (!confirm('Delete "' + d.name + '"?')) return; droneOff(i); drones[i] = null; save(); renderLab(); renderRow(); }, 'danger'));
     return box;
