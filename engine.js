@@ -487,10 +487,13 @@ function makePatchEngine(ctx,destination){
       if(at<=peak)return loud*clamp((at-t)/attack,0,1);
       return loud*(sustain+(1-sustain)*Math.exp(-(at-peak)/(decay/4.6)));
     }
-    function release(at,hard=false){
-      if(ended&&!hard)return;
+    let letGo=0;
+    // fade: seconds for this one ending, instead of the patch's own release. It can also stretch or cut an ending already under way.
+    function release(at,hard=false,fade=null){
+      if(ended&&!hard&&fade==null)return;
+      if(ended&&fade!=null)at=Math.max(at,Math.min(releaseAt,at+4));
       const value=valAt(at);
-      releaseAt=at;releaseValue=value;releaseTau=hard?.001:Math.max(.001,Math.min(8,n(voice.release,.1))/6.91);
+      releaseAt=at;releaseValue=value;releaseTau=hard?.001:Math.max(.001,Math.min(8,fade??n(voice.release,.1))/6.91);
       for(const param of [amp.gain,raw.gain]){
         param.cancelScheduledValues(at);
         if(at<peak && at>t) param.linearRampToValueAtTime(value,at);
@@ -499,7 +502,7 @@ function makePatchEngine(ctx,destination){
       }
       const end=at+Math.max(.012,releaseTau*8.5);
       sources.forEach(s=>stop(s,end));ended=true;
-      retire(()=>owned.forEach(disconnect),end+.02);
+      const mine=++letGo;retire(()=>{if(mine===letGo)owned.forEach(disconnect);},end+.02);
     }
     if(ghost)release(t+.065);
     return {
@@ -542,9 +545,11 @@ function makePatchEngine(ctx,destination){
     if(v.priority==='high')return a.reduce((a,b)=>a.m>b.m?a:b);
     return a[a.length-1];
   };
-  function refreshMono(l,v,t,deliberateSlide=false){
+  function refreshMono(l,v,t,deliberateSlide=false,fade=null){
     const next=select(v),prior=l.mono;
-    if(!next){prior?.voice.release(t);l.mono=null;return;}
+    if(!next){prior?.voice.release(t,false,fade);if(prior){l.out={id:prior.id,voice:prior.voice};l.ringing=fade!=null?prior.voice:null;}l.mono=null;return;}
+    // One note at a time: a new note takes over from one that is still fading.
+    if(!prior&&l.ringing){l.ringing.release(t,false,.05);l.ringing=null;}
     if(prior&&next.id===prior.id&&next.m===prior.m)return;
     const overlap=!!prior;
     // A connected pitch can carry its envelope. A ghost or a change of
@@ -571,14 +576,18 @@ function makePatchEngine(ctx,destination){
       else {l.poly.set(id,playVoice(l,v,midi,opts,t,l.last,l.poly.size>0));l.last=midi;}
     });
   }
-  function off(id,at){
+  function off(id,at,fade=null){
     if(!held.delete(id))return;
     const t=when(at);
     layers.forEach((l,i)=>{
       const v=current.layers[i];if(v.enabled===false)return;
-      if(v.mono)refreshMono(l,v,t);
-      else{l.poly.get(id)?.release(t);l.poly.delete(id);}
+      if(v.mono)refreshMono(l,v,t,false,fade);
+      else{const x=l.poly.get(id);x?.release(t,false,fade);if(x)l.out={id,voice:x};l.poly.delete(id);}
     });
+  }
+  // Let the last note that ended ring for longer.
+  function ring(id,fade,at){
+    const t=when(at);layers.forEach((l,i)=>{if(l.out?.id!==id||l.mono)return;l.out.voice.release(t,false,fade);if(current.layers[i].mono)l.ringing=l.out.voice;});
   }
   function slide(id,midi,at){
     const entry=held.get(id);if(!entry||!Number.isFinite(midi)||midi===entry.m)return;
@@ -593,7 +602,7 @@ function makePatchEngine(ctx,destination){
     });
   }
   function clearHeld(t){
-    held.clear();layers.forEach(l=>{l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(v=>v.release(t,true));l.poly.clear();l.last=null;});
+    held.clear();layers.forEach(l=>{l.ringing?.release(t,true);l.ringing=l.out=null;l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(v=>v.release(t,true));l.poly.clear();l.last=null;});
   }
   function mute(at){
     if(disposed)return;
@@ -632,7 +641,7 @@ function makePatchEngine(ctx,destination){
     [main,bus,limit,analyser,dummy,rawAnalyser,splitter,...stereoAnalysers].forEach(disconnect);
   }
   route(current,ctx.currentTime);
-  return {on,off,slide,mute,setPatch,sweep,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
+  return {on,off,ring,slide,mute,setPatch,sweep,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
 }
 
 export function tailDuration(p) {
@@ -670,7 +679,7 @@ export function makeEngine(ctx, destination=ctx.destination) {
   function retire(g,t,hard=false) {
     if(g===active||g.held.size||offline)return;
     clearTimeout(g.timer);
-    const end=t+(hard?.03:tailDuration(g.patch));
+    const end=t+(hard?.03:tailDuration(g.patch)+(g.fade||0));
     function check() {
       if(disposed||g.held.size)return;
       if(ctx.currentTime+.005>=end){discard(g);return;}
@@ -688,9 +697,9 @@ export function makeEngine(ctx, destination=ctx.destination) {
     }
     active.patch=normalPatch(p);active.engine.setPatch(p,t);
   }
-  function off(id,t=ctx.currentTime) {
+  function off(id,t=ctx.currentTime,fade=null) {
     const g=owner.get(id);if(!g)return;
-    g.engine.off(id,t);g.held.delete(id);owner.delete(id);retire(g,t);
+    if(fade!=null)g.fade=Math.max(g.fade||0,fade);g.engine.off(id,t,fade);g.held.delete(id);owner.delete(id);retire(g,t);
   }
   function on(id,m,opts,t=ctx.currentTime) {
     if(disposed)return;
@@ -698,7 +707,7 @@ export function makeEngine(ctx, destination=ctx.destination) {
     active.used=true;active.held.add(id);owner.set(id,active);active.engine.on(id,m,opts,t);
   }
   return {
-    on,off,setPatch,analyser:mixed,sweep(now=ctx.currentTime){for(const g of generations)g.engine.sweep(now);},
+    on,off,setPatch,analyser:mixed,ring(id,fade,t=ctx.currentTime){for(const g of generations){g.fade=Math.max(g.fade||0,fade);g.engine.ring(id,fade,t);}},sweep(now=ctx.currentTime){for(const g of generations)g.engine.sweep(now);},
     slide(id,m,t){owner.get(id)?.engine.slide(id,m,t);},
     mute(t=ctx.currentTime){
       if(disposed)return;owner.clear();

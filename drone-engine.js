@@ -65,6 +65,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   w1.connect(wCut); w2.connect(wCut); w1.connect(wA); w2.connect(wB);
   for (const f of [f1, f2]) { lCut.connect(f.detune); wCut.connect(f.detune); } lCut.connect(airF.detune);
   const plucks = keep(G(.6)); plucks.connect(duck);
+  let lastPluck = null, gateLen = null;   // the arp note and the pulse heard last, so the ending can let them ring
   let root = 40, spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
   const heading = new Map();   // skip what is already on its way there, so moving one control stays light
   const at = () => ctx.currentTime, to = (p, v, tc = .04) => { if (heading.get(p) === v) return; heading.set(p, v); p.setTargetAtTime(v, at(), tc); };
@@ -102,19 +103,28 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   }
   const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };
   function on() { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, spec.swell / 3.2)); }
-  function off() { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(0, t, Math.max(.006, spec.release / 4.5)); }
+  // Is there still a note to fade, or did the last one already end?
+  const speaking = () => { const t = at(); return !!lastPluck && t < lastPluck.t + lastPluck.len + .08; }, open = () => !gateLen || at() < gateLen;
+  function ring(s) {
+    const p = lastPluck; if (!p || p.rung) return; p.rung = true; const t = Math.max(at(), p.t + .006), x = t - p.t - .004, v = x < p.len ? p.peak * (.35 + .65 * Math.exp(-x / .12)) : p.peak * .35 * Math.exp(-(x - p.len) / .05);
+    p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(v, t); p.g.gain.setTargetAtTime(0, t, Math.max(.006, s / 4.5)); for (const o of p.o) { try { o.stop(t + s * 1.7 + .1); } catch { /* over */ } }
+  }
+  // from: when the ending begins. A pulse that is open stays open, so it is the fade you hear and not the gap.
+  function off(from = 0) { const t = Math.max(at(), from); if (from > at() + .001) { const g = gate.gain; hold(g, at()); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(1, t + .012); } else if (gateLen && open()) { hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .03); } if (from > at() + .001) { env.gain.setTargetAtTime(0, t, Math.max(.006, spec.release / 4.5)); return; } hold(env.gain, t); env.gain.setTargetAtTime(0, t, Math.max(.006, spec.release / 4.5)); }
   function pulse(t, len, c) {
+    gateLen = t + .008 + Math.max(len, c.attack) + c.decay * .3;
     const g = gate.gain, floor = 1 - c.depth, a = Math.min(Math.max(.002, c.attack), len); hold(g, t); g.setTargetAtTime(floor, t, .0015);
     g.setValueAtTime(floor, t + .008); g.linearRampToValueAtTime(1, t + .008 + a); g.setValueAtTime(1, t + .008 + Math.max(len, a)); g.setTargetAtTime(floor, t + .008 + Math.max(len, a), Math.max(.004, c.decay / 4));
   }
-  function steady() { const t = at(); hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
+  function steady() { const t = at(); gateLen = null; hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
   // One arpeggio note. It opens with Brightness and Intensity like the drone does.
-  function pluck(m, t, len, kind, accent) {
+  function pluck(m, t, len, kind, accent, fade = 0) {
     const f = droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, 3), g = G(0), extra = [o], peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
     const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
     if (kind === 'glass') { const mod = O('sine', f * 3.5), mg = G(0); mg.gain.setValueAtTime(f * 5, t); mg.gain.setTargetAtTime(0, t, .09); mod.connect(mg).connect(o.frequency); extra.push(mod); }
     o.connect(lp).connect(g).connect(plucks); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .004); g.gain.setTargetAtTime(peak * .35, t + .004, .12); g.gain.setTargetAtTime(0, t + Math.max(.03, len), .05);
-    for (const s of extra) { s.start(t); s.stop(t + len + .4); } o.onended = () => { o.disconnect(); lp.disconnect(); g.disconnect(); };
+    lastPluck = { g, t, len, peak, o: extra, rung: false };
+    for (const s of extra) { s.start(t); s.stop(t + len + .4); } if (fade) ring(fade); o.onended = () => { o.disconnect(); lp.disconnect(); g.disconnect(); };
   }
   // Restart the movement so its wave begins exactly at t.
   function align(t) {
@@ -124,5 +134,5 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   function dip(amount) { if (!(amount > 0)) return; const t = at(), g = duck.gain; hold(g, t); g.setTargetAtTime(1 - .92 * amount, t, .008); g.setTargetAtTime(1, t + .09, .16); }
   function dispose() { if (dead) return; dead = true; for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
-  return { set, on, off, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+  return { set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
 }

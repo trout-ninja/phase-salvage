@@ -154,7 +154,7 @@ function setPatch(next){
 }
 const api = {
   isMuted:()=>strikes.active('mute'),
-  endSinglePass:()=>{releaseNotes();engine?.mute();},
+  endSinglePass:()=>{extras?.arpCut();releaseNotes();engine?.mute();},
   audio, captureWarm:()=>captureIsWarm, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
@@ -186,7 +186,7 @@ const api = {
   setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
   songTempo:()=>recorder?.trackInfo()?.tempo ?? patch.bpm,
   view: name=>show(name),
-  livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id);else if(e.type==='slide')engine.slide(e.id,e.midi);},
+  livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id,undefined,e.fade);else if(e.type==='slide')engine.slide(e.id,e.midi);},
   subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)},
   undo:()=>stepHistory(-1), redo:()=>stepHistory(1),
   canUndo:()=>history.undo.length>0, canRedo:()=>history.redo.length>0
@@ -271,24 +271,26 @@ function startNote(id,midi){
   const play=e=>{
     if(held.get(id)!==entry)return;
     const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent};
-    e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck();
+    e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck(id,entry.midi);
   };
   if(engine && ctx.state==='running'){play(engine);return;}
   audio().then(play).catch(err=>{stopNote(id);status(err.message);});
 }
 // Arpeggio notes are real notes: they play through your voice and go into the take at their exact time.
 const arpPads=new Set();let arpSerial=0;
-function playArp(midi,at,length){
-  if(!engine||recorder?.inputLocked?.()||strikes.active('mute'))return;
+// fade: this note is the last one, and takes that long to die away.
+function playArp(midi,at,length,fade=null){
+  if(!engine||recorder?.inputLocked?.()||strikes.active('mute'))return null;
   const id='arp'+(++arpSerial),on={type:'on',id,midi,ghost:strikes.active('ghost'),accent:strikes.active('accent')},end=at+length;
-  engine.on(id,midi,on,at);engine.off(id,end);
+  engine.on(id,midi,on,at);engine.off(id,end,fade);const off={type:'off',id,...(fade!=null?{fade}:{})};
   const send=(e,time)=>setTimeout(()=>recordEvent({...e,time}),Math.max(0,(time-ctx.currentTime)*1000));
-  send(on,at);send({type:'off',id},end);extras?.noteStruck();
+  send(on,at);send(off,end);extras?.noteStruck(id,midi,at,length+(fade||0)*.4);
+  return {end,ring(s){engine?.ring(id,s);off.fade=s;}};
 }
 function stopNote(id){
   if(arpPads.has(id)){arpPads.delete(id);extras?.arpUp(id);clearPad(id);}
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
-  if(held.get(id)?.started){engine?.off(id);recordEvent({type:'off',id});}
+  if(held.get(id)?.started){engine?.off(id);recordEvent({type:'off',id});extras?.noteEnded(id);}
   held.delete(id);clearPad(id);
 }
 function moveNote(id,midi){
@@ -299,7 +301,7 @@ function moveNote(id,midi){
     startNote(id,midi);return;
   }
   entry.midi=midi;light(id,midi);
-  if(entry.started){engine.slide(id,midi);recordEvent({type:'slide',id,midi});}
+  if(entry.started){engine.slide(id,midi);recordEvent({type:'slide',id,midi});extras?.noteStruck(id,midi);}
 }
 function releaseNotes(){
   for(const id of [...new Set([...held.keys(),...chordPads.keys(),...arpPads])])stopNote(id);
@@ -309,7 +311,7 @@ function releaseInputs(){
 }
 function silence(){
   api.adjustments?.stop();
-  releaseNotes();engine?.mute();recordEvent({type:'mute'});$('#status').textContent='Muted';
+  extras?.arpCut();releaseNotes();extras?.roomClear();engine?.mute();recordEvent({type:'mute'});$('#status').textContent='Muted';
 }
 function setKey(k){
   const root=Number(k.root),scale=String(k.scale||'minor').toLowerCase();
