@@ -15,6 +15,10 @@ export function setupLibrary({ api, extras, status }) {
       load: e => { api.setPatch({ ...clone(e), voiceOrigin: 'saved' }); api.adjustments?.preview(); }, saved: e => api.setPatch({ ...api.getPatch(), name: e.name, voiceOrigin: 'saved' }) },
     drone: { tab: 'Drone', noun: 'drone', list: () => read('phase:drone-presets', []), put: v => write('phase:drone-presets', v), now: () => extras()?.currentDrone(), origin: () => extras()?.currentDrone()?.saved || '', title: () => extras()?.currentDrone()?.name || 'My drone', none: 'Make a drone first: tap ∿ Drone + Synth on Play, or open Drones in Lab.',
       load: e => extras().loadDrone({ ...clone(e), saved: e.name }), saved: e => extras().nameDrone(e.name) },
+    dset: { tab: 'Drone set', noun: 'drone set', about: 'Your drones as a group, each on its own note.', list: () => read('phase:drone-sets', []), put: v => write('phase:drone-sets', v), now: () => extras()?.currentSet(), origin: () => '', title: () => 'My drones', none: 'Make a drone first, in Lab → Background drones.',
+      load: e => extras().loadSet(clone(e)), saved: () => {} },
+    arp: { tab: 'Arp', noun: 'arp', list: () => read('phase:arp-presets', []), put: v => write('phase:arp-presets', v), now: () => extras()?.currentArp(), origin: () => extras()?.currentArp()?.name || '', title: () => extras()?.currentArp()?.name || 'My arp',
+      load: e => extras().loadArp(clone(e)), saved: e => extras().nameArp(e.name) },
     setup: { tab: 'Everything', noun: 'setup', about: 'Your synth, drones, arp, chords, beat, key and levels together.', list: () => read('phase:setups', []), put: v => write('phase:setups', v), now: () => snapshot(), origin: () => read('phase:setup-name', ''), title: () => read('phase:setup-name', '') || 'My setup',
       load: e => { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); write('phase:setup-name', e.name); }, saved: e => write('phase:setup-name', e.name) }
   };
@@ -62,10 +66,12 @@ export function setupLibrary({ api, extras, status }) {
   box.addEventListener('change', async e => {
     if (e.target.dataset.l !== 'import' || !e.target.files[0]) return;
     try { const data = JSON.parse(await e.target.files[0].text()); if (data.format !== 'phase-salvage-sounds') throw 0; let n = 0;
-      const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play };
+      const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play, dset: v => Array.isArray(v?.drones), arp: v => v && typeof v.voice === 'string' && typeof v.pattern === 'string' };
       for (const [k, K] of Object.entries(kinds)) { const list = K.list(), add = []; for (const v of Array.isArray(data[k]) ? data[k] : []) { if (!good[k](v) || typeof v.name !== 'string') continue; const twin = list.find(x => x.name === v.name); if (twin && same(k, twin, v)) continue; add.push({ ...v, name: copyName(v.name.slice(0, 60), [...list, ...add].map(x => x.name)) }); } if (add.length && K.put([...add, ...list]) !== false) n += add.length; }
       mark(n ? 'Brought back ' + n + ' saved sound' + (n > 1 ? 's' : '') + '.' : 'Everything in that file is already here.');
     } catch { mark('That is not a Phase Salvage sounds file.'); } draw();
   });
-  return { open: show, edited, drones: kinds.drone.list };
+  // Keep a copy of everything without opening the sheet. False means the phone is out of room.
+  function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
+  return { open: show, edited, stash, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }
