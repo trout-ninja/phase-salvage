@@ -8,6 +8,21 @@ export function download(blob,name) {
   a.href=url; a.download=name; document.body.append(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
+// The same file as wav(), written a slice at a time so the screen never freezes on a long song.
+export async function wavSliced(buffer,pause) {
+  const channels=buffer.numberOfChannels,n=buffer.length,size=n*channels*2;
+  if (size>450e6) throw Error('This song exceeds the phone export limit.');
+  const head=await wav({numberOfChannels:channels,sampleRate:buffer.sampleRate,length:0,getChannelData:()=>new Float32Array(0)}).arrayBuffer();
+  const bytes=new ArrayBuffer(44+size),out=new Int16Array(bytes,44),d=new DataView(bytes);
+  new Uint8Array(bytes).set(new Uint8Array(head));d.setUint32(4,36+size,true);d.setUint32(40,size,true);
+  const data=Array.from({length:channels},(_,c)=>buffer.getChannelData(c)),step=1<<17;
+  for(let from=0;from<n;from+=step){
+    const to=Math.min(n,from+step);
+    for(let c=0;c<channels;c++){const x=data[c];for(let i=from,k=from*channels+c;i<to;i++,k+=channels){const v=x[i];if(v!==0){const s=v>1?1:v<-1?-1:v;out[k]=Math.round(s*(s<0?32768:32767));}}}
+    await pause();
+  }
+  return new Blob([bytes],{type:'audio/wav'});
+}
 export function wav(buffer, offset=0, frames=buffer.length) {
   const channels=buffer.numberOfChannels, sr=buffer.sampleRate;
   const size=(offset+frames)*channels*2;

@@ -2,7 +2,7 @@ import {numberField} from './adjustment.js';
 import {makeEngine, presets} from './engine.js';
 import {revoiceTake} from './revoice.js';
 import {drawBackingWave} from './play-loop.js';
-import {clone,clamp,noteName,wav,download,demo,peaks,analyze,suggestRecipes,noteSpans,sliceEvents,sorted,songStructure} from './tape-tools.js';
+import {clone,clamp,noteName,wav,wavSliced,download,demo,peaks,analyze,suggestRecipes,noteSpans,sliceEvents,sorted,songStructure} from './tape-tools.js';
 
 const UID=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const fmt=n=>Number(n||0).toFixed(2);
@@ -1130,17 +1130,33 @@ export function setupRecorder(root,api){
       askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked,replace:!askDialog.querySelector('[data-a=swap]').hidden&&askDialog.querySelector('[value=replace]').checked});
       askDialog.querySelector('[data-a=no]').onclick=()=>done(null);
       askDialog.oncancel=e=>{e.preventDefault();done(null);};
-      askDialog.showModal();
+      askDialog.showModal();settleTaps(askDialog);
     });
   }
+  // Taps that were meant for the box before this one don't count.
+  function settleTaps(box){box.classList.add('settling');setTimeout(()=>box.classList.remove('settling'),450);}
+  // Shown while a take is being added, so nothing else can be tapped in the middle of it.
+  const busyDialog=document.createElement('dialog');busyDialog.className='approve-dialog busy-dialog';document.body.append(busyDialog);
+  busyDialog.addEventListener('cancel',e=>e.preventDefault());
+  async function whileBusy(text,work){
+    busyDialog.innerHTML='<p role="status"><i class="busy-dot"></i> '+safe(text)+'</p>';if(!busyDialog.open)busyDialog.showModal();
+    await new Promise(r=>{requestAnimationFrame(()=>setTimeout(r,0));setTimeout(r,120);});
+    try{return await work();}finally{busyDialog.close();}
+  }
+  let approving=false;
   async function approve(){
+    if(approving)return;approving=true;try{await approveNow();}finally{approving=false;}
+  }
+  async function approveNow(){
     if(session)stop();stopAudition();
     const list=approveCandidates();
     if(!list.length)throw Error('Record a take first, then approve the one you are happy with.');
     if(!ofTrack(list[0].sourceKey))throw Error('That take was recorded over another guitar track.');
     const choice=await askApprove(list,bounceName());
     if(!choice){status('Not bounced. Your takes are still in Takes.');decisionChanged();return;}
-    await bounce(choice.take,choice.extras,{replace:choice.replace});
+    const after=await whileBusy('Adding '+choice.take.name+' to the song…',()=>bounce(choice.take,choice.extras,{replace:choice.replace}));
+    // The next question can stay open as long as you like, so Accept is ready again from here.
+    approving=false;await after?.();
   }
   const softClip=v=>{const a=Math.abs(v);return a<=.9?v:Math.sign(v)*(.9+.1*Math.tanh((a-.9)/.1));};
   /* ---------- putting a take into the bass track, and taking it out again ---------- */
@@ -1192,20 +1208,27 @@ export function setupRecorder(root,api){
     const here=ensureSection(t.start,t.start+t.duration),before=clone({pick:here.pick,layers:here.layers,cutAt:here.cutAt,bounced:!!here.bounced}),layersBefore=here.bounced?layerList(here):[];
     const prior=orderedSections().filter(r=>r.bounced&&r!==here&&near(r.b,t.start)).pop(),priorCut=prior?.cutAt;
     const swap=replace&&here.bounced?await layersOf(here):null;
-    const mixed=ctx.createBuffer(ch,len,rate);
     // Keep the bass track without this take for the seconds around its end, in case the next take fades it out.
     const nextAt=t.start+t.duration,u0=Math.max(off,Math.floor((nextAt-60/song.bpm*song.meter-.1)*rate)),u1=off+frames,bare=u1>u0?ctx.createBuffer(ch,u1-u0,rate):null;
     const cut=swap?swap.cut:here.bounced?here.cutAt:undefined;
+    // Only the seconds that change are touched, and kept until the save is done. A second copy of a whole song is too much for a phone.
+    const fresh=!bassBuffer||bassBuffer.numberOfChannels!==ch||bassBuffer.length!==len,mixed=fresh?ctx.createBuffer(ch,len,rate):bassBuffer;
+    const spans=[[off,off+frames],...(swap?.parts||[]).map(x=>[x.off,x.off+x.frames])];
+    if(under)spans.push([Math.floor(under.start*rate),Math.ceil(under.end*rate)+1]);
+    const s0=Math.max(0,Math.min(...spans.map(x=>x[0]))),s1=Math.min(len,Math.max(...spans.map(x=>x[1]))),old=[];
     for(let c=0;c<ch;c++){const d=mixed.getChannelData(c);await slp(0);
-      if(bassBuffer)d.set(bassBuffer.getChannelData(Math.min(c,bassBuffer.numberOfChannels-1)).subarray(0,len));
-      if(swap)for(const old of swap.parts)addPart(d,c,old,-1,swap.cut);
+      if(fresh&&bassBuffer)d.set(bassBuffer.getChannelData(Math.min(c,bassBuffer.numberOfChannels-1)).subarray(0,len));
+      old.push(d.slice(s0,s1));
+      if(swap)for(const out of swap.parts)addPart(d,c,out,-1,swap.cut);
       if(under)fadeChannel(d,0,c,under,leadOnset(t));
       bare?.copyToChannel(d.subarray(u0,u1),c);
       addPart(d,c,part,1,cut);
       for(let f=off;f<off+frames;f++)d[f]=softClip(d[f]);}
-    const blob=wav(mixed,0,mixed.length),key=UID();
+    const key=UID();
     // Only the bass track is written. The original song is never touched.
-    await queueWrite(()=>store('put','bass:'+key,blob));song.origKey=origin;
+    try{const blob=await wavSliced(mixed,()=>slp(0));await queueWrite(()=>store('put','bass:'+key,blob));}
+    catch(error){old.forEach((x,c)=>mixed.getChannelData(c).set(x,s0));throw error;}
+    song.origKey=origin;
     const r=here;
     song.bounceHistory=[...(song.bounceHistory||[]),{sourceKey:song.sourceKey,name:song.name,section:r.id,pick:r.pick,extras:part.extras,was:before,prior:prior?{id:prior.id,cutAt:priorCut??null}:null}];
     song.lineage=[...(song.lineage||[]),song.sourceKey];song.baseName=song.baseName||trackBase();
@@ -1222,14 +1245,14 @@ export function setupRecorder(root,api){
     const a=t.start+t.duration,length=t.duration;
     if(!quiet&&a>=trackLength-.05&&flow.next==='go'){status('Created '+name+'. That was the end of the song. Set the levels and save it in Takes → Final mix.');return;}
     if(quiet)return;
-    if(flow.next!=='go'){await whatNext(t,name);return;}
+    if(flow.next!=='go')return ()=>whatNext(t,name);
     const starting=song.regions.filter(x=>near(x.a,a)&&!x.bounced).sort((x,y)=>(y.part?1:0)-(x.part?1:0));
     const next=starting[0]||ensureSection(a,Math.min(trackLength,a+length));
     await setPlayRegion(next.a,next.b);renderSections();scheduleSave();
     const rolling=recordMode()==='cycle'&&flow.after==='go';
-    await start(rolling);
+    return async()=>{await start(rolling);
     if(rolling){status('Created '+name+'. Next: '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+').');return;}
-    status('Created '+name+(part.extras?' with your drones, chords and beat':'')+'. Now looping '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+'). Tap ● Rec when you are ready.');
+    status('Created '+name+(part.extras?' with your drones, chords and beat':'')+'. Now looping '+next.name+' ('+clock(next.a)+'–'+clock(next.b)+'). Tap ● Rec when you are ready.');};
   }
   /* ---------- after a take is accepted: where next? ---------- */
   async function whatNext(t,name){
@@ -1253,7 +1276,7 @@ export function setupRecorder(root,api){
           '<div class="approve-actions"><button type="button" data-p="yes" class="tape-yes">Yes</button><button type="button" data-p="no">No</button><button type="button" data-p="else">Somewhere else…</button></div>';
         for(const b of askDialog.querySelectorAll('[data-p]'))b.onclick=()=>{askDialog.close();resolve(b.dataset.p);};
         askDialog.oncancel=e=>{e.preventDefault();askDialog.close();resolve('no');};
-        askDialog.showModal();
+        askDialog.showModal();settleTaps(askDialog);
       });
       if(answer==='no'){decisionChanged();status(name+' is in the song. ▶ Hear all plays it all.');return;}
       if(answer==='yes'){
@@ -1321,7 +1344,9 @@ export function setupRecorder(root,api){
     }
     if(last.prior){const p=song.regions.find(x=>x.id===last.prior.id);if(p){if(last.prior.cutAt!=null)p.cutAt=last.prior.cutAt;else delete p.cutAt;}}
     if(oneTrack)song.origKey=song.lineage[0]||song.sourceKey;
-    inputBuffer=bassBuffer=null;overview=[];await loadBlob();
+    // The song itself hasn't changed, so only the bass track has to be read back.
+    const back=inputBuffer&&!oneTrack&&originalKey(song)===origin?last.sourceKey===origin?{bass:null}:await store('get','bass:'+last.sourceKey).then(async v=>v?{bass:await decodeAt(v,inputBuffer.sampleRate)}:null).catch(()=>null):null;
+    if(back)bassBuffer=back.bass;else{inputBuffer=bassBuffer=null;overview=[];await loadBlob();}
     await flushSave();if(gone!==originalKey(song))await dropVersion(gone);
     await ready();refreshInputs();renderSections();renderFolders();draw();
     if(quiet)return;

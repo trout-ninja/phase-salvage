@@ -175,3 +175,8 @@ button.link{display:inline;min-height:0;padding:2px 4px;border:0;background:none
 @media (max-height:480px) and (orientation:landscape){.replay-dialog p.tape-explain,.replay-take{margin:3px 0}.replay-main{margin:6px 0}.replay-main button{min-height:50px}.fix-notes{height:74px}}
 
 @media (max-width:480px){.fix-dialog .approve-actions,.replay-dialog .approve-actions{display:grid;grid-template-columns:1fr 1fr}}
+
+.approve-dialog.settling .approve-actions{pointer-events:none}
+.busy-dialog{width:auto;max-width:88vw}.busy-dialog p{margin:6px 10px;font-weight:600}
+.busy-dot{display:inline-block;width:12px;height:12px;margin-right:6px;border-radius:50%;background:#ffb14a;vertical-align:-1px;animation:busy-dot .8s ease-in-out infinite alternate}
+@keyframes busy-dot{to{opacity:.25}}

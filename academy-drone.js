@@ -218,18 +218,21 @@ A.drone.screen = function () {
   const rampBox = h('div');
   const renderRampTo = () => { const r = RAMPS[p.ramp]; rampBox.replaceChildren(r ? UI.slider({ label: r[5], min: r[0], max: r[1], step: r[2] === '%' ? .01 : .001, unit: r[2], log: r[3], value: clamp(p.rampTo, r[0], r[1]), onInput: v => { p.rampTo = v; save(); } }) : h('p', { class: 'hint' }, 'Pick a setting to ramp: it will travel from its slider value toward a target over the number of pulses below.')); };
   renderRampTo();
-  const pctl = (label, k, min, max, step, unit, log) => UI.slider({ label, min, max, step, unit, log, value: p[k], onInput: v => { p[k] = v; save(); } });
+  // Shaping a pulse does nothing while every voice is Steady, so the first touch sets the sounding voices to Pulsed.
+  const wake = () => { if (p.source === 'off' || voices.some(x => x.v.pulse && x.v.on)) return; for (const x of voices) if (x.v.on) x.v.pulse = true; voices.forEach(applyVoice); renderVoices(); UI.toast('The voices that are on now pulse. Set one back to Steady above.'); };
+  const EUCLID = { k: 1, n: 1, rot: 1 };
+  const pctl = (label, k, min, max, step, unit, log) => UI.slider({ label, min, max, step, unit, log, value: p[k], onInput: v => { p[k] = v; if (!EUCLID[k] || p.euclid) wake(); save(); } });
   el.append(h('section', { class: 'panel' }, h('h2', null, 'Pulse shaper'),
     h('p', { class: 'hint' }, 'Set a voice to "Pulsed", then shape each pulse. Gate is how much of each cycle is on, so lowering it widens the gap. A ramp slowly moves one setting over many pulses: the gap growing, attacks softening, decays stretching, or the rate speeding up.'),
     h('figure', { class: 'view' }, pulseCv),
-    UI.segmented({ label: 'What triggers the pulses', options: [['clock', 'Clock'], ['drums:kick', 'Kick hits'], ['drums:snare', 'Snare hits'], ['drums:hat', 'Hat hits'], ['off', 'Off (steady)']], value: p.source, onInput: v => { p.source = v; voices.forEach(applyVoice); save(); } }),
-    UI.segmented({ label: 'Rate (locked to tempo)', options: SYNCS.map(([n], i) => [i, n]), value: p.sync, onInput: v => { p.sync = +v; save(); } }),
+    UI.segmented({ label: 'What triggers the pulses', options: [['clock', 'Clock'], ['drums:kick', 'Kick hits'], ['drums:snare', 'Snare hits'], ['drums:hat', 'Hat hits'], ['off', 'Off (steady)']], value: p.source, onInput: v => { p.source = v; if (v !== 'off') wake(); voices.forEach(applyVoice); save(); } }),
+    UI.segmented({ label: 'Rate (locked to tempo)', options: SYNCS.map(([n], i) => [i, n]), value: p.sync, onInput: v => { p.sync = +v; wake(); save(); } }),
     pctl('Free rate (when "free")', 'hz', .1, 30, .01, 'Hz', true), pctl('Gate (on-time) · lower = bigger gap', 'gate', .02, 1, .01, '%'),
     pctl('Attack', 'attack', .001, 2, .001, 's', true), pctl('Decay into the gap', 'decay', .005, 3, .005, 's', true), pctl('Depth', 'depth', 0, 1, .01, '%'),
     UI.segmented({ label: 'Ramp this setting', options: [['none', 'None'], ['gate', 'Gap/gate'], ['attack', 'Attack'], ['decay', 'Decay'], ['rate', 'Rate']], value: p.ramp, onInput: v => { p.ramp = v; const r = RAMPS[v]; if (r && (p.rampTo < r[0] || p.rampTo > r[1])) p.rampTo = r[4]; renderRampTo(); save(); } }),
     rampBox, pctl('Ramp over (pulses)', 'rampOver', 2, 128, 1, ''),
     UI.segmented({ label: 'Ramp shape', options: [['once', 'Once'], ['loop', 'Loop (saw)'], ['bounce', 'Bounce']], value: p.rampMode, onInput: v => { p.rampMode = v; save(); } }),
-    UI.segmented({ label: 'Euclidean pattern (spread k hits over n steps)', options: [[0, 'Off'], [1, 'On']], value: p.euclid ? 1 : 0, onInput: v => { p.euclid = !!+v; save(); } }),
+    UI.segmented({ label: 'Euclidean pattern (spread k hits over n steps)', options: [[0, 'Off'], [1, 'On']], value: p.euclid ? 1 : 0, onInput: v => { p.euclid = !!+v; wake(); save(); } }),
     pctl('k hits', 'k', 1, 16, 1, ''), pctl('n steps', 'n', 2, 16, 1, ''), pctl('Rotate', 'rot', 0, 15, 1, ''), pctl('Chance each pulse plays', 'prob', 0, 1, .01, '%')));
 
   // drum memory panel
