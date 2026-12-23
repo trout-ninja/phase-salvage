@@ -32,11 +32,12 @@
 <div class="playdeck">
 <div class="strike-bank"><button id="ghost" aria-pressed="false" title="Hold for a ghost note">Ghost</button><button id="accent" aria-pressed="false" title="Hold for an accented note">Accent</button><button id="mute" aria-pressed="false" title="Cut sounding synth notes and effects">Mute</button></div>
 <div id="pads" class="padgrid" role="group" aria-label="Three-octave chromatic note grid"></div>
+<div class="rate-bar" id="rate-bar" role="group" aria-label="Rate this take" hidden><button type="button" id="rate-hot" aria-pressed="false" aria-label="Good take">🔥</button><button type="button" id="rate-not" aria-pressed="false" aria-label="Not this take">👎</button><button type="button" id="fix-spot">✂ Fix this spot</button></div>
 <div class="run-up" id="run-up" hidden><span></span><button type="button" id="skip-ahead">Skip ahead ⏭</button></div>
 </div>
 <div class="performance-bar">
 <label class="bar-field"><span>Voice</span><select id="voice" aria-label="Playable preset"></select></label>
-<div class="take-review"><button id="hear-take" type="button" disabled>Hear take</button><button id="take-options" type="button" aria-label="Take playback options" title="Take playback options" aria-haspopup="dialog">▾</button></div>
+<div class="take-review"><button id="hear-take" type="button" disabled>Hear take</button><button id="take-options" type="button" aria-label="Take playback options" title="Take playback options" aria-haspopup="dialog">▾</button><button id="hear-all" type="button" title="Play the whole song with your takes" aria-pressed="false">Hear all</button></div>
 <button id="keys" aria-haspopup="dialog" title="Choose, save and edit keys">E minor</button>
 <label class="range-shortcut"><span>Range</span><select id="range-bank" aria-label="Pad range"></select><small id="range-readout"></small></label>
 <div class="favorites" id="favorites" role="group" aria-label="Saved key shortcuts"></div>
@@ -53,7 +54,7 @@
 <dialog id="review-dialog" aria-labelledby="review-title"><div class="dialog-title"><h2 id="review-title">Take playback</h2><button data-close aria-label="Close take playback">×</button></div>
 <label>Take <select id="review-take"><option value="">Latest performance</option></select></label>
 <div class="dialog-fields"><label>Listen <select id="review-mix"><option value="guitar">With guitar</option><option value="solo">Bass solo</option></select></label><label><input id="review-repeat" type="checkbox"> Repeat phrase</label></div>
-<button id="review-hear" type="button">Hear take</button> <button id="review-save" type="button">Keep selected</button> <button id="review-undo" type="button" disabled>↶ Undo take change</button></dialog>
+<button id="review-hear" type="button">Hear take</button> <button id="review-save" type="button">Keep selected</button> <button id="review-undo" type="button" disabled>↶ Undo take change</button> <button id="open-replay" type="button">Replay all my takes</button></dialog>
 <dialog id="transport-setup-dialog" aria-labelledby="transport-setup-title"><div class="dialog-title"><h2 id="transport-setup-title">Recording setup</h2></div>
 <div class="recording-fields"><label class="count-choice record-choice"><span>Take mode</span><select id="record-mode" aria-label="Recording mode"><option value="loop" selected>Loop</option><option value="cycle">Cycle: red / green</option><option value="review">One take</option></select></label><label class="count-choice"><span>Count-in</span><select id="count-choice" aria-label="Count-in"><option value="off">Off</option><option value="record" selected>Record</option><option value="both">Play + Rec</option></select></label>
 <label class="count-choice" data-for="cycle"><span>After playback</span><select id="after-choice"><option value="wait">Wait for me</option><option value="go">Keep going</option></select></label>
