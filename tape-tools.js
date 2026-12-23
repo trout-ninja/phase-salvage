@@ -9,8 +9,8 @@ export function download(blob,name) {
   setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 // The same file as wav(), written a slice at a time so the screen never freezes on a long song.
-export async function wavSliced(buffer,pause) {
-  const channels=buffer.numberOfChannels,n=buffer.length,size=n*channels*2;
+export async function wavSliced(buffer,pause,frames=buffer.length) {
+  const channels=buffer.numberOfChannels,n=Math.min(buffer.length,frames),size=n*channels*2;
   if (size>450e6) throw Error('This song exceeds the phone export limit.');
   const head=await wav({numberOfChannels:channels,sampleRate:buffer.sampleRate,length:0,getChannelData:()=>new Float32Array(0)}).arrayBuffer();
   const bytes=new ArrayBuffer(44+size),out=new Int16Array(bytes,44),d=new DataView(bytes);

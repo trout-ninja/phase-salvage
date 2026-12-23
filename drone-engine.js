@@ -59,7 +59,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   verb.normalize = false; level.connect(verbSend).connect(low).connect(verb).connect(dest);
   level.connect(echoSend).connect(echo).connect(tone).connect(back).connect(echo); tone.connect(dest); tone.connect(verbSend);
   // Movement: one chosen oscillation, plus two slow drifts that never line up.
-  const lfo = O('sine', .1), w1 = O('sine', .071), w2 = O('sine', .113); sources.push(lfo, w1, w2);
+  let lfo = O('sine', .1); const w1 = O('sine', .071), w2 = O('sine', .113); sources.push(lfo, w1, w2);
   const lCut = keep(G(0)), lPitch = keep(G(0)), lAmp = keep(G(0)), lPan = keep(G(0)), wCut = keep(G(0)), wA = keep(G(0)), wB = keep(G(0));
   lfo.connect(lCut); lfo.connect(lPitch); lfo.connect(lAmp).connect(trem.gain); lfo.connect(lPan).connect(pan.pan);
   w1.connect(wCut); w2.connect(wCut); w1.connect(wA); w2.connect(wB);
@@ -115,8 +115,13 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     o.connect(lp).connect(g).connect(plucks); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .004); g.gain.setTargetAtTime(peak * .35, t + .004, .12); g.gain.setTargetAtTime(0, t + Math.max(.03, len), .05);
     for (const s of extra) { s.start(t); s.stop(t + len + .4); } o.onended = () => { o.disconnect(); lp.disconnect(); g.disconnect(); };
   }
+  // Restart the movement so its wave begins exactly at t.
+  function align(t) {
+    const next = O('sine', Math.max(.01, spec?.osc.rate || .1)), old = lfo; for (const g of [lCut, lPitch, lAmp, lPan]) next.connect(g);
+    next.start(Math.max(t, at())); try { old.stop(Math.max(t, at())); } catch { /* stopped */ } old.onended = () => old.disconnect(); sources[sources.indexOf(old)] = next; lfo = next;
+  }
   function dip(amount) { if (!(amount > 0)) return; const t = at(), g = duck.gain; hold(g, t); g.setTargetAtTime(1 - .92 * amount, t, .008); g.setTargetAtTime(1, t + .09, .16); }
   function dispose() { if (dead) return; dead = true; for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
-  return { set, on, off, pulse, steady, pluck, dip, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+  return { set, on, off, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
 }

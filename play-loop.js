@@ -328,6 +328,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     if (returnFocus) trigger.focus();
   }
   trigger.onclick = async () => {
+    if (info().free) return;   // nothing to edit until the run is cut up
     if (panel.open) return;
     errorMessage = ''; source = null;
     host.classList.add('loop-editing'); panel.show();
@@ -546,8 +547,21 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     }
     drawDetail();
   });
+  // Free play starts on a blank strip: bar lines, and your notes as you play them.
+  function drawFree(canvas, t) {
+    if (!canvas.clientWidth) return; const ratio = Math.min(3, globalThis.devicePixelRatio || 1), w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
+    if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h; const c = canvas.getContext('2d'); if (!c) return;
+    const bar = 60 / t.bpm * t.meter, span = bar * 4, from = Math.max(0, Math.floor(t.free.t / bar) - 3) * bar, x = v => (v - from) / span * w;
+    c.fillStyle = '#0b1a1c'; c.fillRect(0, 0, w, h);
+    for (let i = 0; i <= 4 * t.meter; i++) { const strong = i % t.meter === 0; c.fillStyle = strong ? '#3d6a64' : '#1b3230'; c.fillRect(Math.round(i / (4 * t.meter) * w), 0, strong ? ratio : ratio * .75, h); }
+    const on = new Map(), ev = recorder.freeEvents(); let first = ev.length; while (first > 0 && ev[first - 1].t > from - 8) first--;
+    const block = (e, end) => { const y = h * .82 - ((e.midi - 28) / 40) * h * .5; c.fillStyle = '#8df0c0'; c.fillRect(x(e.t), Math.max(ratio * 14, y), Math.max(2 * ratio, x(end) - x(e.t)), 3 * ratio); };
+    for (const e of ev.slice(first)) { if (e.type === 'on') { if (on.has(e.id)) block(on.get(e.id), e.t); on.set(e.id, e); } else if (e.type === 'off' && on.has(e.id)) { block(on.get(e.id), e.t); on.delete(e.id); } }
+    for (const e of on.values()) block(e, t.free.t); if (t.free.t >= 0) { c.fillStyle = '#ff6b5e'; c.fillRect(x(t.free.t), 0, 2 * ratio, h); }
+  }
   return {drawOverview(t) {
-    if (!panel.open) drawBackingWave(overview, recorder.getWaveBuffer(), {...t, start:0, end:t.duration, playhead:head(t)});
+    if (t.free) drawFree(overview, t);
+    else if (!panel.open) drawBackingWave(overview, recorder.getWaveBuffer(), {...t, start:0, end:t.duration, playhead:head(t)});
     else drawDetail(t);
   }};
 }

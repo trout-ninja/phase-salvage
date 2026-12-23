@@ -1,3 +1,4 @@
+import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
 import { setupExpression } from './expression.js';
@@ -111,9 +112,12 @@ async function audio(){
     if(ctx.state!=='running'){await Promise.race([Promise.resolve(ctx.suspend?.()).then(()=>ctx.resume()).catch(()=>{}),wait(900)]);}
     if(ctx.state!=='running')throw Error('Your phone has paused the sound. Tap again to wake it. If it stays quiet, close and reopen the app.');
   }
+  warmCapture();
   return engine;
 }
 // Ready before the first take, so its opening isn't missed.
+let captureIsWarm=false;
+function warmCapture(){if(ctx&&engine&&!captureJob){captureJob=import('./capture.js').then(m=>m.createCapture(ctx,engine.analyser)).catch(()=>null);void captureJob.finally(()=>{captureIsWarm=true;});}}
 function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);}
 function recordEvent(e){if(ctx) recorder?.event({time:ctx.currentTime,...e});}
 // Undo history for sound changes. A slider drag or expression sweep counts as one step:
@@ -151,7 +155,7 @@ function setPatch(next){
 const api = {
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{releaseNotes();engine?.mute();},
-  audio, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
+  audio, captureWarm:()=>captureIsWarm, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   getKey:()=>({...selection}),
@@ -159,7 +163,7 @@ const api = {
     api.adjustments.stop();
     await Promise.all([(async()=>{try {
       const live=await audio();
-      if(!captureJob)captureJob=import('./capture.js').then(m=>m.createCapture(ctx,live.analyser)).catch(()=>null);
+      warmCapture();
       captureService=await captureJob;await captureService?.start();
     } catch {captureService=null;}})(),(async()=>{try {
       warmExtras();
@@ -180,7 +184,7 @@ const api = {
     shift=0;$('#transpose').checked=transpose;padRange.restore(s);setKey(s.key);
   },
   setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
-  songTempo:()=>recorder?.trackInfo()?.bpm ?? patch.bpm,
+  songTempo:()=>recorder?.trackInfo()?.tempo ?? patch.bpm,
   view: name=>show(name),
   livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id);else if(e.type==='slide')engine.slide(e.id,e.midi);},
   subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)},
@@ -484,6 +488,14 @@ extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.la
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
+// Tempo and time signature, within reach of Play.
+const meterRow=document.createElement('div');meterRow.className='recording-fields meter-row';
+meterRow.innerHTML='<label class="count-choice"><span>Tempo (BPM)</span><input id="song-tempo" type="number" inputmode="decimal" min="30" max="300" step="any"></label><label class="count-choice"><span>Time signature</span><select id="song-signature">'+signatureOptions('4/4')+'</select></label>';
+$('#transport-setup-dialog .recording-fields').before(meterRow);
+const showMeter=()=>{const t=recorder.trackInfo();$('#song-tempo').value=+Number(t.tempo).toFixed(2);const s=$('#song-signature');if(![...s.options].some(o=>o.value===t.signature))s.add(new Option(t.signature));s.value=t.signature;};
+$('#transport-settings').addEventListener('click',showMeter);
+$('#song-tempo').onchange=e=>{try{recorder.setTempo(+e.target.value);}catch(err){status(err.message);}showMeter();};
+$('#song-signature').onchange=e=>{try{recorder.setSignature(e.target.value);}catch(err){status(err.message);}showMeter();};
 const countChoice=$('#count-choice'),modeChoice=$('#record-mode'),modeReadout=$('#transport-mode-readout');
 $('#transport-settings').onclick=()=>{reflectSetup();$('#transport-setup-dialog').showModal();};
 countChoice.onchange=()=>recorder.setCountMode(countChoice.value);
@@ -549,7 +561,7 @@ function transportDisplay(){
   takePlayback.refresh();
   const modeLabel=t.recordMode==='cycle'?'Cycle ▾':t.recordMode==='review'?'One take ▾':'Loop ▾';
   if(modeReadout.textContent!==modeLabel)modeReadout.textContent=modeLabel;
-  const trackLabel=$('#track-name'),name=t.name||'Practice loop';
+  const trackLabel=$('#track-name'),name=t.free?'New song':(t.name||'Practice loop').replace(/\.(wav|mp3|m4a|aac|flac|ogg|aiff?)$/i,'');
   if(trackLabel.textContent!==name)trackLabel.textContent=name;
   // Listening before a take: the pads are locked, and say when they open.
   const deck=document.querySelector('.playdeck'),runUp=$('#run-up');
@@ -583,7 +595,7 @@ function transportDisplay(){
   if(playButton.textContent!==glyph)playButton.textContent=glyph;
   playLoop.drawOverview(t);
   if(countChoice.value!==t.countMode)countChoice.value=t.countMode;
-  const loopLength=$('#scope-time'),lengthLabel=t.recording&&t.passNumber?((t.keeping?'★ ':'')+Math.round((t.progress||0)*100)+'%'):t.b?('B–C  '+(t.b-t.a).toFixed(1)+' s'):'B–C';
+  const loopLength=$('#scope-time'),lengthLabel=t.recording&&t.passNumber&&!t.free?((t.keeping?'★ ':'')+Math.round((t.progress||0)*100)+'%'):t.free?t.signature:t.b?('B–C  '+(t.b-t.a).toFixed(1)+' s'):'B–C';
   if(loopLength.textContent!==lengthLabel)loopLength.textContent=lengthLabel;
 }
 transportDisplay();setInterval(transportDisplay,120);
