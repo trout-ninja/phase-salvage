@@ -95,8 +95,10 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     let audio;
     try { audio = ctx.createBuffer(2, count, rate); } catch { return null; }
     const left = audio.getChannelData(0), right = audio.getChannelData(1);
-    let out = 0;
+    let out = 0, rest = 0;
     for (const block of chunks) {
+      // A long take is copied in pieces so the screen keeps moving.
+      if ((rest += block.count) > rate * 12) { rest = 0; await new Promise(r => setTimeout(r, 0)); }
       if (block.frame > first + out) out = block.frame - first;
       let pos = Math.max(0, first + out - block.frame);
       const stopAt = Math.min(block.count, last - block.frame);

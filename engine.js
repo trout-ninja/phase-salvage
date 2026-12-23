@@ -369,11 +369,13 @@ function glideFreq(param,from,to,t,duration,curve){
 
 function makePatchEngine(ctx,destination){
   let patch=normalPatch(defaultPatch()),disposed=false,serial=0;
-  const offline=typeof ctx.startRendering==='function',garbage=new Set(),timers=new Set();
+  const offline=typeof ctx.startRendering==='function',garbage=new Set(),timers=new Set(),due=new Map();
+  // A render has no clock to clean up by, so it calls this as it goes.
+  const sweep=now=>{for(const [fn,t] of due)if(t<=now){due.delete(fn);garbage.delete(fn);fn();}};
   const when=v=>Math.max(ctx.currentTime,n(v,ctx.currentTime));
   const retire=(fn,t)=>{
     if(disposed){fn();return;}
-    if(offline){garbage.add(fn);return;}
+    if(offline){garbage.add(fn);due.set(fn,t);return;}
     const token=setTimeout(()=>{timers.delete(token);if(ctx.currentTime+.002<t&&!disposed){retire(fn,t);return;}garbage.delete(fn);fn();},
       Math.max(20,(t-ctx.currentTime)*1000+10));
     timers.add(token);garbage.add(fn);
@@ -630,7 +632,7 @@ function makePatchEngine(ctx,destination){
     [main,bus,limit,analyser,dummy,rawAnalyser,splitter,...stereoAnalysers].forEach(disconnect);
   }
   route(current,ctx.currentTime);
-  return {on,off,slide,mute,setPatch,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
+  return {on,off,slide,mute,setPatch,sweep,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
 }
 
 export function tailDuration(p) {
@@ -696,7 +698,7 @@ export function makeEngine(ctx, destination=ctx.destination) {
     active.used=true;active.held.add(id);owner.set(id,active);active.engine.on(id,m,opts,t);
   }
   return {
-    on,off,setPatch,analyser:mixed,
+    on,off,setPatch,analyser:mixed,sweep(now=ctx.currentTime){for(const g of generations)g.engine.sweep(now);},
     slide(id,m,t){owner.get(id)?.engine.slide(id,m,t);},
     mute(t=ctx.currentTime){
       if(disposed)return;owner.clear();
