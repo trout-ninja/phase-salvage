@@ -279,9 +279,11 @@ function startNote(id,midi){
 // Arpeggio notes are real notes: they play through your voice and go into the take at their exact time.
 const arpPads=new Set();let arpSerial=0;
 // fade: this note is the last one, and takes that long to die away.
-function playArp(midi,at,length,fade=null){
+// own: the arp's own voice, when it isn't the synth's. Those notes are captured as sound beside the drones, not as notes in the take.
+function playArp(midi,at,length,fade=null,own=null){
   if(!engine||recorder?.inputLocked?.()||strikes.active('mute'))return null;
   const id='arp'+(++arpSerial),on={type:'on',id,midi,ghost:strikes.active('ghost'),accent:strikes.active('accent')},end=at+length;
+  if(own){own.on(id,midi,on,at);own.off(id,end,fade);extras?.noteStruck(id,midi,at,length+(fade||0)*.4);return {end,ring(s){own.ring(id,s);}};}
   engine.on(id,midi,on,at);engine.off(id,end,fade);const off={type:'off',id,...(fade!=null?{fade}:{})};
   const send=(e,time)=>setTimeout(()=>recordEvent({...e,time}),Math.max(0,(time-ctx.currentTime)*1000));
   send(on,at);send(off,end);extras?.noteStruck(id,midi,at,length+(fade||0)*.4);

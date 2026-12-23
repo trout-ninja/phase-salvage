@@ -40,7 +40,7 @@ export function setPath(o, path, v) { const k = path.split('.'), last = k.pop();
 export function cleanMoves(raw, controls) {
   const lanes = [], seen = new Set();
   for (const l of Array.isArray(raw?.lanes) ? raw.lanes : []) {
-    const who = l?.who === 'arp' ? 'arp' : [0, 1, 2].includes(l?.who) ? l.who : null, c = who === null ? null : Object.hasOwn(controls(who), l.key) ? controls(who)[l.key] : null, id = who + ':' + l?.key;
+    const who = l?.who === 'arp' ? 'arp' : [0, 1, 2, 3].includes(l?.who) ? l.who : null, c = who === null ? null : Object.hasOwn(controls(who), l.key) ? controls(who)[l.key] : null, id = who + ':' + l?.key;
     if (!c || seen.has(id) || !Array.isArray(l.pts)) continue; seen.add(id);
     const good = v => c.step ? c.options ? c.options.some(o => String(o[0]) === String(v)) : Number.isFinite(v) && v >= -24 && v <= 96 : Number.isFinite(v);
     lanes.push({ who, key: l.key, pts: l.pts.filter(p => p && Number.isFinite(p.t) && good(p.v)).slice(0, 4000).map(p => ({ t: p.t, v: c.step ? p.v : clamp(p.v, c.lo, c.hi), ...(p.h ? { h: 1 } : {}) })).sort((a, b) => a.t - b.t) });
