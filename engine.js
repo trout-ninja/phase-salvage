@@ -1,5 +1,6 @@
 // Phase Salvage · stereo Web Audio instrument. Times in seconds; tuning in MIDI notes.
 import { WAVES } from './waves.js';
+import { isTexture, textureFor, warmTexture, lapFor, PULSES, HOPS } from './textures.js';
 const baseVoice = {
   name: 'Initial Voice', enabled: true, solo: false, level: .75, offset: 0,
   waveform: 'triangle', attack: .005, decay: .15, sustain: .76, release: .08,
@@ -19,7 +20,6 @@ const pads = 'Pads & strings';
 const studies = 'Artist studies';
 const rhythm = 'Moving & rhythmic';
 const hits = 'Drums & effects';
-export const voiceFamilies = [electricBass, synthBass, keys, plucks, leads, pads, rhythm, hits, studies];
 
 // Preserve the first six indexes for previous Play selections and lessons.
 const factoryVoices = [
@@ -179,14 +179,85 @@ const factoryVoices = [
   {family:hits, name:'Tom', level:0.74, waveform:'triangle', offset:12, attack:.001, decay:.42, sustain:0, release:.16, cutoff:2400, pitchEnv:8, pitchTime:.14, noise:.22, mono:false},
   {family:hits, name:'Pipe Clang', level:0.9, trim:1.89, waveform:'metal', offset:12, attack:.001, decay:.5, sustain:0, release:.4, cutoff:11000, fm:1.9, fmRatio:1.41, fmHold:.5, filterDecay:.2, mono:false,
     pedals:[{type:'reverb', id:'clang-room', enabled:true, room:0, decay:1.4, predelay:.004, mix:.35}]},
-  {family:hits, name:'Laser', level:0.9, trim:1.75, waveform:'pulse25', offset:12, attack:.001, decay:.32, sustain:0, release:.08, cutoff:9000, pitchEnv:44, pitchTime:.2, mono:false}
+  {family:hits, name:'Laser', level:0.9, trim:1.75, waveform:'pulse25', offset:12, attack:.001, decay:.32, sustain:0, release:.08, cutoff:9000, pitchEnv:44, pitchTime:.2, mono:false},
+  // v0.26: strings, textures, morphs, dirt, sync, mouths and sounds that keep their own time.
+  // Teeth
+  {name:'Chainsaw', level:0.519, tag:'teeth', waveform:'sawtooth', unison:7, detune:26, spread:.8, dirt:.62, cutoff:2600, slope:24, resonance:1.4, envAmount:1.1, filterDecay:.25, attack:.002, decay:.3, sustain:.85, release:.08, subMix:.35, legato:false},
+  {name:'Iron Jaw', level:0.432, tag:'teeth', waveform:'sync', waveB:'sync5', morph:1, morphTime:.18, dirt:.7, cutoff:1500, slope:24, resonance:3.2, envAmount:1.6, filterDecay:.16, attack:.001, decay:.26, sustain:.6, release:.05, subMix:.5, legato:false},
+  {name:'Bulldozer', level:0.462, tag:'teeth', waveform:'pulse25', dirt:.85, cutoff:420, slope:24, resonance:2.4, envAmount:1.8, filterDecay:.3, attack:.003, decay:.4, sustain:.9, release:.09, subMix:.75, subWaveform:'square', unison:3, detune:14, spread:.2, glideMode:'legato', glide:.07},
+  {name:'Sync Shredder', level:0.221, tag:'teeth', waveform:'sync5', waveB:'sync', morph:1, morphTime:.5, offset:12, dirt:.45, cutoff:5200, resonance:1.6, envAmount:.8, filterDecay:.4, attack:.002, decay:.3, sustain:.9, release:.12, vibrato:14, vibratoRate:5.6, glideMode:'legato', glide:.05,
+    pedals:[{type:'delay', id:'shred-echo', enabled:true, time:.35, sync:.75, feedback:.28, mix:.2, mode:0}]},
+  {name:'Snarling Dog', level:0.372, tag:'teeth', waveform:'sawtooth', snarl:.75, dirt:.5, cutoff:520, slope:24, resonance:4.5, wobble:1.8, wobbleSync:1, attack:.004, decay:.3, sustain:.95, release:.07, subMix:.4, glideMode:'legato', glide:.06},
+  {name:'Barbed Wire', level:0.339, tag:'teeth', waveform:'steel', dirt:.8, cutoff:4200, resonance:1.1, envAmount:.8, filterDecay:.3, attack:.001, decay:2.4, sustain:.3, release:.09, mono:false},
+  {name:'Acid Fang', level:0.473, tag:'teeth', waveform:'sawtooth', dirt:.55, cutoff:260, slope:24, resonance:9, envAmount:3.4, filterDecay:.2, attack:.001, decay:.25, sustain:.45, release:.06, glideMode:'legato', glide:.09},
+  {name:'Buzz Bomb', level:0.432, tag:'teeth', waveform:'pulse12', pwm:.9, pwmRate:.35, pw:.4, unison:7, detune:34, spread:.9, dirt:.35, cutoff:3000, resonance:1.2, attack:.008, decay:.4, sustain:.9, release:.2, subMix:.5, subWaveform:'square', pitchEnv:-5, pitchTime:.09, glideMode:'legato', glide:.1},
+  {name:'Rust Hammer', level:0.75, tag:'teeth', waveform:'metal', dirt:.75, cutoff:1900, slope:24, resonance:1.8, envAmount:2, filterDecay:.08, attack:.001, decay:.32, sustain:.15, release:.07, subMix:.7, pitchEnv:7, pitchTime:.025, legato:false},
+  {name:'Devil’s Fifth', level:0.394, tag:'teeth', waveform:'fifths', unison:7, detune:18, spread:.6, offset:12, dirt:.6, cutoff:2400, resonance:1.5, envAmount:1.2, filterDecay:.3, attack:.002, decay:.4, sustain:.8, release:.12, legato:false},
+  // Real strings
+  {name:'Finger Bass', level:0.531, waveform:'bassgtr', cutoff:2200, resonance:.8, attack:.002, decay:3.6, sustain:.5, release:.09, legato:false},
+  {name:'Real Upright', level:0.631, waveform:'upright', cutoff:3000, attack:.003, decay:2.6, sustain:.4, release:.12, legato:false},
+  {name:'Nylon Guitar', level:0.363, tag:'light', waveform:'nylon', offset:12, cutoff:6500, attack:.001, decay:3, sustain:.5, release:.25, mono:false},
+  {name:'Steel String', level:0.331, tag:'light', waveform:'steel', offset:12, cutoff:7500, attack:.001, decay:4, sustain:.5, release:.3, mono:false},
+  {name:'Twelve String', level:0.589, tag:'light', waveform:'twelve', offset:12, cutoff:8500, unison:2, detune:5, spread:.7, attack:.001, decay:4, sustain:.5, release:.35, mono:false,
+    pedals:[{type:'chorus', id:'twelve-shimmer', enabled:true, rate:.5, depth:.35, mix:.25}]},
+  {name:'Harpsichord', level:0.347, waveform:'harpsi', offset:12, cutoff:11000, attack:.001, decay:3, sustain:.4, release:.06, mono:false},
+  {name:'Banjo', level:0.32, waveform:'banjo', offset:12, cutoff:8000, attack:.001, decay:1, sustain:.4, release:.08, mono:false},
+  {name:'Real Sitar', level:0.653, waveform:'buzz', offset:12, cutoff:6500, attack:.001, decay:4, sustain:.6, release:.4, vibrato:6, vibratoRate:4.6, glideMode:'legato', glide:.09},
+  // Light
+  {name:'Paper Kite', level:0.295, tag:'light', waveform:'breath', offset:24, attack:.12, decay:.4, sustain:.85, release:.5, cutoff:7000, vibrato:7, vibratoRate:4.4, mono:false},
+  {name:'Morning Choir', level:0.507, tag:'light', waveform:'choir', offset:12, attack:.45, decay:.5, sustain:.95, release:1.3, cutoff:6000, spread:.6, mono:false,
+    pedals:[{type:'reverb', id:'morning-hall', enabled:true, room:1, decay:3.2, predelay:.03, mix:.35}]},
+  {name:'Humming', level:0.442, tag:'light', waveform:'hum', offset:12, attack:.16, decay:.4, sustain:.9, release:.5, cutoff:2600, vibrato:5, vibratoRate:4.8, mono:false},
+  {name:'Silk Strings', level:0.501, tag:'light', waveform:'bowed', offset:12, attack:.32, decay:.5, sustain:.95, release:.8, cutoff:5200, vibrato:5, vibratoRate:5.2, mono:false,
+    pedals:[{type:'reverb', id:'silk-room', enabled:true, room:1, decay:1.9, predelay:.02, mix:.24}]},
+  {name:'Dust Motes', level:0.422, tag:'light', waveform:'grains', offset:12, attack:.2, decay:.5, sustain:.95, release:1.4, cutoff:7000, mono:false,
+    pedals:[{type:'reverb', id:'dust-hall', enabled:true, room:1, decay:3.4, predelay:.03, mix:.35}]},
+  {name:'Snow on Glass', level:.2, tag:'light', waveform:'sparks', offset:24, attack:.05, decay:.6, sustain:.8, release:1.6, cutoff:420, filterType:'highpass', mono:false,
+    pedals:[{type:'delay', id:'snow-echo', enabled:true, time:.4, sync:.75, feedback:.45, mix:.35, mode:0}]},
+  // Morphs and mouths
+  {name:'Strum to Choir', level:0.468, tag:'light', waveform:'steel', waveB:'choir', morph:.9, morphTime:1.3, offset:12, attack:.002, decay:1, sustain:.8, release:1, cutoff:6500, mono:false,
+    pedals:[{type:'reverb', id:'strum-hall', enabled:true, room:1, decay:2.4, predelay:.02, mix:.28}]},
+  {name:'Rust Bloom', level:0.813, waveform:'rust', waveB:'bowed', morph:1, morphSync:8, attack:.6, decay:.6, sustain:.95, release:1.8, cutoff:2600, mono:false,
+    pedals:[{type:'reverb', id:'rust-hall', enabled:true, room:1, decay:3.6, predelay:.03, mix:.35}]},
+  {name:'Wow Bass', level:0.933, waveform:'sawtooth', talk:.95, vowelA:'oo', vowelB:'ah', talkTime:.22, cutoff:5000, attack:.003, decay:.4, sustain:.85, release:.08, subMix:.35, dirt:.25, glideMode:'legato', glide:.06},
+  {name:'Robot Yawn', level:0.9, trim:1.52, waveform:'pulse25', talk:1, vowelA:'ee', vowelB:'aw', talkTime:.9, offset:12, cutoff:7000, attack:.03, decay:.4, sustain:.9, release:.2, unison:3, detune:9, spread:.5, glideMode:'legato', glide:.12},
+  {name:'Seven Saws', level:0.9, trim:1.26, waveform:'sawtooth', unison:7, detune:24, spread:1, offset:12, cutoff:5200, envAmount:.6, filterDecay:.5, attack:.01, decay:.5, sustain:.85, release:.5, mono:false,
+    pedals:[{type:'reverb', id:'seven-hall', enabled:true, room:1, decay:1.8, predelay:.02, mix:.2}]},
+  {name:'Slow Pulse', level:0.61, waveform:'sawtooth', pwm:.85, pwmRate:.45, pw:.5, unison:2, detune:7, spread:.6, offset:12, attack:.12, decay:.5, sustain:.9, release:.7, cutoff:2600, slope:24, resonance:1, mono:false},
+  {name:'Fat Ladder', level:0.479, waveform:'sawtooth', pwm:.35, pwmRate:.3, pw:.5, dirt:.2, cutoff:460, slope:24, resonance:2.2, envAmount:1.9, filterDecay:.22, track:.3, attack:.002, decay:.35, sustain:.65, release:.08, subMix:.45, subWaveform:'square', legato:false},
+  // Keeps its own time
+  {name:'Gallop Bass', level:0.519, tag:'pulse', waveform:'sawtooth', pulse:1, pulseCut:1.6, pulseShape:'gallop', pulseStep:.25, dirt:.35, cutoff:1300, slope:24, resonance:1.8, attack:.001, decay:.2, sustain:1, release:.04, subMix:.4, legato:false},
+  {name:'Soft Breather', level:0.576, tag:'pulse', waveform:'hum', pulse:.75, pulseShape:'swell', pulseStep:1, offset:12, attack:.08, decay:.3, sustain:1, release:.5, cutoff:3000, mono:false},
+  {name:'Pump Pad', level:0.9, trim:1.18, tag:'pulse', waveform:'sawtooth', pulse:.95, pulseShape:'pump', pulseStep:.25, unison:7, detune:17, spread:.9, offset:12, attack:.02, decay:.4, sustain:.95, release:.4, cutoff:2600, mono:false},
+  {name:'Octave Hopper', level:0.9, trim:1.67, tag:'pulse', waveform:'pulse25', hop:'octave', pulse:1, pulseShape:'pluck', pulseStep:.25, attack:.001, decay:.2, sustain:1, release:.05, cutoff:2400, resonance:1.6, subMix:.2, legato:false},
+  {name:'Heartbeat Sub', level:0.725, tag:'pulse', waveform:'sine', pulse:1, pulseShape:'heart', pulseStep:.25, attack:.002, decay:.2, sustain:1, release:.1, cutoff:900, dirt:.35},
+  {name:'Scatter Glass', level:0.452, tag:'pulse', waveform:'frost', hop:'rise', pulse:1, pulseShape:'scatter', pulseStep:.25, offset:24, attack:.002, decay:.3, sustain:1, release:.5, cutoff:12000, mono:false,
+    pedals:[{type:'delay', id:'scatter-echo', enabled:true, time:.4, sync:.75, feedback:.4, mix:.3, mode:0}]},
+  {name:'Stutter Choir', level:0.331, tag:'pulse', waveform:'choir', pulse:1, pulseShape:'stutter', pulseStep:.25, offset:12, attack:.005, decay:.3, sustain:1, release:.2, cutoff:6500, mono:false},
+  {name:'Tresillo Pluck', level:0.537, tag:'pulse', waveform:'fifths', pulse:1, pulseCut:2, pulseShape:'tresillo', pulseStep:.25, offset:12, attack:.001, decay:.3, sustain:1, release:.1, cutoff:2600, resonance:1.8, mono:false},
+  {name:'Feather Tap', level:0.531, tag:'pulse', waveform:'breath', pulse:.9, pulseShape:'pluck', pulseStep:.5, offset:24, attack:.004, decay:.3, sustain:1, release:.3, cutoff:8000, mono:false},
+  {name:'Morse', level:0.26, tag:'pulse', waveform:'sine', pulse:1, pulseShape:'morse', pulseStep:.25, offset:24, attack:.002, decay:.2, sustain:1, release:.03, cutoff:9000, legato:false},
+  {name:'Backspin', level:0.725, tag:'pulse', waveform:'bowed', pulse:1, pulseShape:'ramp', pulseStep:.25, offset:12, attack:.004, decay:.3, sustain:1, release:.15, cutoff:5200, mono:false}
 ];
-const familyByName = new Map(factoryVoices.map(voice => [voice.name, voice.family]));
-// Out of the menus since v0.23. Songs, takes, arps and lessons that use them still work.
-const retired = new Set([...factoryVoices.filter(v => v.family === studies).map(v => v.name), 'Picked Wire', 'Disco Snap', 'Portamento Sub', 'Octave Fuzz', 'Nylon Pluck', 'Chip Pulse', 'Hollow Reed']);
+// Where each voice sits when you play the same key: half its pitch, half how bright it is. Measured, not guessed.
+const PITCH = {"Round Bass": 89, "Rubber Bass": 129, "Wood Pluck": 96, "Fretless Mwah": 147, "Palm Mute": 92, "Dub Sub": 85, "Reese Bass": 171, "Tine Keys": 90, "Velvet Organ": 163, "Singing Lead": 204, "808 Boom": 86, "Wobble Bass": 150, "Talking Growl": 188, "Solid FM Bass": 93, "Donk": 91, "Hoover": 225, "Power Stack": 237, "Broken Speaker": 238, "Pipe Bass": 164, "Clav Funk": 204, "Church Organ": 111, "House Organ": 154, "Music Box": 523, "Thumb Piano": 169, "Steel Drum": 194, "Tin Piano": 523, "Rave Stab": 449, "Koto Snap": 344, "Talk Box": 327, "Brass Section": 320, "Melodica": 345, "Theremin": 329, "Screamer": 376, "Game Hero": 417, "Low Monks": 122, "Ice Field": 632, "Worn Tape": 171, "Slow Tide": 289, "Trance Gate": 428, "Auto-Wah Clav": 513, "Dotted Runner": 301, "Triplet Chug": 160, "Dub Siren": 376, "Deep Kick": 85, "Tom": 219, "Pipe Clang": 538, "Laser": 524, "Chainsaw": 162, "Iron Jaw": 183, "Bulldozer": 94, "Sync Shredder": 512, "Snarling Dog": 136, "Barbed Wire": 273, "Acid Fang": 115, "Buzz Bomb": 148, "Rust Hammer": 150, "Devil’s Fifth": 427, "Finger Bass": 148, "Real Upright": 138, "Nylon Guitar": 343, "Steel String": 500, "Twelve String": 545, "Harpsichord": 513, "Banjo": 335, "Real Sitar": 397, "Paper Kite": 569, "Morning Choir": 427, "Humming": 235, "Silk Strings": 384, "Dust Motes": 241, "Snow on Glass": 719, "Strum to Choir": 483, "Rust Bloom": 247, "Wow Bass": 228, "Robot Yawn": 364, "Seven Saws": 486, "Slow Pulse": 355, "Fat Ladder": 107, "Gallop Bass": 128, "Soft Breather": 237, "Pump Pad": 387, "Octave Hopper": 180, "Heartbeat Sub": 91, "Scatter Glass": 615, "Stutter Choir": 409, "Tresillo Pluck": 351, "Feather Tap": 585, "Morse": 358, "Backspin": 383};
+const SHELVES = [['Deepest', 112], ['Low', 172], ['Low middle', 252], ['Middle', 392], ['High', 530], ['Highest', 1e9]], EFFECTS = 'Drums & effects', AWAY = 'Put away';
+export const voiceFamilies = [...SHELVES.map(([n]) => n), EFFECTS];
+export const awayShelf = AWAY;
+const familyByName = new Map(factoryVoices.map(v => [v.name, v.family === hits ? EFFECTS : PITCH[v.name] ? SHELVES.find(([, top]) => PITCH[v.name] <= top)[0] : AWAY]));
+// Out of the menus, because another voice does the same job. Songs, takes, arps, picks and lessons that use them still work.
+const retired = new Set(factoryVoices.filter(v => familyByName.get(v.name) === AWAY).map(v => v.name));
 export const isRetired = name => retired.has(name);
 export const voiceFamily = name => familyByName.get(name);
-export const presets = factoryVoices.map(({family, ...voice}) => ({...baseVoice, pedals:[], ...voice}));
+// What a voice is like: ▲ has teeth, ○ is light, ∿ keeps its own time.
+export const MARKS = { teeth: '▲', light: '○', pulse: '∿' };
+const OLDER = { teeth: 'Screamer|Power Stack|Broken Speaker|Talking Growl|Hoover|Triplet Chug', light: 'Music Box|Thumb Piano|Theremin|Melodica|Tine Keys|Koto Snap|Ice Field|Wood Pluck', pulse: 'Wobble Bass|Trance Gate|Auto-Wah Clav|Dotted Runner|Triplet Chug|Slow Tide' };
+const tagByName = new Map(factoryVoices.map(v => [v.name, [v.tag, ...Object.keys(OLDER).filter(k => OLDER[k].split('|').includes(v.name))].filter(Boolean)]));
+export const voiceTags = name => tagByName.get(name) || [];
+export const markedName = name => [name, ...voiceTags(name).map(t => MARKS[t])].join(' ');
+export const presets = factoryVoices.map(({family, tag, ...voice}) => ({...baseVoice, pedals:[], ...voice}));
+// One shelf, lowest first.
+export const onShelf = f => presets.filter(v => familyByName.get(v.name) === f).sort((a, b) => (PITCH[a.name] || 0) - (PITCH[b.name] || 0));
 
 const clone = v => JSON.parse(JSON.stringify(v));
 export function makeVoice(name) {
@@ -226,7 +297,13 @@ const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 const n=(v,otherwise=0)=>Number.isFinite(Number(v))?Number(v):otherwise;
 const freq=midi=>440*Math.pow(2,(midi-69)/12);
 const gainAt=(db)=>Math.pow(10,db/20);
-const shape=(v,fb='sine')=>Object.hasOwn(WAVES,v)?v:fb;
+const shape=(v,fb='sine')=>Object.hasOwn(WAVES,v)&&!WAVES[v].tex?v:fb;
+// Mouth shapes: where the three loudest patches sit, in Hz.
+export const VOWELS={ee:['ee',[270,2290,3010]],eh:['eh',[530,1840,2480]],ah:['ah',[730,1090,2440]],aw:['aw',[570,840,2410]],oo:['oo',[300,870,2240]],uh:['uh',[640,1190,2390]],er:['er',[490,1350,1690]]};
+const some=v=>n(v)>.004;
+// What a note is built from. If this changes under a held note, the note has to start again.
+const parts=v=>[isTexture(v.waveform)?v.waveform:'',some(v.morph)?v.waveB+(n(v.morphSync)>0):'',some(v.pwm),some(v.dirt),n(v.slope)===24,some(v.snarl),some(v.talk)?v.vowelA+v.vowelB+(n(v.talkSync)>0):'',some(v.pulse)||some(v.pulseCut)?v.pulseShape:'',v.hop&&v.hop!=='none'?v.hop:'',n(v.unison,1)>3].join();
+const PLAIN_PARTS=parts({waveform:'sine'});
 const filterKind=v=>['bandpass','highpass'].includes(v)?v:'lowpass';
 const dbCache=new WeakMap();
 function cache(ctx) {
@@ -281,6 +358,10 @@ function normPedal(p){
   for(const [key,[,lo,hi,,d]] of Object.entries(defs)) result[key]=clamp(n(p[key],d),lo,hi);
   return result;
 }
+// Seven copies, spaced unevenly so they never beat in step.
+const WIDE=[0,-1,.94,-.57,.53,-.18,.21];
+// Tape and tube: one side folds over sooner than the other, which adds even overtones. Room for signals eight times too loud.
+function grime(ctx){const c=cache(ctx);if(c.grime)return c.grime;const a=new Float32Array(4097),lean=.22,z=Math.tanh(lean);for(let i=0;i<a.length;i++){const x=(2*i/(a.length-1)-1)*8;a[i]=(Math.tanh(x+lean)-z)*(x<0?.94:1)*.8;}return c.grime=a;}
 function getWave(ctx,kind,phase) {
   const c=cache(ctx), key=kind+'/'+phase;
   if(c.waves.has(key))return c.waves.get(key);
@@ -489,6 +570,9 @@ function makePatchEngine(ctx,destination){
     });
     finalRack.set(p.pedals,t,p.bpm,reset);soft(main.gain,p.volume,t);
   }
+  // Rates that follow the tempo.
+  const beats=v=>n(current.bpm,100)/60/v,talkRate=v=>clamp(beats(n(v.talkSync,1)),.02,30),morphRate=v=>clamp(beats(n(v.morphSync,1)),.02,30),lapRate=(v,lap)=>lap.buffer.length/ctx.sampleRate/Math.max(.02,lap.steps*clamp(n(v.pulseStep,.25),.04,4)/beats(1));
+  const dirtIn=d=>(1+30*n(d)**2)/8,dirtOut=d=>1.05/(1+2.1*n(d)),sweepOf=v=>clamp(n(v.pw,.5),.05,.5)*.86*clamp(n(v.pwm),0,1)-0;
   function playVoice(l,v,midi,opts,t,previous=null,overlap=false){
     const ghost=!!opts.ghost,accent=opts.accent?1.18:.72,token=++serial;
     const owned=[],sources=[],tuned=[],partials=[];
@@ -497,19 +581,42 @@ function makePatchEngine(ctx,destination){
     const vol=(value=1)=>node(gain(ctx,value));
     const mix=vol(.48*clamp(n(v.trim,1),.05,12)), filter=node(ctx.createBiquadFilter()),amp=vol(0),panner=node(ctx.createStereoPanner()),raw=vol(0);
     let currentMidi=midi,voice=v,actualFreq=0,ended=false;
-    filter.type=filterKind(v.filterType);mix.connect(filter).connect(amp).connect(panner).connect(l.sum);
+    const rich=parts(v)!==PLAIN_PARTS,far={},soon=[];
+    filter.type=filterKind(v.filterType);
+    if(!rich)mix.connect(filter).connect(amp).connect(panner).connect(l.sum);
+    else{
+      let into=mix,out=filter;
+      if(some(v.dirt)){
+        // Dirt sits before the filter and works on this note alone, so chords stay clear.
+        far.pre=vol(dirtIn(v.dirt));far.post=vol(dirtOut(v.dirt));const bite=node(ctx.createWaveShaper()),block=node(ctx.createBiquadFilter());bite.curve=grime(ctx);bite.oversample='2x';block.type='highpass';block.frequency.value=22;
+        mix.connect(far.pre).connect(bite).connect(block).connect(far.post);into=far.post;
+      }
+      into.connect(filter);
+      if(n(v.slope)===24){far.steep=node(ctx.createBiquadFilter());far.steep.type=filter.type;far.steep.Q.value=.55;filter.connect(far.steep);out=far.steep;}
+      if(some(v.talk)){
+        const [a,b]=[VOWELS[v.vowelA]||VOWELS.ah,VOWELS[v.vowelB]||VOWELS.oo].map(x=>x[1]),sync=n(v.talkSync)>0,say=vol(),wet=vol(1.9*n(v.talk)),dry=vol(1-.92*n(v.talk)),move=node(sync?ctx.createOscillator():ctx.createConstantSource());sources.push(move);
+        if(sync){move.setPeriodicWave(getWave(ctx,'sine',12));put(move.frequency,talkRate(v),t);far.talkLfo=move;}else{put(move.offset,-1,t);move.offset.setTargetAtTime(1,t+.02,Math.max(.01,n(v.talkTime,.25)/2.2));}
+        out.connect(dry).connect(say);[0,1,2].forEach(i=>{const f=node(ctx.createBiquadFilter()),g=vol([1,.62,.34][i]),turn=vol(600*Math.log2(b[i]/a[i]));f.type='bandpass';f.frequency.value=Math.sqrt(a[i]*b[i]);f.Q.value=[5.5,8.5,9][i];move.connect(turn).connect(f.detune);out.connect(f).connect(g).connect(wet);});wet.connect(say);far.wet=wet;far.dry=dry;out=say;
+      }
+      if(some(v.pulse)||some(v.pulseCut)){
+        const lap=lapFor(ctx,'pulse',v.pulseShape||'chop'),beat=node(ctx.createBufferSource()),gate=vol(1-n(v.pulse)),depth=vol(n(v.pulse));beat.buffer=lap.buffer;beat.loop=true;far.beat=beat;far.lap=lap;put(beat.playbackRate,lapRate(v,lap),t);sources.push(beat);
+        beat.connect(depth).connect(gate.gain);out.connect(gate);out=gate;far.gate=gate;far.depth=depth;
+        if(some(v.pulseCut)){const open=vol(1200*n(v.pulseCut)),shut=node(ctx.createConstantSource());shut.offset.value=-1200*n(v.pulseCut);sources.push(shut);beat.connect(open);for(const f of [filter,far.steep])if(f){open.connect(f.detune);shut.connect(f.detune);}far.open=open;far.shut=shut;}
+      }
+      out.connect(amp).connect(panner).connect(l.sum);
+    }
     mix.connect(raw).connect(rawAnalyser);
     panner.pan.value=(l.alternate++%2===0?-1:1)*clamp(n(v.altPan),0,1);
     const attack=ghost?.002:Math.max(.001,n(v.attack,.005)),decay=ghost?.05:Math.max(.003,n(v.decay,.15)),
       sustain=ghost?0:clamp(n(v.sustain,.75),0,1),
-      loud=accent*(ghost?.63:1),peak=t+attack;
+      loud=accent*(ghost?.63:1)*(opts.soft??1),peak=t+attack;
     const envelope=param=>{
       put(param,0,t);param.linearRampToValueAtTime(loud,peak);
       param.setTargetAtTime(loud*sustain,peak,decay/4.6);
     };
     envelope(amp.gain);envelope(raw.gain);
     function envFilter(v,t,attackPhase=true){
-      const base=clamp(n(v.cutoff,2000),30,Math.min(20000,ctx.sampleRate*.47));
+      const base=clamp(n(v.cutoff,2000)*(v.track?2**((currentMidi+n(v.offset)-48)/12*n(v.track)):1),30,Math.min(20000,ctx.sampleRate*.47));
       const sweep=n(v.envAmount)+(opts.accent?.85:0);
       const high=clamp(base*2**sweep,30,ctx.sampleRate*.47);
       const f=filter.frequency;f.cancelScheduledValues(t);
@@ -520,16 +627,23 @@ function makePatchEngine(ctx,destination){
         f.setTargetAtTime(base,peak,Math.max(.002,(v.envAmount?v.filterDecay:.09)/4.6));
       }else soft(f,base,t);
       soft(filter.Q,clamp(n(v.resonance,.7),.1,22),t);
+      if(far.steep&&f===filter.frequency)envSteep(v,t,attackPhase,base,high,sweep);
+    }
+    // The second half of the steep filter makes the same move.
+    function envSteep(v,t,attackPhase,base,high,sweep){
+      const f=far.steep.frequency;f.cancelScheduledValues(t);
+      if(attackPhase&&sweep){put(f,attack>.18?base:high,t);const peak=attack>.18?t+attack:t;if(peak>t)f.exponentialRampToValueAtTime(high,peak);f.setTargetAtTime(base,peak,Math.max(.002,(v.envAmount?v.filterDecay:.09)/4.6));}
+      else soft(f,base,t);
     }
     envFilter(v,t);
-    const count=clamp(Math.round(n(v.unison,1)),1,3);
+    const count=clamp(Math.round(n(v.unison,1)),1,7);
     const vib=source(),vibDepth=vol(clamp(n(v.vibrato),0,200));
     vib.frequency.value=clamp(n(v.vibratoRate,5),.1,20);vib.connect(vibDepth);
     // The filter swings up and back in time, starting low on every note.
     let lfo=null,lfoDepth=null;const lfoRate=v=>n(v.wobbleSync)>0?clamp(n(current.bpm,100)/60/n(v.wobbleSync),.02,30):clamp(n(v.wobbleRate,2),.02,30);
     function wobble(v,t){
       const depth=clamp(n(v.wobble),0,5)*600;
-      if(!lfo){if(!depth)return;lfo=source();lfoDepth=vol(0);const lift=node(ctx.createConstantSource());sources.push(lift);lfo.setPeriodicWave(getWave(ctx,'sine',12));lfo.connect(lfoDepth).connect(filter.detune);lift.connect(lfoDepth);
+      if(!lfo){if(!depth)return;lfo=source();lfoDepth=vol(0);const lift=node(ctx.createConstantSource());sources.push(lift);lfo.setPeriodicWave(getWave(ctx,'sine',12));lfo.connect(lfoDepth).connect(filter.detune);if(far.steep)lfoDepth.connect(far.steep.detune);lift.connect(lfoDepth);
         put(lfo.frequency,lfoRate(v),t);put(lfoDepth.gain,depth,t);if(started){lfo.start(t);lift.start(t);}return;}
       soft(lfoDepth.gain,depth,t);soft(lfo.frequency,lfoRate(v),t);
     }
@@ -538,14 +652,41 @@ function makePatchEngine(ctx,destination){
     const bend=clamp(n(v.pitchEnv),-48,60)?node(ctx.createConstantSource()):null;
     if(bend){sources.push(bend);put(bend.offset,clamp(n(v.pitchEnv),-48,60)*100,t);bend.offset.setTargetAtTime(0,t,Math.max(.002,n(v.pitchTime,.06)/2));}
     const fm=source(),modDepth=vol(0);fm.connect(modDepth);
-    const phase=v.phaseReset!==false?0:(token*7%15+1);
+    const phase=v.phaseReset!==false&&count<4?0:(token*7%15+1);
     const setWave=(o,w)=>{if(phase||WAVES[w]?.h)o.setPeriodicWave(getWave(ctx,w,phase));else o.type=w;};
-    for(let i=0;i<count;i++){
-      const o=source(),balance=node(ctx.createStereoPanner()),trim=vol(1/count);
-      const side=count===1?0:2*i/(count-1)-1;
-      setWave(o,shape(v.waveform));o.detune.value=side*n(v.detune);
+    // Where the waves go in. Two of them can trade places while the note sounds, and a copy that runs late turns a saw into a pulse.
+    let entry=mix;const cents=[vibDepth];if(bend)cents.push(bend);
+    if(rich){
+      if(some(v.pwm)){
+        const both=vol(.8),flip=vol(-1),late=node(ctx.createDelay(.08)),sway=vol(0),lfo=source();lfo.frequency.value=clamp(n(v.pwmRate,.6),.02,12);both.connect(mix);both.connect(late).connect(flip).connect(mix);lfo.connect(sway).connect(late.delayTime);far.late=late;far.sway=sway;far.swayLfo=lfo;entry=both;
+      }
+      if(some(v.snarl)){const claw=vol(n(v.snarl)*3600);entry.connect(claw);claw.connect(filter.detune);if(far.steep)claw.connect(far.steep.detune);far.claw=claw;}
+      if(v.hop&&v.hop!=='none'){const lap=lapFor(ctx,'hop',v.hop),step=node(ctx.createBufferSource()),range=vol(1200);step.buffer=lap.buffer;step.loop=true;put(step.playbackRate,lapRate(v,lap),t);sources.push(step);step.connect(range);cents.push(range);far.hop=step;far.hopLap=lap;}
+    }
+    const top=entry;
+    if(rich&&some(v.morph)){
+      const a=vol(1),b=vol(0),flip=vol(-1),sync=n(v.morphSync)>0;a.connect(top);b.connect(top);entry=a;far.b=b;
+      const go=node(sync?ctx.createOscillator():ctx.createConstantSource()),reach=vol(sync?.5*n(v.morph):n(v.morph));sources.push(go);go.connect(reach);reach.connect(b.gain);reach.connect(flip).connect(a.gain);far.reach=reach;far.go=go;
+      if(sync){go.setPeriodicWave(getWave(ctx,'sine',12));put(go.frequency,morphRate(v),t);const up=node(ctx.createConstantSource());sources.push(up);up.connect(reach);}
+      else{const s=Math.max(.004,n(v.morphTime,.8));put(go.offset,0,t);go.offset.linearRampToValueAtTime(1,t+s);}
+    }
+    // A string or texture is a recording, so its pitch is a playing speed.
+    function textured(kind,side,into){
+      const got=textureFor(ctx,kind,midi+n(v.offset)),b=node(ctx.createBufferSource()),scale=vol(freq(midi+n(v.offset))/got.hz*Math.LN2/1200);b.buffer=got.buffer;b.loop=got.loop;b._from=got.loop?(token*.618+side*.31+1)%1*got.buffer.duration:0;b._skew=2**(side*n(v.detune)/1200);sources.push(b);
+      cents.forEach(c=>c.connect(scale));scale.connect(b.playbackRate);const hz=vol(1/got.hz);modDepth.connect(hz).connect(b.playbackRate);b.connect(into);tuned.push({param:b.playbackRate,ratio:b._skew/got.hz});return b;
+    }
+    if(rich&&some(v.morph)){
+      const kind=v.waveB||'square',many=Math.min(count,3);for(let i=0;i<many;i++){const side=many===1?0:2*i/(many-1)-1,balance=node(ctx.createStereoPanner()),trim=vol(1/many);balance.pan.value=side*clamp(n(v.spread),0,1);trim.connect(balance).connect(far.b);if(isTexture(kind)){textured(kind,side,trim);continue;}
+        const o=source();setWave(o,shape(kind));o.detune.value=side*n(v.detune);o.connect(trim);modDepth.connect(o.frequency);cents.forEach(c=>c.connect(o.detune));tuned.push({param:o.frequency,ratio:1});}
+    }
+    if(rich&&isTexture(v.waveform)){
+      const many=Math.min(count,3);for(let i=0;i<many;i++){const side=many===1?0:2*i/(many-1)-1,balance=node(ctx.createStereoPanner()),trim=vol(1/many);balance.pan.value=side*clamp(n(v.spread),0,1);trim.connect(balance).connect(entry);textured(v.waveform,side,trim);}
+    }else for(let i=0;i<count;i++){
+      const o=source(),balance=node(ctx.createStereoPanner()),trim=vol(count>3?1.45/count:1/count);
+      const side=count===1?0:count>3?WIDE[i]:2*i/(count-1)-1;
+      if(count>3)o.setPeriodicWave(getWave(ctx,shape(v.waveform),(phase+i*5)%16));else setWave(o,shape(v.waveform));o.detune.value=side*n(v.detune);
       balance.pan.value=side*clamp(n(v.spread),0,1);
-      o.connect(trim).connect(balance).connect(mix);modDepth.connect(o.frequency);vibDepth.connect(o.detune);bend?.connect(o.detune);
+      o.connect(trim).connect(balance).connect(entry);modDepth.connect(o.frequency);vibDepth.connect(o.detune);bend?.connect(o.detune);cents.slice(bend?2:1).forEach(c=>c.connect(o.detune));
       const target={param:o.frequency,ratio:1};tuned.push(target);partials.push({o,balance,side,trim,target});
     }
     let sub=source(),subGate=vol();const subGain=vol(clamp(n(v.subMix),0,1));
@@ -561,6 +702,7 @@ function makePatchEngine(ctx,destination){
     function pitch(m,t,duration=0,from=actualFreq){
       const hz=freq(m+n(voice.offset)+current.tuning/100);
       tuned.forEach(({param,ratio})=>glideFreq(param,from*ratio,hz*ratio,t,duration,voice.glideCurve));
+      if(far.late){const w=clamp(n(voice.pw,.5),.05,.5);glideFreq(far.late.delayTime,from>0?w/from:0,w/hz,t,duration,'exponential');glideFreq(far.sway.gain,from>0?sweepOf(voice)/from:0,sweepOf(voice)/hz,t,duration,'exponential');}
       currentMidi=m;actualFreq=hz;fmEnv(hz,t,from===0||t===startTime);
     }
     const startTime=t, shouldGlide=previous!==null&&(v.glideMode==='always'||(v.glideMode==='legato'&&overlap));
@@ -571,12 +713,23 @@ function makePatchEngine(ctx,destination){
       put(noiseGain.gain,ghost?.85:n(v.noise)*1.8,t);noiseGain.gain.setTargetAtTime(0,t+.001,ghost?.009:.014);
       hiss.connect(hp).connect(noiseGain).connect(mix);
     }
-    sources.forEach(s=>s.start(t));started=true;
+    if(rich)envFilter(v,t);sources.forEach(s=>s._from?s.start(t,s._from):s.start(t));started=true;
     let releaseAt=Infinity,releaseValue=0,releaseTau=.01;
     function valAt(at){
       if(at>=releaseAt)return releaseValue*Math.exp(-(at-releaseAt)/releaseTau);
       if(at<=peak)return loud*clamp((at-t)/attack,0,1);
       return loud*(sustain+(1-sustain)*Math.exp(-(at-peak)/(decay/4.6)));
+    }
+    // Turns the new parts while a note sounds.
+    function enrich(v,t){
+      if(far.pre){soft(far.pre.gain,dirtIn(v.dirt),t);soft(far.post.gain,dirtOut(v.dirt),t);}
+      if(far.claw)soft(far.claw.gain,n(v.snarl)*3600,t);
+      if(far.wet){soft(far.wet.gain,1.9*n(v.talk),t);soft(far.dry.gain,1-.92*n(v.talk),t);if(far.talkLfo)soft(far.talkLfo.frequency,talkRate(v),t);}
+      if(far.beat){soft(far.gate.gain,1-n(v.pulse),t);soft(far.depth.gain,n(v.pulse),t);put(far.beat.playbackRate,lapRate(v,far.lap),t);if(far.open){soft(far.open.gain,1200*n(v.pulseCut),t);soft(far.shut.offset,-1200*n(v.pulseCut),t);}}
+      if(far.hop)put(far.hop.playbackRate,lapRate(v,far.hopLap),t);
+      if(far.late){const w=clamp(n(v.pw,.5),.05,.5);soft(far.late.delayTime,w/actualFreq,t);soft(far.sway.gain,sweepOf(v)/actualFreq,t);soft(far.swayLfo.frequency,clamp(n(v.pwmRate,.6),.02,12),t);}
+      if(far.reach){const sync=n(v.morphSync)>0;soft(far.reach.gain,sync?.5*n(v.morph):n(v.morph),t);if(sync)soft(far.go.frequency,morphRate(v),t);}
+      if(far.steep&&filterKind(v.filterType)!==far.steep.type)far.steep.type=filterKind(v.filterType);
     }
     let letGo=0;
     // fade: seconds for this one ending, instead of the patch's own release. It can also stretch or cut an ending already under way.
@@ -605,11 +758,12 @@ function makePatchEngine(ctx,destination){
         if(next.cutoff!==old.cutoff||next.envAmount!==old.envAmount||next.resonance!==old.resonance)envFilter(next,t,false);
         // OscillatorNode.type is unschedulable. Replace the source at the event time so
         // editing a take cannot retrospectively change its earlier waveform.
+        if(rich)enrich(next,t);
         if(next.waveform!==old.waveform)partials.forEach(partial=>{
           put(partial.trim.gain,0,t);stop(partial.o,t+.002);
           const o=source(),trim=vol(1/count);
           setWave(o,shape(next.waveform));put(o.frequency,actualFreq,t);put(o.detune,partial.side*n(next.detune),t);
-          o.connect(trim).connect(partial.balance);modDepth.connect(o.frequency);vibDepth.connect(o.detune);
+          o.connect(trim).connect(partial.balance);modDepth.connect(o.frequency);vibDepth.connect(o.detune);if(rich)cents.slice(1).forEach(c=>c.connect(o.detune));
           partial.o=o;partial.trim=trim;partial.target.param=o.frequency;o.start(t);
         });
         if(next.subWaveform!==old.subWaveform){
@@ -717,7 +871,7 @@ function makePatchEngine(ctx,destination){
     patch=current;current=next;
     layers.forEach((l,i)=>{
       const previous=patch.layers[i],v=next.layers[i];
-      if(previous.mono!==v.mono||previous.enabled!==v.enabled){
+      if(previous.mono!==v.mono||previous.enabled!==v.enabled||parts(previous)!==parts(v)){
         l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(x=>x.release(t,true));l.poly.clear();
         if(v.enabled!==false){
           if(v.mono)refreshMono(l,v,t);
@@ -741,6 +895,7 @@ function makePatchEngine(ctx,destination){
   return {on,off,ring,slide,mute,setPatch,sweep,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
 }
 
+export { PULSES, HOPS };
 export function tailDuration(p) {
   function effects(pedals) {
     return (pedals||[]).reduce((sum,pedal)=>{
@@ -769,7 +924,7 @@ export function makeEngine(ctx, destination=ctx.destination) {
     generations.add(generation);
     return generation;
   }
-  let active=create(), disposed=false;
+  let active=create(), disposed=false, warmed='';
   function discard(g) {
     clearTimeout(g.timer);g.engine.dispose();generations.delete(g);
   }
@@ -793,6 +948,7 @@ export function makeEngine(ctx, destination=ctx.destination) {
       retire(old,t);
     }
     active.patch=normalPatch(p);active.engine.setPatch(p,t);
+    if(!offline)for(const v of active.patch.layers)if(v.enabled!==false){const kinds=[v.waveform,some(v.morph)?v.waveB:''].filter(isTexture),want=kinds.join()+n(v.offset);if(kinds.length&&want!==warmed){warmed=want;warmTexture(ctx,kinds,n(v.offset));}}
   }
   function off(id,t=ctx.currentTime,fade=null) {
     const g=owner.get(id);if(!g)return;

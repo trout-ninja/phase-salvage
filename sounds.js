@@ -1,21 +1,23 @@
 // Phase Salvage · 📁 Sounds. Go through every synth, drone and arp: hear one, star it, or toss one of your own.
-import { presets, voiceFamilies, voiceFamily, isRetired } from './engine.js';
+import { presets, voiceFamilies, voiceFamily, isRetired, onShelf, voiceTags, MARKS, awayShelf } from './engine.js';
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { picksOf, setPicks, refName } from './picks.js';
 import { stamp, whenText } from './dates.js';
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const LIKE = { teeth: 'Teeth', light: 'Light', pulse: 'Pulsing' };
 const TRASH = 'phase:trash', KEEP = 60, clampTo = (v, n) => Math.min(n - 1, Math.max(0, v));
 
 export function setupSounds({ api, extras }) {
-  const box = el('dialog', 'sounds'); box.setAttribute('aria-label', 'Sounds'); document.body.append(box); let kind = 'synth', view = 'all', playing = '', timer = 0, undo = null, find = '';
-  const KINDS = { synth: 'Synth', drone: 'Drones', arp: 'Arps' }, NOUN = { synth: 'synth sound', drone: 'drone', arp: 'arp' }, VIEWS = { all: 'All', picks: '⭐ Picks', mine: 'Yours', trash: '🗑' };
+  const box = el('dialog', 'sounds'); box.setAttribute('aria-label', 'Sounds'); document.body.append(box); let tag = '', kind = 'synth', view = 'all', playing = '', timer = 0, undo = null, find = '';
+  const KINDS = { synth: 'Synth', drone: 'Drones', arp: 'Arps' }, NOUN = { synth: 'synth sound', drone: 'drone', arp: 'arp' }, VIEWS = { all: 'All', picks: '⭐ Favorites', mine: 'Yours', trash: '🗑' };
   const mine = { synth: { get: () => savedVoices('preset'), put: v => replaceVoices(v) }, drone: { get: () => read('phase:drone-presets', []), put: v => write('phase:drone-presets', v) }, arp: { get: () => read('phase:arp-presets', []), put: v => write('phase:arp-presets', v) } };
-  const factory = k => k === 'synth' ? voiceFamilies.map(f => [f, presets.filter(v => voiceFamily(v.name) === f && !isRetired(v.name)).map(v => ({ ref: 'f:' + v.name, name: v.name }))]).filter(([, l]) => l.length) : k === 'drone' ? extras.readyDrones() : [['Ready-made arps', extras.readyArps()]];
+  const factory = k => k === 'synth' ? [...voiceFamilies, awayShelf].map(f => [f === awayShelf ? 'Put away · another voice does the same job' : f, onShelf(f).map(v => ({ ref: 'f:' + v.name, name: v.name, tags: voiceTags(v.name), about: voiceTags(v.name).map(t => MARKS[t] + ' ' + LIKE[t].toLowerCase()).join(' · ') }))]).filter(([, l]) => l.length) : k === 'drone' ? extras.readyDrones() : [['Ready-made arps', extras.readyArps()]];
   const own = k => mine[k].get().map(v => ({ ref: 's:' + v.name, name: v.name, own: true, about: stamp(v), when: v.when || 0 })).sort((a, b) => b.when - a.when);
   function groups() {
-    const all = [['Yours', own(kind)], ...factory(kind)], flat = all.flatMap(g => g[1]), picks = picksOf(kind).map(r => flat.find(x => x.ref === r)).filter(Boolean); if (view === 'picks') return [['Your picks, in your order', picks.map(x => ({ ...x, pick: true }))]]; if (view === 'mine') return [['Yours', own(kind)]];
-    return [['⭐ Picks', picks], ...all].filter(g => g[1].length);
+    const all = [['Yours', own(kind)], ...factory(kind)], flat = all.flatMap(g => g[1]), picks = picksOf(kind).map(r => flat.find(x => x.ref === r)).filter(Boolean); if (view === 'picks') return [['Your favorites, in your order', picks.map(x => ({ ...x, pick: true }))]]; if (view === 'mine') return [['Yours', own(kind)]];
+    if (kind === 'synth' && tag) return factory(kind).filter(([t]) => !t.startsWith('Put away')).map(([t, l]) => [t, l.filter(x => x.tags.includes(tag))]).filter(g => g[1].length);
+    return [['⭐ Favorites', picks], ...all].filter(g => g[1].length);
   }
   // The order you go through them in: each sound once.
   const order = () => [...new Map(groups().flatMap(g => g[1]).map(x => [x.ref, x])).values()];
@@ -56,14 +58,15 @@ export function setupSounds({ api, extras }) {
       list.append(trash.length ? ul : el('p', 'sd-none', 'The trash is empty. Tossed sounds wait here until you empty it.')); if (trash.length) list.append(btn('Empty the trash', () => { if (!confirm('Delete ' + trash.length + ' tossed sound' + (trash.length > 1 ? 's' : '') + ' for good? This can’t be undone.')) return; write(TRASH, []); undo = null; draw(); }, 'danger'));
     } else {
       const gs = groups(); for (const [t, items] of gs) if (items.length) { const ul = el('ul'); ul.append(...items.map(row)); list.append(el('h3', '', t), ul); }
-      if (!gs.some(g => g[1].length)) list.append(el('p', 'sd-none', view === 'picks' ? 'No picks yet. Tap ☆ beside any sound and it goes to the top of the menus.' : 'Nothing saved here yet. Tap 💾 on Play or Save in Lab to keep a sound of your own.'));
+      if (!gs.some(g => g[1].length)) list.append(el('p', 'sd-none', view === 'picks' ? 'No favorites yet. Tap ☆ beside any sound and it goes to the top of the menus.' : 'Nothing saved here yet. Tap 💾 on Play or Save in Lab to keep a sound of your own.'));
       if (view === 'picks' && gs[0][1].length > 1) list.append(el('p', 'sd-none', 'Drag ≡ to put them in order. ◂ and ▸ beside Voice on Play go through them.'));
     }
-    const parts = [head, tabs, views, list], now = order().find(x => x.ref === at());
+    const like = el('div', 'sd-tabs small sd-like'); if (kind === 'synth' && view === 'all') for (const [k, t] of [['', 'Every kind'], ...Object.entries(LIKE)]) { const b = btn(k ? MARKS[k] + ' ' + t : t, () => { tag = k; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === tag ? 'on' : ''); b.setAttribute('aria-pressed', String(k === tag)); like.append(b); }
+    const parts = [head, tabs, views, ...(like.childElementCount ? [like] : []), list], now = order().find(x => x.ref === at());
     if (undo) { const u = el('div', 'sd-undo'); u.append(el('span', '', undo.text), btn('↶ Undo', () => { undo.back(); undo = null; changed(); draw(); })); parts.push(u); }
     if (now && view !== 'trash') { const bar = el('div', 'sd-bar'), a = el('div', 'sd-act'); a.append(...(now.own ? [btn('✕ Toss', () => toss(now.ref), 'sd-x')] : []), btn(picksOf(kind).includes(now.ref) ? '★ Picked' : '☆ Pick', () => star(now.ref)), btn('Use it', () => use(now.ref)), btn(now.own ? '✓ Keep ▸' : 'Next ▸', () => next(), 'primary')); bar.append(el('b', '', now.name), a); parts.push(bar); }
     box.replaceChildren(...parts); const l = box.querySelector('.sd-list'); l.scrollTop = top; const row1 = l.querySelector('li.on'); if (row1 && playing && playing[0] !== '…') { const r = row1.getBoundingClientRect(), v = l.getBoundingClientRect(); if (r.top < v.top || r.bottom > v.bottom) row1.scrollIntoView({ block: 'center' }); }
   }
   box.addEventListener('close', stop); box.addEventListener('click', e => { if (e.target === box) box.close(); });
-  return { open(k = 'synth', v = 'all') { kind = KINDS[k] ? k : 'synth'; view = VIEWS[v] ? v : 'all'; undo = null; draw(); if (!box.open) box.showModal(); box.querySelector('.sd-list').scrollTop = 0; } };
+  return { toss(ref) { kind = 'synth'; view = 'all'; toss(ref); undo = null; }, open(k = 'synth', v = 'all') { tag = ''; kind = KINDS[k] ? k : 'synth'; view = VIEWS[v] ? v : 'all'; undo = null; draw(); if (!box.open) box.showModal(); box.querySelector('.sd-list').scrollTop = 0; } };
 }
