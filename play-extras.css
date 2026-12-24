@@ -323,3 +323,12 @@ button.dkey.down.w2{background:#c4e6ff;box-shadow:inset 0 0 0 2px #3f9be0,0 0 16
 #catch-idea{flex:0 0 auto;min-width:42px;padding:2px 8px;font-size:16px}
 .idea-list{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}.idea-list li{display:grid;grid-template-columns:48px minmax(0,1fr) 48px;gap:8px;align-items:center;padding:6px;border:1px solid #4d6862;border-radius:8px}.idea-list li>button{min-height:48px}.idea-list b,.idea-list small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.idea-list small{opacity:.8}
 .idea-list .idea-more{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}.idea-more button{min-height:44px;flex:1 1 auto;padding:4px 10px}
+
+/* Smart roll */
+.sr>*{grid-column:1/-1}.sr-sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px 16px}.sr-ends{display:flex;justify-content:space-between;font:11px var(--mono);color:#9fb3aa}
+.sr-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}.sr-card{display:grid;gap:8px;align-content:space-between;padding:12px;border:1px solid #4d6862;border-radius:8px;background:#10221f}.sr-card.on{border-color:#ffc060;box-shadow:0 0 12px #ffc06055}
+.sr-card>b{font:400 18px var(--display);color:#f1dbac;letter-spacing:.03em}.sr-card p{margin:0;font-size:14px;line-height:1.45}.sr-card .px-line button{min-height:46px;flex:1 1 auto}
+.sr-bars{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.sr-bars span{display:grid;gap:3px}.sr-bars small{font:10px var(--mono);color:#9fb3aa}.sr-bars i{display:block;height:6px;border-radius:3px;background:linear-gradient(90deg,#78bfa1,#a7e5c9)}
+/* Why does this work? */
+.why{margin:10px 0;padding:8px 12px;border:1px solid #6d8a7c;border-radius:8px}.why summary{min-height:36px;display:flex;align-items:center;font-weight:600;color:#ffdca6;cursor:pointer}.why p{margin:6px 0 10px}.why p b{color:#a9e8c0}.why i{color:#ffdca6;font-style:normal}
+.practice-choice{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
