@@ -1,5 +1,5 @@
 // Phase Salvage · moves.
-// A move changes one drone or arp control at an exact moment of the song. This file holds what can move,
+// A move changes one synth, drone or arp control at an exact moment of the song. This file holds what can move,
 // what a control is worth at a given moment, and the Lab panel where you play, record and draw moves.
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const pct = v => Math.round(v * 100) + '%', num = v => String(+(+v).toFixed(2)), onOff = [[0, 'Off'], [1, 'On']];
@@ -31,7 +31,15 @@ export function makeControls({ rates, arpRates, patterns, voicings }) {
     div: steps('Rhythm', 'Rate', rate(arpRates), 'div'), pattern: steps('Rhythm', 'Pattern', patterns, 'pattern'), oct: steps('Rhythm', 'Octaves', [[1, '1'], [2, '2'], [3, '3']], 'oct'),
     gate: glide('Rhythm', 'Note length', .1, 1, .01, pct, 'gate')
   };
-  return who => who === 'arp' ? arp : drone;
+  // The synth: layer A carries the move. Brightness and volume take layer B along, keeping the balance between them.
+  const both = (key, name, lo, hi, to, from, group = 'Sound', fmt) => ({ ...glide(group, name, lo, hi, .001, fmt || pct), get: p => clamp(from(p.layers[0][key]), lo, hi), put: (p, v) => { const was = p.layers[0][key] || 1e-4, now = to(v); p.layers[1][key] = clamp((p.layers[1][key] ?? was) * now / was, 0, key === 'cutoff' ? 18000 : 1); p.layers[0][key] = now; } });
+  const one = (key, name, lo, hi, by, fmt, group = 'Sound') => ({ ...glide(group, name, lo, hi, by, fmt), get: p => +p.layers[0][key] || 0, put: (p, v) => { p.layers[0][key] = v; } });
+  const hz = v => 60 * 150 ** v, synth = {
+    cutoff: both('cutoff', 'Brightness', 0, 1, hz, v => Math.log(v / 60) / Math.log(150), 'Sound', v => Math.round(hz(v)) + ' Hz'),
+    resonance: one('resonance', 'Resonance', .5, 15, .1, num), envAmount: one('envAmount', 'Filter sweep', 0, 4, .01, num), fm: one('fm', 'FM amount', 0, 5, .01, num), subMix: one('subMix', 'Sub mix', 0, 1, .01, pct), noise: one('noise', 'Noise mix', 0, 1, .01, pct),
+    level: both('level', 'Volume', 0, 1, v => v, v => v), vibrato: one('vibrato', 'Vibrato depth', 0, 100, 1, v => Math.round(v) + ' ¢', 'Movement'), pan: one('pan', 'Pan', -1, 1, .01, v => Math.abs(v) < .005 ? 'Middle' : pct(Math.abs(v)) + (v < 0 ? ' left' : ' right'), 'Movement')
+  };
+  return who => who === 'arp' ? arp : who === 'synth' ? synth : drone;
 }
 export const getPath = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
 export function setPath(o, path, v) { const k = path.split('.'), last = k.pop(); let x = o; for (const p of k) x = x[p]; x[last] = typeof x[last] === 'boolean' ? !!+v : v; }
@@ -40,7 +48,7 @@ export function setPath(o, path, v) { const k = path.split('.'), last = k.pop();
 export function cleanMoves(raw, controls) {
   const lanes = [], seen = new Set();
   for (const l of Array.isArray(raw?.lanes) ? raw.lanes : []) {
-    const who = l?.who === 'arp' ? 'arp' : [0, 1, 2, 3].includes(l?.who) ? l.who : null, c = who === null ? null : Object.hasOwn(controls(who), l.key) ? controls(who)[l.key] : null, id = who + ':' + l?.key;
+    const who = l?.who === 'arp' || l?.who === 'synth' ? l.who : [0, 1, 2, 3].includes(l?.who) ? l.who : null, c = who === null ? null : Object.hasOwn(controls(who), l.key) ? controls(who)[l.key] : null, id = who + ':' + l?.key;
     if (!c || seen.has(id) || !Array.isArray(l.pts)) continue; seen.add(id);
     const good = v => c.step ? c.options ? c.options.some(o => String(o[0]) === String(v)) : Number.isFinite(v) && v >= -24 && v <= 96 : Number.isFinite(v);
     lanes.push({ who, key: l.key, pts: l.pts.filter(p => p && Number.isFinite(p.t) && good(p.v)).slice(0, 4000).map(p => ({ t: p.t, v: c.step ? p.v : clamp(p.v, c.lo, c.hi), ...(p.h ? { h: 1 } : {}) })).sort((a, b) => a.t - b.t) });
@@ -79,7 +87,7 @@ export function movesPanel(h, ui) {
   const names = h.names(), whoBox = el('label', 'px-choice'), who = el('select'), keyBox = el('label', 'px-choice'), pick = el('select'), chips = el('div', 'mv-lanes');
   whoBox.append(el('span', 'px-label', 'Instrument'), who); keyBox.append(el('span', 'px-label', 'Control to move'), pick);
   who.append(...names.map(([v, n]) => new Option(n, v))); who.value = String(ui.who);
-  who.onchange = () => { ui.who = who.value === 'arp' ? 'arp' : +who.value; ui.key = ui.who === 'arp' ? 'note' : 'intensity'; ui.sel = -1; fillPick(); drawMain(); refresh(); };
+  who.onchange = () => { ui.who = ['arp', 'synth'].includes(who.value) ? who.value : +who.value; ui.key = ui.who === 'arp' ? 'note' : ui.who === 'synth' ? 'cutoff' : 'intensity'; ui.sel = -1; fillPick(); drawMain(); refresh(); };
   pick.onchange = () => { ui.key = pick.value; ui.sel = -1; drawMain(); refresh(); };
   function fillPick() {
     const groups = new Map(); pick.replaceChildren();
@@ -87,8 +95,9 @@ export function movesPanel(h, ui) {
     pick.value = ui.key;
   }
   function drawChips() {
+    if (touch) return;   // nothing above the line may move while a finger is drawing on it
     const l = data().lanes.filter(x => x.pts.length), sig = JSON.stringify([ui.who, ui.key, l.map(x => [x.who, x.key])]); if (chips.dataset.sig === sig) return; chips.dataset.sig = sig;
-    chips.replaceChildren(...l.map(x => { const on = x.who === ui.who && x.key === ui.key, b = btn((x.who === 'arp' ? 'Arp' : 'D' + (x.who + 1)) + ' · ' + h.controls(x.who)[x.key].name, () => { ui.who = x.who; ui.key = x.key; ui.sel = -1; who.value = String(ui.who); fillPick(); drawMain(); refresh(); }, on ? 'on' : ''); b.setAttribute('aria-pressed', String(on)); return b; }));
+    chips.replaceChildren(...l.map(x => { const on = x.who === ui.who && x.key === ui.key, b = btn((x.who === 'arp' ? 'Arp' : x.who === 'synth' ? 'Synth' : 'D' + (x.who + 1)) + ' · ' + h.controls(x.who)[x.key].name, () => { ui.who = x.who; ui.key = x.key; ui.sel = -1; who.value = String(ui.who); fillPick(); drawMain(); refresh(); }, on ? 'on' : ''); b.setAttribute('aria-pressed', String(on)); return b; }));
   }
 
   // Playing and recording
@@ -214,6 +223,6 @@ export function movesPanel(h, ui) {
   }
   let was = false; const loop = () => { if (!box.isConnected) { if (finger) lift(); return; } requestAnimationFrame(loop); if (!box.offsetParent) return; const on = h.playing(); if (on !== was) { was = on; if (!on) { lift(); h.override(null); } refresh(); } if (finger && ui.armed) write(); const k = info(); if (k.a + ':' + k.b + ':' + k.bpm + ':' + k.meter !== ui.shape) { ui.shape = k.a + ':' + k.b + ':' + k.bpm + ':' + k.meter; refresh(); } showValue(); paint(); };
   fillPick(); drawMain(); const top = el('div', 'mv-top'); top.append(whoBox, keyBox);
-  box.append(el('p', 'px-hint', 'Pick a control. Press Record moves and work it while the song plays, or tap the line to add a point and then choose its value. Moves play back at the same moments every time.'), top, chips, nav, canvas, line, point, main, foot, quiet);
+  box.append(btn('📖 Show me how, with pictures', () => h.guide?.(), 'mv-guide'), el('p', 'px-hint', 'Pick a control. Press Record moves and work it while the song plays, or tap the line to add a point and then choose its value. Moves play back at the same moments every time.'), top, chips, nav, canvas, line, point, main, foot, quiet);
   setTimeout(() => { refresh(); loop(); }, 0); return box;
 }

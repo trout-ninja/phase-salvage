@@ -513,11 +513,67 @@ export function setupRecorder(root,api){
     }
     return ++song.passSerial;
   }
+  /* ---------- a take in progress survives a crash ---------- */
+  // While you record, the notes so far and the drones' sound in short pieces are written to storage every second or two.
+  // They are cleared once the take is saved or dropped. If the app dies first, the next start turns them into a take.
+  const soundNow=()=>api.soundPatch?.()??api.getPatch();
+  let saver=null,saverChain=Promise.resolve();
+  const saverDo=work=>{saverChain=saverChain.then(work).catch(()=>{});return saverChain;};
+  function saverWrite(run,t,duration){
+    const now=ctx.currentTime,piece=(from,to)=>{const n=run.bits++,got=api.getExtrasCapture(run.start+from,to-from);saverDo(async()=>{const buf=await got.catch(()=>null);if(saver!==run)return;if(buf&&audible(buf)){run.list.push({n,at:from});await store('put','rescue-bit:'+n,wav(buf,0,buf.length));}});};
+    const upTo=Math.min(duration,now-run.start-.25);
+    if(api.getExtrasCapture&&(upTo-run.from>=2.5||t.done&&duration-run.from>.05)&&api.extrasSounding?.(run.start+run.from)){const to=t.done?duration:upTo;piece(run.from,to);run.from=to;}
+    else if(upTo-run.from>=2.5)run.from=upTo;
+    const take=clone({id:t.id,name:t.name,patch:t.patch,events:t.events,duration,start:t.start,sourceKey:t.sourceKey,...(t.lead?{lead:t.lead,leadEvents:t.leadEvents}:{})});
+    saverDo(async()=>{if(saver===run)await store('put','rescue',{folderId:song.folderId,when:Date.now(),take,list:run.list.slice()});});
+  }
+  function saverTick(now){
+    if(!session?.record||!liveCurrent||session.preroll||session.fix||session.automationBase||punch||!storageReady||now<session.passStart+.9)return;
+    if(saver?.id!==liveCurrent.id){if(saver)saverClear(saver.id);saver={id:liveCurrent.id,start:session.passStart,from:0,bits:0,list:[],at:-9};}
+    if(now-saver.at<1.4)return;saver.at=now;saverWrite(saver,liveCurrent,Math.min(now-session.passStart,liveCurrent.duration));
+  }
+  function saverClear(id){
+    if(!saver||id&&saver.id!==id)return;const bits=saver.bits;saver=null;
+    saverDo(async()=>{await store('delete','rescue');for(let n=0;n<bits;n++)await store('delete','rescue-bit:'+n);});
+  }
+  // Put the pieces back where they were played.
+  async function joinPieces(list,duration){
+    let out=null,rate=48000,block=4;
+    for(const x of list){const blob=await store('get','rescue-bit:'+x.n).catch(()=>null);if(!blob)continue;const b=new Uint8Array(await blob.arrayBuffer()),v=new DataView(b.buffer);
+      if(!out){rate=v.getUint32(24,true);block=v.getUint16(32,true);const size=Math.ceil(duration*rate)*block;out=new Uint8Array(44+size);out.set(b.subarray(0,44));const o=new DataView(out.buffer);o.setUint32(4,36+size,true);o.setUint32(40,size,true);}
+      const at=44+Math.round(x.at*rate)*block;if(at<out.length)out.set(b.subarray(44,44+Math.min(b.length-44,out.length-at)),at);}
+    return out?new Blob([out],{type:'audio/wav'}):null;
+  }
+  async function bringBackTake(){
+    const got=await store('get','rescue').catch(()=>null);
+    if(got){
+      const t=got.take,ok=t&&typeof t.id==='string'&&Array.isArray(t.events)&&Array.isArray(t.patch?.layers)&&t.duration>0,home=got.folderId===song.folderId,known=[...recent,...song.takes].some(x=>x.id===t?.id);
+      const box=home?null:await store('get','recent:'+got.folderId).catch(()=>null);
+      if(ok&&!known&&(home||folders.list.some(f=>f.id===got.folderId))){
+        const sound=await joinPieces(Array.isArray(got.list)?got.list:[],t.duration).catch(()=>null),notes=t.events.some(e=>e.type==='on');
+        if(notes||sound){
+          if(!notes){t.events=[];t.droneOnly=true;}if(sound){await store('put','extras:'+t.id,sound);t.extras=true;}
+          t.name=(home?sectionAt(t.start,t.start+t.duration)?.name||'Take':'Take')+' · rescued';
+          if(home){addRecent(t);await queueWrite(()=>Promise.resolve());api.nudge?.('The app closed while you were recording. Your last '+Math.max(1,Math.round(t.duration))+' seconds are safe.',[['▶ Hear it',()=>{reviewChoice=t.id;hearTake().catch(e=>status(e.message));}],['★ Keep',()=>keep(t)]]);}
+          else if(!box?.takes?.some(x=>x.id===t.id))await store('put','recent:'+got.folderId,{latest:t.id,takes:[t,...(box?.takes||[])].slice(0,12)});
+        }
+      }
+      await store('delete','rescue').catch(()=>{});for(const x of got.list||[])await store('delete','rescue-bit:'+x.n).catch(()=>{});
+    }
+    const run=await store('get','sketch').catch(()=>null);
+    if(run?.open){delete run.open;await store('put','sketch',run).catch(()=>{});if(run.events?.length||run.chunks?.length)api.nudge?.('The app closed during your song run. '+clock(run.duration)+' of it is safe.',[['Open it',()=>openPlan(run)]]);}
+  }
   function freshTake(start,patch,held){
     const events=[...held.values()].map(e=>({...clone(e),t:0}));
     return {id:UID(),name:'Pass '+(++session.number),patch:clone(patch),events,duration:song.b-song.a,start:song.a,sourceKey:song.sourceKey,from:start};
   }
   function endPass(partial=false,end=0){
+    const id=liveCurrent?.id,t=finishPass(partial,end);
+    // Nothing worth saving came out of it.
+    if(id&&saver?.id===id&&!t&&!recent.some(x=>x.id===id)&&!extrasPassAudio.has(id))saverClear(id);
+    return t;
+  }
+  function finishPass(partial=false,end=0){
     if(!session||!liveCurrent)return;
     let t=liveCurrent;liveCurrent=null;
     for(const id of playbackRefs)liveEngine?.off(id);playbackRefs.clear();
@@ -547,11 +603,12 @@ export function setupRecorder(root,api){
       else livePassAudio.set(id,Promise.resolve(api.getLiveCapture(start,duration)).then(buf=>buf?wavSliced(buf,()=>slp(0)):null).catch(()=>null));
       if(api.getExtrasCapture&&api.extrasSounding?.(start))extrasPassAudio.set(id,Promise.resolve(api.getExtrasCapture(start,duration)).then(buf=>buf&&audible(buf)?wavSliced(buf,()=>slp(0)):null).catch(()=>null));
     }
+    if(saver?.id===t.id&&session.onePass)saverWrite(saver,{...t,done:true},t.duration);
     if(session.onePass){delete t.from;return t;}
     session.lastPlayed=t.id;
     if(session.record)reviewChoice='';
     delete t.from;
-    if(t.droneOnly){const keepIt=session.keepNext;session.keepNext=false;void Promise.resolve(extrasPassAudio.get(t.id)).then(sound=>{if(!sound)return;addRecent(t);if(keepIt)keep(t);});renderTakes();return;}
+    if(t.droneOnly){const keepIt=session.keepNext;session.keepNext=false;void Promise.resolve(extrasPassAudio.get(t.id)).then(sound=>{if(!sound){saverClear(t.id);return;}addRecent(t);if(keepIt)keep(t);});renderTakes();return;}
     addRecent(t);
     if(session.keepNext){session.keepNext=false;keep(t);}
     renderTakes();
@@ -562,8 +619,8 @@ export function setupRecorder(root,api){
     recent=recent.slice(0,12);if(!focused)focused=t.id;
     // The drones, chords and beat under an unkept pass are saved with it.
     const extra=extrasPassAudio.get(t.id),owner=song;
-    if(extra)void extra.then(blob=>blob&&owner===song&&recent.includes(t)?queueWrite(()=>store('put','extras:'+t.id,blob)).then(()=>{t.extras=true;if(owner===song)syncRecent();}):null).catch(()=>{});
-    renderTakes();
+    const kept=extra?extra.then(blob=>blob&&owner===song&&recent.includes(t)?queueWrite(()=>store('put','extras:'+t.id,blob)).then(()=>{t.extras=true;if(owner===song)syncRecent();}):null).catch(()=>{}):null;
+    renderTakes();if(saver?.id===t.id)void Promise.resolve(kept).then(()=>queueWrite(()=>Promise.resolve())).then(()=>saverClear(t.id));
   }
   function cuePass(t){
     const length=song.b-song.a;
@@ -576,7 +633,7 @@ export function setupRecorder(root,api){
     if(!session)return;const now=ctx.currentTime,len=song.b-song.a;
     if(session.preroll&&now>=session.passStart){
       liveCurrent.events=[...session.held.values()].map(e=>({...e,t:0}));
-      liveCurrent.patch=clone(api.getPatch());
+      liveCurrent.patch=clone(soundNow());
       const played=leadIn(session);if(played)Object.assign(liveCurrent,played);
       session.preroll=false;
     }
@@ -594,10 +651,11 @@ export function setupRecorder(root,api){
     if(now>=session.passStart+len){
       while(now>=session.passStart+len){endPass();session.passStart+=len+session.gap;
         if(session.gap)session.held.clear();
-        liveCurrent=freshTake(session.passStart,api.getPatch(),session.held);
+        liveCurrent=freshTake(session.passStart,soundNow(),session.held);
         session.replayIndex=0;}
       session.next=Math.max(session.next,session.passStart);
     }
+    saverTick(now);
     if(session.next<=now+.18){
       cuePass(session.next);if(!silentCount()){if(session.gap)metronome(session.next+len);else if(countsOver(session))metronome(session.next+len-60/song.bpm*song.meter);}
       session.next=session.onePass?Infinity:session.next+len+session.gap;
@@ -689,7 +747,7 @@ export function setupRecorder(root,api){
     for(const p of parts){const s0=Math.max(from,p.start),s1=Math.min(song.a,p.end);
       if(s1>s0){const s=source(p.buf,origin-(song.a-s0),s0-p.start,s1-s0);if(fixing&&s1===song.a){s.level.setValueAtTime(1,Math.max(ctx.currentTime,origin-.012));s.level.linearRampToValueAtTime(0,origin);}}}
     if(punch&&lead&&!fixing){const pre=Math.min(lead,song.a);if(pre>.01)source(inputBuffer,origin-pre,song.a-pre,pre);}
-    liveCurrent=freshTake(origin,api.getPatch(),session.held);
+    liveCurrent=freshTake(origin,soundNow(),session.held);
     session.replayIndex=0;
     interval=setInterval(tick,24);tick();decisionChanged();
     if(fixing){status('Listen… then play the fix when the loop turns red.');return;}
@@ -713,6 +771,7 @@ export function setupRecorder(root,api){
   function finishTransport(){
     for(const id of playbackRefs)liveEngine?.off(id);playbackRefs.clear();
     const fixed=session?.fix;
+    if(liveCurrent)saverClear(liveCurrent.id);
     api.stopLiveCapture?.();session=null;liveCurrent=null;punch=null;if(fixed)fixRestore(fixed);clearInterval(interval);
     for(const s of sourceNodes){try{s.stop();}catch{}}sourceNodes.clear();api.showCount?.('');q('[data-clock]').textContent='STOP';draw();renderTakes();decisionChanged();
   }
@@ -1465,8 +1524,8 @@ export function setupRecorder(root,api){
     const clockText=q('[data-clock]');clockText.textContent=t<0?'count '+Math.min(free.meter,Math.floor((t+bar)/(60/free.bpm))+1):'SONG '+clock(t);
     api.showCount?.(t<0?String(Math.min(free.meter,Math.floor((t+bar)/(60/free.bpm))+1)):'');
     // Drones, chords and beats are saved in pieces as you go, so a long run never fills the memory.
-    const piece=Math.max(1,Math.round(12/bar))*bar;if(t>free.from+piece+.3)freePiece(piece);
-    if(t-free.saved>10&&free.events.length){free.saved=t;const s=freeSketch(t);void store('put','sketch',{...s,chunks:s.chunks.slice()}).catch(()=>{});}
+    const piece=Math.max(1,Math.round(6/bar))*bar;if(t>free.from+piece+.3)freePiece(piece);
+    if(t-free.saved>5&&(free.events.length||free.chunks.length)){free.saved=t;free.wrote=true;const s=freeSketch(t);saverDo(()=>store('put','sketch',{...s,open:true,chunks:s.chunks.slice()}));}
     if(t>FREE_LIMIT)void freeStop('That is ten minutes, the longest run.');
   }
   function freePiece(len){
@@ -1488,8 +1547,8 @@ export function setupRecorder(root,api){
     const sketch=freeSketch(Math.max(.2,t));free=null;
     if(api.endSinglePass)api.endSinglePass();else liveEngine?.mute();
     for(const s of sourceNodes){try{s.stop();}catch{}}sourceNodes.clear();api.showCount?.('');q('[data-clock]').textContent='STOP';decisionChanged();
-    if(!sketch.events.some(e=>e.type==='on')){await run.busy;if(!run.chunks.length){api.stopLiveCapture?.();status('Nothing was played in that run. Try again when you are ready.');return;}}
-    await whileBusy('Cutting your run into parts…',async()=>{await run.busy;api.stopLiveCapture?.();sketch.chunks=run.chunks;await store('put','sketch',sketch).catch(()=>{});});
+    if(!sketch.events.some(e=>e.type==='on')){await run.busy;if(!run.chunks.length){if(run.wrote)saverDo(()=>store('delete','sketch'));api.stopLiveCapture?.();status('Nothing was played in that run. Try again when you are ready.');return;}}
+    await whileBusy('Cutting your run into parts…',async()=>{await run.busy;api.stopLiveCapture?.();sketch.chunks=run.chunks;await saverDo(()=>store('put','sketch',sketch));});
     // The drone and beat were part of the run. Silence them so you can hear the parts.
     api.hush?.();openPlan(sketch);if(note)status(note);
   }
@@ -2105,7 +2164,7 @@ export function setupRecorder(root,api){
   function clearDecision(){
     const old=decision;if(!old)return;
     decision=null;stopAudition();
-    const t=old.take;
+    const t=old.take;if(t)saverClear(t.id);
     if(t&&!song.takes.some(stored=>stored.id===t.id)){
       noteTake({kind:'discard',take:t,live:livePassAudio.get(t.id)});
       recent=recent.filter(candidate=>candidate.id!==t.id);livePassAudio.delete(t.id);quickAudio.delete(t.id);renders.delete(t.id);
@@ -2835,6 +2894,7 @@ export function setupRecorder(root,api){
     ensureSectionIds();const isNew=!song.folderId;syncFolderIndex();await loadRecent();usePadKey();refreshInputs();renderTakes();renderKeyMap();renderStructure();draw();
     storageReady=true;if(isNew)await flushSave();
     if(!isNew&&(song.takes.length||recent.length||song.sourceKey!=='demo'))status('Picked up “'+folderName()+'” where you left off.'+(recent.length?' '+recent.length+' unkept take'+(recent.length>1?'s are':' is')+' waiting in Takes.':''));
+    await bringBackTake().catch(()=>{});
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=recentReady=true;window.dispatchEvent(new CustomEvent('phase-song'));api.setTempo?.(quarterTempo(song));decisionChanged();}})();
   return {earSong,playedNotes,heardNotes,setPractice,event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},

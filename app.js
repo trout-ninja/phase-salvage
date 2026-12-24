@@ -16,6 +16,7 @@ import { setupRecorder } from './recorder.js';
 import { setupLearn } from './learn.js';
 import { setupPlayExtras } from './play-extras.js';
 import { setupSalvage } from './salvage-fx.js';
+import { setupGuide } from './quick-guide.js';
 
 const $ = selector => document.querySelector(selector);
 const countDisplay=$('#count-display');
@@ -148,14 +149,22 @@ function setPatch(next){
   if(!next || !Array.isArray(next.layers) || next.layers.length!==2) return;
   noteHistory(next);
   patch=clone(next);patch.tuning=songTuning;
-  engine?.setPatch(patch);
-  recordEvent({type:'patch',patch:clone(patch)});
+  // While moves run they add their own values on top a moment later.
+  if(!movingPatch){engine?.setPatch(patch);
+  recordEvent({type:'patch',patch:clone(patch)});}
   clearTimeout(persistTimer);persistTimer=setTimeout(()=>store('phase:current-patch',patch),250);
   updateVoicePicker();
   for(const fn of patchSubs) fn(clone(patch));
   window.dispatchEvent(new CustomEvent('phase-history'));
 }
+// Moves play the synth's controls without touching the sound you set.
+let movingPatch=null;
+function movePatch(next){
+  if(!next&&!movingPatch)return;movingPatch=next?{...clone(next),tuning:songTuning}:null;
+  engine?.setPatch(movingPatch||patch);recordEvent({type:'patch',patch:clone(movingPatch||patch)});
+}
 const api = {
+  movePatch,soundPatch:()=>clone(movingPatch||patch),
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{extras?.arpCut('pass');releaseNotes();engine?.mute();},
   audio, captureWarm:()=>captureIsWarm, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
@@ -488,7 +497,7 @@ api.labExtras=document.createElement('div');api.labExtras.className='px-labhost'
 const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
 // A dot on the button means the sound has changes you haven't saved.
 let editTimer;const markEdited=()=>{clearTimeout(editTimer);editTimer=setTimeout(()=>$('#save-sound').classList.toggle('edited',library.edited()),300);};patchSubs.add(markEdited);window.addEventListener('phase-library',markEdited);markEdited();$('#transpose').checked=transpose;
-api.warmExtras=warmExtras;api.show=show;api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
+api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.guide=id=>{show('manual');openGuide(id,()=>show('lab'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
 // Links such as index.html#lab/drones open that part of Lab.
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
