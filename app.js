@@ -164,6 +164,7 @@ function movePatch(next){
   engine?.setPatch(movingPatch||patch);recordEvent({type:'patch',patch:clone(movingPatch||patch)});
 }
 const api = {
+  synthTap:()=>engine?.analyser||null,songTap:()=>recorder?.songTap?.()||null,
   movePatch,soundPatch:()=>clone(movingPatch||patch),
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{extras?.arpCut('pass');releaseNotes();engine?.mute();},
@@ -497,7 +498,7 @@ api.labExtras=document.createElement('div');api.labExtras.className='px-labhost'
 const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
 // A dot on the button means the sound has changes you haven't saved.
 let editTimer;const markEdited=()=>{clearTimeout(editTimer);editTimer=setTimeout(()=>$('#save-sound').classList.toggle('edited',library.edited()),300);};patchSubs.add(markEdited);window.addEventListener('phase-library',markEdited);markEdited();$('#transpose').checked=transpose;
-api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.guide=id=>{show('manual');openGuide(id,()=>show('lab'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
+api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.running=()=>extras?.running();api.bringBack=r=>extras?.bringBack(r);api.guide=id=>{show('manual');openGuide(id,()=>show('lab'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
 // Links such as index.html#lab/drones open that part of Lab.
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
