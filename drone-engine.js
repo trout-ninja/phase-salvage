@@ -14,7 +14,7 @@ export const DRONE_WAVES = {
   choir: ['Choir · vowel', [1, .55, .3, .25, .5, .75, .5, .2, .1, .08, .16, .2, .1]],
   glass: ['Glass · bell-like', [1, 0, .32, 0, .1, 0, .24, 0, 0, .1, 0, 0, .12]]
 };
-export const ARP_SOUNDS = { pluck: 'Pluck', glass: 'Glass', square: 'Square', bass: 'Deep' };
+export const ARP_SOUNDS = { wave: 'The drone’s own wave', pluck: 'Pluck', glass: 'Glass', square: 'Square', bass: 'Deep' };
 
 let noise = null, curve = null; const rooms = new Map();
 function noiseBuffer(ctx) {
@@ -64,7 +64,8 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   lfo.connect(lCut); lfo.connect(lPitch); lfo.connect(lAmp).connect(trem.gain); lfo.connect(lPan).connect(pan.pan);
   w1.connect(wCut); w2.connect(wCut); w1.connect(wA); w2.connect(wB);
   for (const f of [f1, f2]) { lCut.connect(f.detune); wCut.connect(f.detune); } lCut.connect(airF.detune);
-  const plucks = keep(G(.6)); plucks.connect(duck);
+  // The arp joins before the tremolo and pan, so Oscillation moves it like the held drone. A synth voice passes one more filter for the sweep.
+  const plucks = keep(G(.6)), sweep = keep(F('lowpass', 20000, .3)); plucks.connect(trem); sweep.connect(plucks); lCut.connect(sweep.detune);
   let lastPluck = null, gateLen = null;   // the arp note and the pulse heard last, so the ending can let them ring
   let root = 40, spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
   const heading = new Map();   // skip what is already on its way there, so moving one control stays light
@@ -93,6 +94,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     to(subG.gain, clamp(d.sub * (1 + .5 * x), 0, 1.3) * .55); to(left.pan, -spread, .05); to(right.pan, spread, .05);
     cutoffNow = clamp(d.cutoff * 2 ** (x * 2.2), 60, 15000); to(f1.frequency, cutoffNow); to(f2.frequency, cutoffNow * 1.08); to(f1.Q, .4); to(f2.Q, d.q * 1.25);
     const grit = clamp(d.grit + up * .45, 0, 1), drive = .06 + grit * grit * 1.5; to(pre.gain, drive); to(post.gain, 1 / Math.min(5 * drive, .9 + 2.2 * drive) * (1 - .25 * grit));
+    to(sweep.frequency, d.osc.type === 'filter' && d.osc.depth > 0 ? clamp(cutoffNow * 3, 300, 12000) : 20000);
     to(airF.frequency, clamp(cutoffNow * 1.8, 300, 9000)); to(airG.gain, clamp(d.air * (1 + x) + up * .06, 0, 1.4) * .7);
     const o = d.osc, depth = o.type === 'none' ? 0 : o.depth; to(lfo.frequency, Math.max(.01, o.rate));
     to(lCut.gain, o.type === 'filter' ? depth * 2400 : 0); to(lPitch.gain, o.type === 'vibrato' ? depth * 60 : 0); to(lAmp.gain, o.type === 'tremolo' ? depth / 2 : 0); to(trem.gain, o.type === 'tremolo' ? 1 - depth / 2 : 1); to(lPan.gain, o.type === 'pan' ? depth : 0);
@@ -119,12 +121,15 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   function steady() { const t = at(); gateLen = null; hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
   // One arpeggio note. It opens with Brightness and Intensity like the drone does.
   function pluck(m, t, len, kind, accent, fade = 0) {
-    const f = droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, 3), g = G(0), extra = [o], peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
-    const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
+    const own = kind === 'wave', f = droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, own ? .6 + spec.q * 1.1 : 3), g = G(0), extra = [o], sweeps = spec?.osc.type === 'filter' && spec.osc.depth > 0, peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
+    const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? sweeps ? clamp(cutoffNow * 4, 500, 9000) : 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
     if (kind === 'glass') { const mod = O('sine', f * 3.5), mg = G(0); mg.gain.setValueAtTime(f * 5, t); mg.gain.setTargetAtTime(0, t, .09); mod.connect(mg).connect(o.frequency); extra.push(mod); }
+    if (own) { setWave(o, waveOf(spec.wave)); const u = clamp(spec.unison | 0, 1, 3), cents = 3 + 17 * spec.width; if (u > 1) { o.detune.value = -cents; for (let k = 1; k < u; k++) { const x = O('sine', f), xg = G(.6); setWave(x, waveOf(spec.wave)); x.detune.value = k === 1 ? cents : 0; x.connect(xg).connect(lp); extra.push(x); } } }
+    // Vibrato and Wander bend the pitch; Filter sweep and Wander move the brightness.
+    const links = [...extra.filter(x => x === o || own).flatMap(x => [[lPitch, x.detune], [wA, x.detune]]), [lCut, lp.detune], [wCut, lp.detune]]; for (const [a, b] of links) a.connect(b);
     o.connect(lp).connect(g).connect(plucks); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + .004); g.gain.setTargetAtTime(peak * .35, t + .004, .12); g.gain.setTargetAtTime(0, t + Math.max(.03, len), .05);
     lastPluck = { g, t, len, peak, o: extra, rung: false };
-    for (const s of extra) { s.start(t); s.stop(t + len + .4); } if (fade) ring(fade); o.onended = () => { o.disconnect(); lp.disconnect(); g.disconnect(); };
+    for (const s of extra) { s.start(t); s.stop(t + len + .4); } if (fade) ring(fade); o.onended = () => { for (const [a, b] of links) { try { a.disconnect(b); } catch { /* gone */ } } for (const x of extra) x.disconnect(); lp.disconnect(); g.disconnect(); };
   }
   // Restart the movement so its wave begins exactly at t.
   function align(t) {
@@ -135,5 +140,5 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   function dispose() { if (dead) return; dead = true; for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
   // voiceIn: where an arpeggio that plays a synth voice joins, so it shares this drone's arp volume, duck, echo and reverb.
-  return { voiceIn: plucks, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+  return { voiceIn: sweep, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
 }

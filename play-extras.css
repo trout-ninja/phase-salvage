@@ -332,3 +332,12 @@ button.dkey.down.w2{background:#c4e6ff;box-shadow:inset 0 0 0 2px #3f9be0,0 0 16
 /* Why does this work? */
 .why{margin:10px 0;padding:8px 12px;border:1px solid #6d8a7c;border-radius:8px}.why summary{min-height:36px;display:flex;align-items:center;font-weight:600;color:#ffdca6;cursor:pointer}.why p{margin:6px 0 10px}.why p b{color:#a9e8c0}.why i{color:#ffdca6;font-style:normal}
 .practice-choice{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+
+/* Controls that are waiting for another one */
+.px-idle>:not(.px-why){opacity:.5}.px-idle>input,.px-idle>select{filter:grayscale(1)}.px-only{grid-column:1/-1;flex-wrap:wrap;padding:10px;border:1px solid #7a6a41;border-radius:8px}.px-only p{flex:1 1 100%;margin:0}.px-only button{min-height:46px}.px-idle .px-why,.px-why{display:block;grid-column:1/-1;flex-basis:100%;margin-top:4px;font:600 12px/1.35 var(--mono);color:#ffcf71}
+/* Scenes */
+.px-scenes{display:flex;gap:4px;flex:0 0 auto}.px-row .px-scene{flex:0 0 auto;min-width:36px;max-width:112px;padding-inline:9px;overflow:hidden;text-overflow:ellipsis;border-color:#d08b5a;color:#ffd9b8}.px-row .px-scene.on{background:linear-gradient(#e9a26b,#c97b45);color:#24150a;border-color:#ffd0a8}
+.px-row .px-scene.next{animation:scene-wait .32s ease-in-out infinite alternate}@keyframes scene-wait{from{background:#3a2414}to{background:#e9a26b;color:#24150a}}
+.px-row .px-scene.add{border-style:dashed;opacity:.85}
+.scene-card{grid-column:1/-1;display:grid;gap:8px;padding:12px;border:1px solid #7a5a41;border-radius:8px;background:#1b1712}.scene-card.on{border-color:#e9a26b}.scene-card input[type=text]{min-height:46px;padding:4px 10px;font-size:17px;background:#0b1718;color:#e2ede4;border:1px solid #4d6862;border-radius:4px}.scene-card p{margin:0}.scene-card .px-line button{min-height:46px;flex:1 1 auto}
+@media (prefers-reduced-motion:reduce){.px-row .px-scene.next{animation:none;outline:2px solid #ffd0a8}}

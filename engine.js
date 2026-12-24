@@ -134,10 +134,10 @@ export const pedalDefs = {
   drive:{name:'Drive / Fuzz',params:{amount:['Drive',0,1,.01,.34],mode:['Fuzz (0 off / 1 on)',0,1,1,0],tone:['Tone (Hz)',300,14000,10,4400],mix:['Blend',0,1,.01,.56]}},
   filter:{name:'Filter / Wah',params:{cutoff:['Toe position (Hz)',100,7000,10,1300],resonance:['Resonance',.5,13,.1,4],env:['Envelope follow',0,1,.01,0]}},
   compressor:{name:'Compressor',params:{threshold:['Threshold (dB)',-60,0,1,-23],ratio:['Ratio',1,20,.1,4],attack:['Attack (s)',.001,.3,.001,.012],release:['Release (s)',.01,1,.01,.2],output:['Makeup (dB)',0,18,.5,2]}},
-  eq:{name:'Three-band EQ',params:{low:['Low shelf (dB)',-18,18,.5,0],mid:['Mid gain (dB)',-18,18,.5,0],freq:['Mid frequency (Hz)',120,6000,10,800],high:['High shelf (dB)',-18,18,.5,0]}},
+  eq:{name:'Three-band EQ',params:{low:['Low shelf (dB)',-18,18,.5,0],mid:['Mid gain (dB)',-18,18,.5,0],freq:['Mid frequency (Hz) · needs Mid gain',120,6000,10,800],high:['High shelf (dB)',-18,18,.5,0]}},
   chorus:{name:'Chorus',params:{rate:['Rate (Hz)',.08,8,.01,.78],depth:['Depth',0,1,.01,.55],mix:['Blend',0,1,.01,.4]}},
-  tremolo:{name:'Tremolo',params:{rate:['Rate (Hz)',.1,18,.1,4],depth:['Depth',0,1,.01,.7],shape:['Square (0 off / 1 on)',0,1,1,0],sync:['Beat length (0 = free)',0,2,.125,0]}},
-  delay:{name:'Delay / Reverse',params:{time:['Time (s)',.012,2,.001,.24],feedback:['Feedback',0,.88,.01,.35],mix:['Echo level',0,1,.01,.35],mode:['Reverse (0 off / 1 on)',0,1,1,0],sync:['Beat length (0 = free)',0,2,.125,0]}},
+  tremolo:{name:'Tremolo',params:{rate:['Rate (Hz)',.1,18,.1,4],depth:['Depth',0,1,.01,.7],shape:['Square (0 off / 1 on)',0,1,1,0],sync:['Beat length (0 = use Rate)',0,2,.125,0]}},
+  delay:{name:'Delay / Reverse',params:{time:['Time (s)',.012,2,.001,.24],feedback:['Feedback',0,.88,.01,.35],mix:['Echo level',0,1,.01,.35],mode:['Reverse (0 off / 1 on)',0,1,1,0],sync:['Beat length (0 = use Time)',0,2,.125,0]}},
   reverb:{name:'Reverb',params:{room:['Hall (0 room / 1 hall)',0,1,1,0],decay:['Decay (s)',.15,5,.05,1.2],predelay:['Pre-delay (s)',0,.24,.001,.019],mix:['Blend',0,1,.01,.25]}}
 };
 export function makePedal(type) {
