@@ -1,6 +1,7 @@
 import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
+import { setupTempo } from './tempo.js';
 import { setupSynthScreen } from './synth-screen.js';
 import { setupExpression } from './expression.js';
 import { setupStrikeControls } from './strike-controls.js';
@@ -164,6 +165,9 @@ function movePatch(next){
   if(!next&&!movingPatch)return;movingPatch=next?{...clone(next),tuning:songTuning}:null;
   engine?.setPatch(movingPatch||patch);recordEvent({type:'patch',patch:clone(movingPatch||patch)});
 }
+let jam=read('phase:jam-tempo',null);if(!(jam>=30&&jam<=300))jam=null;
+// Echoes and tempo-locked wobbles in the synth sound follow along.
+const followTempo=()=>{const v=api.songTempo();if(jam!=null||tempoOwned){tempoOwned=jam!=null;if(Math.abs((patch.bpm||0)-v)>.01)api.setTempo(v);}};let tempoOwned=false;
 const api = {
   synthTap:()=>engine?.analyser||null,songTap:()=>recorder?.songTap?.()||null,
   movePatch,soundPatch:()=>clone(movingPatch||patch),
@@ -199,7 +203,9 @@ const api = {
   },
   setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
   // While practising slowly, arps, drones, beats and the click slow down with the song.
-  songTempo:()=>{const t=recorder?.trackInfo();return t?t.tempo*(t.practice||1):patch.bpm;},
+  songTempo:()=>{const t=recorder?.trackInfo();if(jam!=null&&!(t?.playing||t?.recording||t?.auditioning))return jam;return t?t.tempo*(t.practice||1):patch.bpm;},
+  // A tempo of your own, for when the song isn't playing. A recording always keeps its own.
+  jam:()=>jam,setJam(v){jam=Number.isFinite(v)&&v>=30&&v<=300?v:null;store('phase:jam-tempo',jam);followTempo();window.dispatchEvent(new CustomEvent('phase-tempo'));},
   scaleSteps:()=>[...scales[selection.scale]],
   view: name=>show(name),
   livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id,undefined,e.fade);else if(e.type==='slide')engine.slide(e.id,e.midi);},
@@ -517,13 +523,14 @@ api.swapHeld=change=>{const down=[...new Set([...held.keys(),...arpPads])].map(i
 api.cleanSlate=(name,from)=>{
   const kept=extras.isBlank()&&!library.edited()&&patch.name==='Round Bass'?null:from?library.snapshot():library.stash('Before '+String(name||'new song').replace(/\.[^.]+$/,'').slice(0,40));
   if(kept===false){status('This phone has no room to save your sounds, so nothing was reset.');return false;}
-  releaseNotes();extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);
+  releaseNotes();api.setJam(null);extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);
   extras.nudge(kept?from?'Clean slate. “'+from+'” keeps the sounds you had.':'Clean slate. What you had is saved as “'+kept.name+'”.':'Clean slate, ready for this song.',kept?[['↶ Bring it back',()=>library.wear(kept)]]:[]);return true;
 };
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
+const tempoPanel=setupTempo({api,recorder,extras});api.tempoPanel=()=>tempoPanel.open();api.letGo=when=>{extras?.letGo?.(when);};window.addEventListener('phase-tempo',followTempo);followTempo();
 // Tempo and time signature, within reach of Play.
 const meterRow=document.createElement('div');meterRow.className='recording-fields meter-row';
 meterRow.innerHTML='<label class="count-choice"><span>Tempo (BPM)</span><input id="song-tempo" type="number" inputmode="decimal" min="30" max="300" step="any"></label><label class="count-choice"><span>Time signature</span><select id="song-signature">'+signatureOptions('4/4')+'</select></label>';
