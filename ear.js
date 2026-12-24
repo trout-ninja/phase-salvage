@@ -87,10 +87,10 @@ export function hears(ctx) {
 /* ---------- inventing candidates ---------- */
 const pick = (r, list) => list[Math.floor(r() * list.length)], bell = r => (r() + r() + r() - 1.5) / 1.5;
 const nudge = (r, v, lo, hi, w) => clamp(v + bell(r) * (hi - lo) * (.06 + w * .42), lo, hi), nudgeLog = (r, v, lo, hi, w) => clamp(v * 2 ** (bell(r) * (.3 + w * 2.4)), lo, hi), rnd = (v, n = 2) => +v.toFixed(n);
-export const DRONE_LOCKS = { notes: ['voicing', 'voices', 'octave', 'shift', 'third', 'follow', 'note', 'chase', 'pure'], sound: ['wave', 'cutoff', 'q', 'sub', 'grit', 'air', 'unison', 'intensity'], movement: ['width', 'beat', 'wander', 'osc'], rhythm: ['pulse', 'arp', 'swell', 'release', 'barLock'], space: ['space', 'size', 'echo', 'echoDiv'] };
+export const DRONE_LOCKS = { notes: ['voicing', 'voices', 'octave', 'shift', 'third', 'follow', 'note', 'chase', 'ride', 'pure'], sound: ['wave', 'cutoff', 'q', 'sub', 'grit', 'air', 'unison', 'intensity'], movement: ['width', 'beat', 'wander', 'osc'], rhythm: ['pulse', 'arp', 'swell', 'release', 'barLock'], space: ['space', 'size', 'echo', 'echoDiv'] };
 export function rollDrone(r, { presets, now, want, locks, scale, unused, key }) {
   const w = want.wild, s = want.speed, from = now && r() > .15 + w * .8 ? now : pick(r, presets), other = pick(r, presets), d = copy(from), take = (g, p) => { if (r() < p) for (const k of DRONE_LOCKS[g]) if (other[k] !== undefined) d[k] = copy(other[k]); };
-  take('sound', w * .35); take('movement', w * .6); take('space', w * .5); d.chase = false; d.follow = true; if (d.arp.on && d.arp.only && r() < .6) { d.arp.only = false; d.arp.on = false; }
+  take('sound', w * .35); take('movement', w * .6); take('space', w * .5); d.chase = d.ride = false; d.follow = true; if (d.arp.on && d.arp.only && r() < .6) { d.arp.only = false; d.arp.on = false; }
   d.cutoff = Math.round(nudgeLog(r, d.cutoff, 180, 5200, w)); d.q = rnd(nudge(r, d.q, .6, 7, w)); d.grit = rnd(nudge(r, d.grit, 0, .75, w)); d.sub = rnd(nudge(r, d.sub, 0, .9, w)); d.air = rnd(nudge(r, d.air, 0, .4, w)); d.width = rnd(nudge(r, d.width, .1, 1, w)); d.wander = rnd(nudge(r, d.wander, 0, 1, w));
   if (r() < .1 + w * .45) d.wave = pick(r, ['sine', 'triangle', 'pulse', 'sawtooth', 'organ', 'reed', 'choir', 'glass']); if (r() < w) d.unison = pick(r, [1, 2, 2, 3]);
   if (r() < .35 + w * .5) { d.voicing = pick(r, ['root', 'root', 'fifth', 'fifth', 'octaves', 'power', 'triad', 'seventh', 'cloud', 'sus2', 'sus4', 'fourths']); d.third = false; } if (d.voicing === 'rub' && want.tense < .6) d.voicing = 'fifth';

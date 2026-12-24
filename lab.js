@@ -119,11 +119,22 @@ export function setupLab(root, api) {
       glide:['glide','glideMode','glideCurve','legato','priority','mono'].includes(key),
       alternate:key==='altPan', pureSine:useTestSignal && store.tone==='Pure sine'});
   }
+  // Some controls only work once another one is up. Those are greyed and say which.
+  const waitsFor = {detune:l=>(l.unison??1)>1||'Turn Unison voices up to 2 or 3 first',spread:l=>(l.unison??1)>1||'Turn Unison voices up to 2 or 3 first',vibratoRate:l=>l.vibrato>0||'Turn Vibrato depth up first',
+    subWaveform:l=>l.subMix>0||'Turn Sub mix up first',subOctave:l=>l.subMix>0||'Turn Sub mix up first',filterDecay:l=>l.envAmount>0||l.fm>0||'Turn Filter sweep or FM amount up first',
+    glide:l=>(l.glideMode??'off')!=='off'||'Set Glide on to Overlap or All notes first',glideCurve:l=>(l.glideMode??'off')!=='off'||'Set Glide on to Overlap or All notes first',legato:l=>(l.mono??true)||'Turn Monophonic on first',priority:l=>(l.mono??true)||'Turn Monophonic on first'};
+  const waiting = () => {const l=api.getPatch().layers[store.layer];return Object.keys(waitsFor).filter(k=>waitsFor[k](l)!==true).join();};
+  let waitingShown = '';
+  function idle(field,key) {
+    const why=waitsFor[key]?.(api.getPatch().layers[store.layer]);waitingShown=waiting();
+    if(typeof why==='string'){field.classList.add('px-idle');field.append(node('small','px-why',why));}return field;
+  }
+  const recheck = () => {if(waiting()!==waitingShown)render();};
   function slider(key) {
-    return control(parameters[key],api.getPatch().layers[store.layer][key],v=>changeLayer(key,v),()=>preview(key));
+    return idle(control(parameters[key],api.getPatch().layers[store.layer][key],v=>changeLayer(key,v),()=>{preview(key);recheck();}),key);
   }
   function enumField(label,key,choices,fallback,asNumber = false) {
-    return select(label,choices,api.getPatch().layers[store.layer][key] ?? fallback,v=>{changeLayer(key,asNumber ? +v : v);preview(key);});
+    return idle(select(label,choices,api.getPatch().layers[store.layer][key] ?? fallback,v=>{changeLayer(key,asNumber ? +v : v);preview(key);recheck();}),key);
   }
   function flag(label,key,fallback) {
     const l=api.getPatch().layers[store.layer];
