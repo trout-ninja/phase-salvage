@@ -108,7 +108,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     to(verbSend.gain, d.space * (1 + .3 * x) * .75); to(echoSend.gain, d.echo * .8); to(echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
   }
   const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };
-  function on() { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, spec.swell / 3.2)); }
+  function on(swell = spec.swell) { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, swell / 3.2)); }
   // Is there still a note to fade, or did the last one already end?
   const speaking = () => { const t = at(); return !!lastPluck && t < lastPluck.t + lastPluck.len + .08; }, open = () => !gateLen || at() < gateLen;
   function ring(s) {
@@ -116,7 +116,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     p.g.gain.cancelScheduledValues(t); p.g.gain.setValueAtTime(v, t); p.g.gain.setTargetAtTime(0, t, Math.max(.006, s / 4.5)); for (const o of p.o) { try { o.stop(t + s * 1.7 + .1); } catch { /* over */ } }
   }
   // from: when the ending begins. A pulse that is open stays open, so it is the fade you hear and not the gap.
-  function off(from = 0) { const t = Math.max(at(), from); if (from > at() + .001) { const g = gate.gain; hold(g, at()); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(1, t + .012); } else if (gateLen && open()) { hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .03); } if (from > at() + .001) { env.gain.setTargetAtTime(0, t, Math.max(.006, spec.release / 4.5)); return; } hold(env.gain, t); env.gain.setTargetAtTime(0, t, Math.max(.006, spec.release / 4.5)); }
+  function off(from = 0, release = spec.release) { const t = Math.max(at(), from); if (from > at() + .001) { const g = gate.gain; hold(g, at()); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(1, t + .012); } else if (gateLen && open()) { hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .03); } if (from > at() + .001) { env.gain.setTargetAtTime(0, t, Math.max(.006, release / 4.5)); return; } hold(env.gain, t); env.gain.setTargetAtTime(0, t, Math.max(.006, release / 4.5)); }
   function pulse(t, len, c) {
     gateLen = t + .008 + Math.max(len, c.attack) + c.decay * .3;
     const g = gate.gain, floor = 1 - c.depth, a = Math.min(Math.max(.002, c.attack), len); hold(g, t); g.setTargetAtTime(floor, t, .0015);
