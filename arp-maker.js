@@ -10,7 +10,8 @@ function read(text) {
 }
 export const READY = [
   ['alberti', 'Broken chord', '1!323 1!323'], ['gallop', 'Gallop', '1!.11 3!.11 1!.11 4!.33'], ['bounce', 'Octave bounce', '1!1^11^ 3!3^33^'], ['tresillo', 'Tresillo', '1!..3 ..4. 1!..3 ..4.'],
-  ['stabs', 'Stab and run', '(123)!-. 1234 (123)!. 4321 ....'], ['holes', 'Holes in it', '1!.34 .3.1 4!.31 ..34'], ['climb', 'Climb and drop', '1!234 1^2^3^4^! 4321 1v...'], ['five', 'Five against', '1!3241']
+  ['stabs', 'Stab and run', '(123)!-. 1234 (123)!. 4321 ....'], ['holes', 'Holes in it', '1!.34 .3.1 4!.31 ..34'], ['climb', 'Climb and drop', '1!234 1^2^3^4^! 4321 1v...'], ['five', 'Five against', '1!3241'],
+  ['falls', 'Falls', '5!.43 2.1. 4!.32 1...'], ['strut', 'Off-beat strut', '.1!.1 ..3. .1!.4 .3.1^'], ['crawl', 'Crawl', '1!-... ..1. ...3 1v!...'], ['roll', 'Three over four', '1!35 2!43'], ['skank', 'Skank', '.(123)!.(123)'], ['heart', 'Heartbeat', '1!.1. .... ....'], ['toy', 'Tumble', '1!43 2!54 3!5 1^4']
 ].map(([id, name, t]) => { const s = read(t).slice(0, MAX_STEPS); return { id: 'r:' + id, name, n: s.length, s }; });
 export function cleanPattern(p) {
   if (!p || !Array.isArray(p.s) || typeof p.name !== 'string') return null; const n = clamp(Math.round(p.n) || 8, 1, MAX_STEPS);
@@ -27,13 +28,25 @@ export function playStep(p, notes, i) {
 // Whole arps to start from: a voice, a pattern, a feel and a shape.
 export const ARP_THEMES = {
   'Glass rain': { about: 'Bells that climb and fall in an echo.', voice: 'f:Glass Bell', pattern: 'updown', div: .25, oct: 2, gate: .5, chord: 'seventh', fade: 3, shape: { echo: .4, verb: .35 } },
-  'Acid crawl': { about: 'A squelchy little line that never sits still.', voice: 'f:Phuture · Acid Sweep', pattern: 'r:holes', div: .25, oct: 1, gate: .45, chord: 'triad', fade: .6, shape: { res: .25, echo: .15 } },
+  'Acid crawl': { about: 'A squelchy little line that never sits still.', voice: 'f:Acid Slide', pattern: 'r:holes', div: .25, oct: 1, gate: .45, chord: 'triad', fade: .6, shape: { res: .25, echo: .15 } },
   'Moroder motor': { about: 'Straight octave eighths. Pure drive.', voice: 'f:Moroder · Offbeat Echo', pattern: 'r:bounce', div: .25, oct: 1, gate: .4, chord: 'power', fade: .5 },
-  'Folk fingers': { about: 'A nylon broken chord, close to fingerpicking.', voice: 'f:Nylon Pluck', pattern: 'r:alberti', div: .5, oct: 1, gate: .9, chord: 'triad', fade: 1.5, swing: .12, shape: { verb: .2 } },
+  'Folk fingers': { about: 'A nylon broken chord, close to fingerpicking.', voice: 'f:Harp', pattern: 'r:alberti', div: .5, oct: 1, gate: .9, chord: 'triad', fade: 1.5, swing: .12, shape: { verb: .2 } },
   'Haunted mallets': { about: 'Copper mallets with missing steps, in a big room.', voice: 'f:Copper Mallet', pattern: 'r:tresillo', div: .25, oct: 1, gate: .7, chord: 'ninth', fade: 4, shape: { verb: .5 } },
-  'Chip runner': { about: 'Tiny, bright and fast.', voice: 'f:Chip Pulse', pattern: 'up', div: .125, oct: 2, gate: .5, chord: 'triad', fade: 0 },
+  'Chip runner': { about: 'Tiny, bright and fast.', voice: 'f:Game Hero', pattern: 'up', div: .125, oct: 2, gate: .5, chord: 'triad', fade: 0 },
   'Slow orbit': { about: 'Soft pad notes that overlap into a cloud.', voice: 'f:Orbit Pad', pattern: 'pedal', div: 1, oct: 2, gate: 1, chord: 'ninth', fade: 5, shape: { verb: .4 } },
   'Reese stabs': { about: 'Heavy stabs with a run between them.', voice: 'f:Reese Bass', pattern: 'r:stabs', div: .25, oct: 1, gate: .5, chord: 'triad', fade: .4, shape: { bright: -.1 } },
+  'Koto falls': { about: 'Plucked strings tumbling down, with gaps to breathe.', voice: 'f:Koto Snap', pattern: 'r:falls', div: .25, oct: 1, gate: .9, chord: 'sus2', fade: 2.5, shape: { echo: .3, verb: .25 } },
+  'Clav strut': { about: 'Choppy and funky, always a little off the beat.', voice: 'f:Clav Funk', pattern: 'r:strut', div: .25, oct: 1, gate: .4, chord: 'seventh', fade: .3, swing: .18 },
+  'Church bells': { about: 'Slow bells ringing over each other in a big room.', voice: 'f:Glass Bell', pattern: 'pedal', div: 1, oct: 2, gate: 1, chord: 'triad', fade: 6, shape: { bright: -.1, release: .8, verb: .6 } },
+  '808 crawl': { about: 'A few long booms and a lot of space.', voice: 'f:808 Boom', pattern: 'r:crawl', div: .25, oct: 1, gate: 1, chord: 'power', fade: .8 },
+  'Choir steps': { about: 'Voices climbing one chord note at a time.', voice: 'f:Choir Ahs', pattern: 'updown', div: 1, oct: 1, gate: 1, chord: 'seventh', fade: 4, shape: { bright: .1 } },
+  'Kalimba loop': { about: 'Three against four on a thumb piano. It never lands where you expect.', voice: 'f:Thumb Piano', pattern: 'r:roll', div: .25, oct: 1, gate: .8, chord: 'ninth', fade: 2, barLock: false, shape: { verb: .2 } },
+  'Rave ladder': { about: 'Fast stabs climbing two octaves.', voice: 'f:Rave Stab', pattern: 'up', div: .25, oct: 2, gate: .5, chord: 'triad', fade: .8, shape: { echo: .2 } },
+  'Wobble walk': { about: 'Slow bass notes, each with its own wobble.', voice: 'f:Wobble Bass', pattern: 'updown', div: 1, oct: 1, gate: .95, chord: 'power', fade: .4 },
+  'Dub skank': { about: 'Off-beat melodica chords falling into an echo.', voice: 'f:Melodica', pattern: 'r:skank', div: .5, oct: 1, gate: .35, chord: 'triad', fade: 2, shape: { echo: .3 } },
+  'Tin toy': { about: 'A quick, slightly out-of-tune toy piano.', voice: 'f:Tin Piano', pattern: 'r:toy', div: .25, oct: 1, gate: .6, chord: 'ninth', fade: 1 },
+  'Rain gutter': { about: 'Harp notes at random. It never repeats itself.', voice: 'f:Harp', pattern: 'random', div: 1 / 3, oct: 2, gate: .8, chord: 'sus2', fade: 3, shape: { echo: .45, verb: .4 } },
+  'Heartbeat': { about: 'Two low thumps, then room.', voice: 'f:Deep Kick', pattern: 'r:heart', div: .25, oct: 1, gate: .8, chord: 'power', fade: .3 },
   'Your own synth': { about: 'Plain arp in whatever voice your keys are set to.', voice: 'synth', pattern: 'up', div: .25, oct: 1, gate: .55, chord: 'triad', fade: 1.5 }
 };
 

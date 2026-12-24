@@ -198,7 +198,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
   panel.setAttribute('aria-labelledby', 'play-loop-heading');
   panel.innerHTML = `
     <div class="loop-heading"><div><h2 id="play-loop-heading">Loop editor</h2><span data-loop-name></span></div>
-      <button data-loop-op="bass-line" aria-pressed="false">Bass line</button><button data-loop-op="takes">Analyze song ›</button><button data-loop-op="close" aria-label="Close loop editor">Done</button></div>
+      <button data-loop-op="audition" class="loop-play">▶ Play</button><button data-loop-op="bass-line" aria-pressed="false">Bass line</button><button data-loop-op="takes">Analyze song ›</button><button data-loop-op="close" aria-label="Close loop editor">Done</button></div>
     <canvas data-loop-detail aria-label="Backing waveform. Drag the A, B and C sliders below it, or pick one and use the nudge controls."></canvas>
     <div class="abc-lane" data-lane><button type="button" class="abc-handle" data-handle="from" data-letter="A" role="slider" aria-label="A: playback starts"><b>A</b><span>play</span></button><button type="button" class="abc-handle" data-handle="start" data-letter="B" role="slider" aria-label="B: the take starts"><b>B</b><span>rec</span></button><button type="button" class="abc-handle" data-handle="end" data-letter="C" role="slider" aria-label="C: the take ends"><b>C</b><span>end</span></button></div>
     <div class="loop-readings">
@@ -218,7 +218,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       <div role="group" aria-label="Nudge selected target"><button data-loop-op="earlier" aria-label="Nudge earlier">−</button>
       <select data-loop-step aria-label="Nudge step"><option value="0.001">1 ms</option><option value="0.01" selected>10 ms</option><option value="0.1">100 ms</option><option value="beat">1 beat</option><option value="bar">1 bar</option></select>
       <button data-loop-op="later" aria-label="Nudge later">+</button></div>
-      <button data-loop-op="undo" aria-label="Undo loop change">↶<span class="word"> Undo</span></button><button data-loop-op="redo" aria-label="Redo loop change">↷<span class="word"> Redo</span></button><button data-loop-op="hear-line" hidden>Hear take</button><button data-loop-op="audition">Play loop</button>
+      <button data-loop-op="undo" aria-label="Undo loop change">↶<span class="word"> Undo</span></button><button data-loop-op="redo" aria-label="Redo loop change">↷<span class="word"> Redo</span></button><button data-loop-op="hear-line" hidden>Hear take</button>
     </div>
     <div class="loop-footer"><span data-line-caption hidden></span><p data-loop-hint id="loop-time-hint" role="status"></p></div>`;
   host.append(panel);
@@ -294,7 +294,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     const sp = recorder.span(), many = sp.n + ' ' + sp.unit + (sp.n === 1 ? '' : 's'); if (q('[data-loop-span]').textContent !== many) q('[data-loop-span]').textContent = many;
     for (const [op, label, no] of [['span-back', 'Back by ' + many, sp.first], ['span-less', 'One fewer ' + sp.unit, sp.n <= 1], ['span-more', 'One more ' + sp.unit, sp.last], ['span-on', 'On by ' + many, sp.last]]) { const e = q('[data-loop-op="' + op + '"]'); e.setAttribute('aria-label', label); e.disabled = t.recording || no; }
     const auditionButton = q('[data-loop-op="audition"]');
-    const auditionLabel = t.recording ? 'Stop recording' : t.playing ? 'Stop loop' : 'Play loop';
+    const auditionLabel = t.recording ? '■ Stop recording' : t.playing ? '■ Stop' : '▶ Play';
     if (auditionButton.textContent !== auditionLabel) auditionButton.textContent = auditionLabel;
     const bySection = t.snap === 'section', cut = recorder.sectionEdges().length > 2;
     const tip = bySection && !cut ? 'This song isn’t cut into sections yet. Tap ✂ Find sections, or change Lock.' :
