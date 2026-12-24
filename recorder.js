@@ -2240,8 +2240,9 @@ export function setupRecorder(root,api){
   }
   async function showAnalyzer(name){
     const d=q('details[data-cat=analyze]');if(d){d.open=true;requestAnimationFrame(()=>d.scrollIntoView({block:'start',behavior:'smooth'}));}
-    try{await analysis(true);const n=song.keyMap?.length||0;status('Loaded '+name+' and analyzed it'+(n>1?': '+n+' key areas found':'')+'. The loop is the whole track ('+fmt(trackLength)+' s). Tap a key, a key-change part or a bass setting below.');}
-    catch(error){status('Loaded '+name+'. '+(error?.message||'Analysis is unavailable.')+' Tap Analyze track to try again.');}
+    const mine=song.sourceKey,fresh=()=>{if(song.sourceKey!==mine||!api.cleanSlate?.(folderName()||name))return;if(fit){fit.original=clone(api.getPatch());if(fit.recipes?.length)fitPanel(false);}};
+    try{await analysis(true);const n=song.keyMap?.length||0;fresh();status('Loaded '+name+' and analyzed it'+(n>1?': '+n+' key areas found':'')+'. The loop is the whole track ('+fmt(trackLength)+' s). Tap a key, a key-change part or a bass setting below.');}
+    catch(error){fresh();status('Loaded '+name+'. '+(error?.message||'Analysis is unavailable.')+' Tap Analyze track to try again.');}
   }
   function currentDemoTake(){
     const d=song.b-song.a,unit=Math.min(60/song.bpm,d/4),events=[];

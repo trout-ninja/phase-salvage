@@ -280,9 +280,9 @@ function startNote(id,midi){
 const arpPads=new Set();let arpSerial=0;
 // fade: this note is the last one, and takes that long to die away.
 // own: the arp's own voice, when it isn't the synth's. Those notes are captured as sound beside the drones, not as notes in the take.
-function playArp(midi,at,length,fade=null,own=null){
+function playArp(midi,at,length,fade=null,own=null,accent=false){
   if(!engine||recorder?.inputLocked?.()||strikes.active('mute'))return null;
-  const id='arp'+(++arpSerial),on={type:'on',id,midi,ghost:strikes.active('ghost'),accent:strikes.active('accent')},end=at+length;
+  const id='arp'+(++arpSerial),on={type:'on',id,midi,ghost:strikes.active('ghost'),accent:accent||strikes.active('accent')},end=at+length;
   if(own){own.on(id,midi,on,at);own.off(id,end,fade);extras?.noteStruck(id,midi,at,length+(fade||0)*.4);return {end,ring(s){own.ring(id,s);}};}
   engine.on(id,midi,on,at);engine.off(id,end,fade);const off={type:'off',id,...(fade!=null?{fade}:{})};
   const send=(e,time)=>setTimeout(()=>recordEvent({...e,time}),Math.max(0,(time-ctx.currentTime)*1000));
@@ -488,6 +488,15 @@ api.warmExtras=warmExtras;api.show=show;api.hush=()=>extras?.stopAll();api.hushD
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
 api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};
+// Switch between synth and arp with fingers down: whatever is held carries straight on in the new mode.
+api.swapHeld=change=>{const down=[...new Set([...held.keys(),...arpPads])].map(id=>[id,activeNotes.get(id)]);down.forEach(([id])=>stopNote(id));change();for(const [id,m] of down)if(m!=null)startNote(id,m);};
+// A new song starts clean. What you had is kept as a setup first.
+api.cleanSlate=name=>{
+  const kept=extras.isBlank()&&!library.edited()&&patch.name==='Round Bass'?null:library.stash('Before '+String(name||'new song').replace(/\.[^.]+$/,'').slice(0,40));
+  if(kept===false){status('This phone has no room to save your sounds, so nothing was reset.');return false;}
+  releaseNotes();extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);
+  extras.nudge(kept?'Clean slate. What you had is saved as “'+kept.name+'”.':'Clean slate, ready for this song.',kept?[['↶ Bring it back',()=>library.load('setup',kept)]]:[]);return true;
+};
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
