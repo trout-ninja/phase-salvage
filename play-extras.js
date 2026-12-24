@@ -890,8 +890,10 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const allOn = () => drones.some(Boolean) && drones.every((d, i) => !d || live[i]);
   let togetherB = null; const showTogether = () => { if (togetherB?.isConnected) togetherB.textContent = allOn() ? '■ Stop all' : '▶ Hear all together'; };
   function togetherNow() { if (allOn()) live.forEach((_, i) => droneOff(i)); else drones.forEach((d, i) => { if (d && !live[i]) droneOn(i, null, true).catch(e => api.status?.(e.message)); }); }
+  let tempoB = null; const tempoNow = () => String(+bpm().toFixed(1)); window.addEventListener('phase-tempo', () => { if (tempoB?.isConnected) { tempoB.textContent = '♩ ' + tempoNow(); tempoB.setAttribute('aria-label', 'Tempo ' + tempoNow() + '. Open speed and bars'); } });
   function renderRow() {
     showTogether();
+    const speed = button('♩ ' + tempoNow(), () => api.tempoPanel?.(), 'px-tempo'); speed.setAttribute('aria-label', 'Tempo ' + tempoNow() + '. Open speed and bars'); tempoB = speed;
     row.replaceChildren(); row.classList.toggle('split', split.on); document.body.classList.toggle('drones-on', live.some(Boolean)); document.body.classList.toggle('drone-split', split.on);
     if (split.on) row.append(splitTools()); const sceneBar = sceneChips(); if (split.on) row.querySelector('.dk-b')?.prepend(sceneBar); else row.append(sceneBar);
     if (moves().lanes.some(l => l.pts.length)) { const b = button('〜 Moves', () => { moves().off = !moves().off; takes?.()?.saveMoves(); renderRow(); api.status?.(moves().off ? 'Moves are off for this song' : 'Moves are on for this song'); }, 'px-moves' + (moves().off ? '' : ' on')); b.setAttribute('aria-pressed', String(!moves().off)); b.title = 'Recorded control moves for this song · hold to edit in Lab'; longPress(b, () => openLab('moves')); row.append(b); }
@@ -899,6 +901,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     // While the arp is on, its quick controls lead the row: a whole arp, its speed, its pattern, its voice.
     const latch = button(arpRuns() ? '■ Latch' : 'Latch', () => setLatch(!keyArp.latch), 'px-latch' + (keyArp.latch ? ' on' : '') + (arpRuns() ? ' live' : '')); latch.setAttribute('aria-pressed', String(keyArp.latch)); latch.title = 'The arp keeps going when you let go';
     if (!keyArp.on && arpRuns()) { if (split.on) row.querySelector('.dk-b')?.prepend(latch); else row.append(latch); }
+    if (split.on) row.querySelector('.dk-a')?.firstElementChild?.after(speed); else row.prepend(speed);
     if (keyArp.on) {
       const pickArp = el('select', 'px-voice px-theme'); pickArp.setAttribute('aria-label', 'Arp'); const mine = savedArps(), known = keyArp.name && (mine.some(a => a.name === keyArp.name) || ARP_THEMES[keyArp.name]);
       if (!known) pickArp.add(new Option(keyArp.name || 'Arp', '', true, true));
@@ -1130,8 +1133,9 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   /* ---------- the Drones screen: a set of pads for each drone ---------- */
   const screenHost = document.getElementById('drones-content'), touches = new Map();
   const padMidi = (i, pc) => { const d = drones[i], base = d.follow ? d.octave + 1 : Math.floor(d.note / 12); return 12 * base + pc; };
+  const brief = () => { const t = takes?.()?.trackInfo?.(); return !split.hold && read('phase:let-go', 'play') !== 'never' && !!(t?.playing || t?.auditioning); };
   function padGo(i, pc) {
-    split.hold = true; if (split.own || made().length < 2) { split.sung[i] = false; const m = padMidi(i, pc); place(i, m); droneOn(i, m, true).catch(e => api.status?.(e.message)); save(); return; }
+    if (!brief()) split.hold = true; if (split.own || made().length < 2) { split.sung[i] = false; const m = padMidi(i, pc); place(i, m); droneOn(i, m, true).catch(e => api.status?.(e.message)); save(); return; }
     // The drone you tap plays the note. The others gather around it.
     const list = [i, ...made().filter(j => j !== i)]; for (const j of list) split.act[j] = true; const from = SEATS.map(j => drones[j] ? seat(j) : 0); for (const [j, m] of spread(padMidi(i, pc), list, j => from[j])) { place(j, m); droneOn(j, m, true).catch(e => api.status?.(e.message)); } save();
   }
@@ -1145,7 +1149,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       b.onpointerdown = e => { if (e.pointerType === 'mouse' && e.button !== 0) return; e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { /* the touch has ended */ } if (lit(i, pc)) { if (split.own) droneOff(i); else made().forEach(j => droneOff(j)); return; } touches.set(e.pointerId, pc); padGo(i, pc); };
       // Slide along the pads to glide. Leaving this drone's pads does nothing.
       b.onpointermove = e => { if (!touches.has(e.pointerId)) return; const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest('.ds-pad'); if (!hit || hit.parentNode !== pads) return; const to = +hit.dataset.pc; if (to !== touches.get(e.pointerId)) { touches.set(e.pointerId, to); padGo(i, to); } };
-      b.onpointerup = b.onpointercancel = b.onlostpointercapture = e => touches.delete(e.pointerId);
+      b.onpointerup = b.onpointercancel = b.onlostpointercapture = e => { if (!touches.delete(e.pointerId) || !brief()) return; if (split.own || made().length < 2) droneOff(i); else made().forEach(j => droneOff(j)); };
       b.onclick = e => { if (e.detail === 0 && !e.pointerType) { if (lit(i, pc)) droneOff(i); else padGo(i, pc); } }; pads.append(b); }
     const vol = el('label', 'ds-vol'), r = el('input'); r.type = 'range'; r.min = 0; r.max = 1; r.step = .01; r.value = d.level; r.setAttribute('aria-label', d.name + ' volume'); r.oninput = () => { d.level = +r.value; droneRefresh(i); }; r.onchange = () => { ui.touched.add(i); save(); renderLab(); }; vol.append(el('span', '', 'Vol'), r);
     box.append(head, pads, vol, quickBox(i, () => [i])); return box;
@@ -1579,6 +1583,22 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     arpActive: () => keyArp.on, arpDown: keyArpDown, arpUp: keyArpUp,
     // The drone steps back under each synth note, by its own Duck amount.
     noteStruck, noteEnded, roomClear, arpCut, rollFor: openRoll,
+    // Lets go of whatever is still held: drones, a latched arp, and Hold itself. Keys you touch still play.
+    letGo(when) {
+      const mode = read('phase:let-go', 'play'); if (mode === 'never' || (when === 'rec' && mode !== 'both')) return; const had = live.some(Boolean) || arpRuns() || split.hold;
+      if (live.some(Boolean)) live.forEach((_, i) => droneOff(i)); if (keyArp.latch) setLatch(false); if (arpRuns()) arpCut(); if (!had) return; split.hold = false; save(); renderRow(); lightKeys(); renderScreen(); api.status?.('Held keys let go and Hold is off. Touch a key to play along.');
+    },
+    letGoMode: v => { if (v) { write('phase:let-go', v); if (v === 'never') api.status?.('Held drones and arps keep going when the song starts.'); } return read('phase:let-go', 'play'); },
+    // Every speed in one place, for the ♩ panel. Drone speeds are those of the drones whose numbers are lit.
+    speeds: () => { const list = answering(), d = drones[list[0]], w = api.getPatch().layers[0]; return { drones: list.length, arp: keyArp.div, pulse: d?.pulse.on ? d.pulse.div : null, droneArp: d?.arp.on ? d.arp.div : null, wobble: w.wobble > 0 ? w.wobbleSync > 0 ? w.wobbleSync : 'free' : null, swing: beats.swing || 0, click: beatRun.click }; },
+    async setSpeed(what, v) {
+      if (what === 'arp') { keyArp.div = v; arpNext = -1; }
+      else if (what === 'swing') { beats.swing = v; keyArp.swing = v; }
+      else if (what === 'click') { if (beatRun.click !== v) await beatsToggle('click'); return; }
+      else if (what === 'wobble') { const p = api.getPatch(); for (const l of p.layers) { if (l.enabled === false) continue; if (v === 'off') l.wobble = 0; else if (v !== 'free') { l.wobbleSync = v; if (!(l.wobble > 0)) l.wobble = 2; } } api.newStep?.(); api.setPatch(p); }
+      else for (const i of answering()) { const part = drones[i][what === 'pulse' ? 'pulse' : 'arp']; part.on = v !== 'off'; if (part.on) part.div = v; ui.touched.add(i); droneRefresh(i); }
+      save(); renderRow(); renderLab(); renderScreen();
+    },
     // For the idea catcher: the bar line at or before t if something was keeping time, and when a drone, chord or arp was last heard.
     barLineBefore: t => gridAt >= 0 && gridBar && (songRuns() || rhythmAt >= t) ? gridAt + Math.floor((t - gridAt + .06) / gridBar) * gridBar : null,
     soundedAt: () => live.some(Boolean) || chordHeld.size || seq.on || arpRuns() ? now() : Math.min(now(), Math.max(lastTouch, droneTouch)),

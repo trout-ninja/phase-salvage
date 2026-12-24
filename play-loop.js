@@ -205,6 +205,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       <label class="abc-a">A <input type="text" data-loop-from inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="A, playback start time" aria-describedby="loop-time-hint"></label>
       <label class="abc-b">B <input type="text" data-loop-start inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="B, take start time" aria-describedby="loop-time-hint"></label>
       <label class="abc-c">C <input type="text" data-loop-end inputmode="decimal" enterkeyhint="done" autocomplete="off" spellcheck="false" aria-label="C, take end time" aria-describedby="loop-time-hint"></label>
+      <div role="group" aria-label="How much you work on" class="loop-span"><button data-loop-op="span-back">◂</button><button data-loop-op="span-less">−</button><b data-loop-span></b><button data-loop-op="span-more">+</button><button data-loop-op="span-on">▸</button></div>
       <span data-loop-gain title="Display magnification; the audio level stays the same."></span><span data-loop-view></span></div>
     <div class="loop-tools loop-zoom" role="group" aria-label="Waveform view">
       <button data-loop-op="out" aria-label="Zoom out">Zoom −</button><button data-loop-op="in" aria-label="Zoom in">Zoom +</button>
@@ -290,6 +291,8 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     q('[data-loop-op="in"]').disabled = viewEnd - viewStart <= .01001;
     q('[data-loop-op="out"]').disabled = room < .00001;
     for (const el of panel.querySelectorAll('[data-loop-mode], [data-loop-step], [data-loop-op="earlier"], [data-loop-op="later"]')) el.disabled = t.recording;
+    const sp = recorder.span(), many = sp.n + ' ' + sp.unit + (sp.n === 1 ? '' : 's'); if (q('[data-loop-span]').textContent !== many) q('[data-loop-span]').textContent = many;
+    for (const [op, label, no] of [['span-back', 'Back by ' + many, sp.first], ['span-less', 'One fewer ' + sp.unit, sp.n <= 1], ['span-more', 'One more ' + sp.unit, sp.last], ['span-on', 'On by ' + many, sp.last]]) { const e = q('[data-loop-op="' + op + '"]'); e.setAttribute('aria-label', label); e.disabled = t.recording || no; }
     const auditionButton = q('[data-loop-op="audition"]');
     const auditionLabel = t.recording ? 'Stop recording' : t.playing ? 'Stop loop' : 'Play loop';
     if (auditionButton.textContent !== auditionLabel) auditionButton.textContent = auditionLabel;
@@ -297,7 +300,7 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     const tip = bySection && !cut ? 'This song isn’t cut into sections yet. Tap ✂ Find sections, or change Lock.' :
       mode === 'from' ? (t.rollMode === 'mark' ? 'A: playback starts here, then the take starts at B.' : t.rollMode === 'a' ? 'Drag A left of B to hear the song lead into your take.' : 'A is set to “' + rollNames[t.rollMode] + '”. Drag it to choose your own point.') :
       mode === 'move' ? 'Drag to move B and C together.' : mode === 'start' ? 'B: the take starts here.' : 'C: the take ends here.';
-    const snap = bySection ? cut ? ' Tap a section to pick it.' : '' : t.snap && t.snap !== 'free' ? ' Locked to ' + t.snap + 's.' : '';
+    const snap = bySection ? cut ? ' Tap a section, or drag across several.' : '' : t.snap && t.snap !== 'free' ? ' Locked to ' + t.snap + 's.' : '';
     const hint = errorMessage || (t.recording ? 'Stop recording to edit the loop.' :
       editingField ? 'Enter seconds or m:ss.mmm. Press Done to set the time.' :
       showBassLine && model?.notes ? 'Ghost = dashed blue · Accent = striped gold' : tip + snap);
@@ -437,8 +440,9 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
     // so every slider can still reach both ends of the wave.
     let value = pos + drag.offset * (drag.handle ? Math.max(0, 1 - Math.abs(event.clientX - drag.startX) / 40) : 1);
     if (!drag.moved && Math.abs(event.clientX - drag.startX) > 5) drag.moved = true;
-    if (t.snap === 'section' && !drag.handle && !drag.moved && mode !== 'from' && recorder.sectionEdges().length > 2) {
-      drag.candidate = sectionUnder(pos); drawDetail(t); return;
+    if (t.snap === 'section' && !drag.handle && mode !== 'from' && mode !== 'move' && recorder.sectionEdges().length > 2) {
+      // Tap one section, or drag across several to take them all.
+      const from = sectionUnder(drag.origin), to = drag.moved ? sectionUnder(pos) : from; drag.candidate = {a:Math.min(from.a, to.a), b:Math.max(from.b, to.b)}; drawDetail(t); return;
     }
     if (drag.grabbed && Math.abs(event.clientX - drag.startX) < 1) {
       drag.candidate = {a:drag.a, b:drag.b}; drawDetail(t); return;
@@ -517,6 +521,10 @@ export function setupPlayLoop({trigger, host, recorder, openTakes}) {
       cutButton.textContent = 'Listening…'; cutButton.disabled = true;
       try { await recorder.cutSections(); setView(0, info().duration, info().duration); } catch (error) { errorMessage = error.message; }
       cutButton.textContent = '✂ Find sections';
+    }
+    else if (op?.startsWith('span-')) {
+      try { const n = recorder.span().n; await (op === 'span-back' ? recorder.stepSpan(-1) : op === 'span-on' ? recorder.stepSpan(1) : recorder.setSpan(n + (op === 'span-more' ? 1 : -1))); } catch (error) { errorMessage = error.message; }
+      const now = info(), wide = viewEnd - viewStart; if (now.b - now.a > wide) setView(now.a - (now.b - now.a) * .06, (now.b - now.a) * 1.12, now.duration); else if (now.a < viewStart || now.b > viewEnd) setView((now.a + now.b) / 2 - wide / 2, wide, now.duration);
     }
     else if (op === 'undo' || op === 'redo') {
       try { await (op === 'undo' ? recorder.undoLoop() : recorder.redoLoop()); } catch (error) { errorMessage = error.message; }

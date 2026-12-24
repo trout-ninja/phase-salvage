@@ -384,6 +384,32 @@ export function setupRecorder(root,api){
     const all=[0,trackLength,...song.regions.flatMap(r=>[r.a,r.b])].filter(t=>t>=0&&t<=trackLength+.001).sort((x,y)=>x-y);
     return all.filter((t,i)=>!i||t-all[i-1]>.02);
   }
+  /* ---------- how many bars or sections you work on, and moving on by that many ---------- */
+  const lines=unit=>{if(unit==='section')return sectionEdges();const bar=60/song.bpm*song.meter,out=[];let t=song.downbeat-Math.ceil(song.downbeat/bar)*bar;for(;t<=trackLength+.01;t+=bar)if(t>-.01)out.push(Math.max(0,t));if(out.length<2)return [0,trackLength];if(trackLength-out.at(-1)>.05)out.push(trackLength);return out;};
+  const closest=(list,t)=>list.reduce((x,y,i)=>Math.abs(y-t)<Math.abs(list[x]-t)?i:x,0);
+  const hasSections=()=>sectionEdges().length>2;
+  const spanUnit=()=>hasSections()&&(song.stepBy||(song.snap==='bar'||song.snap==='beat'?'bar':'section'))==='section'?'section':'bar';
+  // The parts of the song between two points, by name. A longer stretch is told by its ends.
+  function stretchName(a,b){
+    const e=sectionEdges(),i=closest(e,a),j=closest(e,b);if(Math.abs(e[i]-a)>.03||Math.abs(e[j]-b)>.03||j-i<2)return sectionAt(a,b)?.name||sectionLabel(a,b);
+    const names=[];for(let k=i;k<j;k++)names.push(sectionAt(e[k],e[k+1])?.name||sectionLabel(e[k],e[k+1]));if(names.some(x=>/^\d+:\d|^Bars? \d/.test(x)))return sectionLabel(a,b);return names.length>3?names[0]+' to '+names.at(-1):names.join(' + ');
+  }
+  function span(){
+    const unit=spanUnit(),e=lines(unit),i=closest(e,song.a),j=Math.max(i+1,closest(e,song.b));
+    return {unit,n:Math.max(1,j-i),i,j,name:stretchName(song.a,song.b),first:song.a<.05||i<=0,last:j>=e.length-1,sections:hasSections(),max:e.length-1};
+  }
+  async function goSpan(i,n){const e=lines(spanUnit()),a=e[i],b=e[Math.min(e.length-1,i+n)];if(!(b-a>.05))return;await setPlayRegion(a,b);renderSections();status(stretchName(a,b)+' · B to C is '+fmt(b-a)+' s.');}
+  async function setSpan(n){const s=span(),k=clamp(Math.round(n),1,s.max-s.i);song.spanSize=k;await goSpan(s.i,k);}
+  // Moves on by as much as you have now. The last stretch can be shorter, and going back gives you the full size again.
+  async function stepSpan(dir){
+    const s=span(),n=dir<0&&s.last&&song.spanSize>s.n?song.spanSize:s.n;
+    if(dir>0&&s.last){status('That is the end of the track.');return;}if(dir<0&&s.i<=0){status('That is the start of the track.');return;}
+    if(dir>0)song.spanSize=n;const i=dir>0?s.j:Math.max(0,s.i-n);await goSpan(i,dir<0?Math.min(n,s.i-i||n):n);
+  }
+  function spanBy(unit){song.stepBy=unit==='bar'?'bar':'section';scheduleSave();const s=span();status(unit==='bar'?'Moving by bars.':'Moving by sections.');return goSpan(s.i,s.n);}
+  // The stretch after a point: as many parts as asked for.
+  function reach(a,n){const e=lines(spanUnit()),i=closest(e,a);if(Math.abs(e[i]-a)>.05||i>=e.length-1)return null;const b=e[Math.min(e.length-1,i+n)];return {a,b,name:stretchName(a,b),n:Math.min(n,e.length-1-i),max:e.length-1-i};}
+  const covered=(a,b)=>{const e=lines(spanUnit()),i=closest(e,a),j=closest(e,b);return Math.abs(e[i]-a)<.05&&Math.abs(e[j]-b)<.05?j-i:0;};
   function setSnap(value){
     if(session?.record)throw Error('Stop recording to change the lock.');
     song.snap=['beat','bar','section'].includes(value)?value:'free';refreshInputs();scheduleSave();
@@ -681,6 +707,66 @@ export function setupRecorder(root,api){
   // One tap, one start. While a start is on its way, and just after a take begins, another tap on Rec is
   // a double tap. It used to cancel the take.
   let starting=0,startedAt=-1e9;
+  /* ---------- stopped partway through: that much is a take, and the next one picks up from there ---------- */
+  // Looks at this take alone. The best place to go on from is a bar line near the stop with nothing ringing across it.
+  function assessEnd(t){
+    const beat=60/song.bpm,bar=beat*song.meter,stop=t.start+t.duration,on=new Map(),notes=[];
+    for(const e of sorted(t.events)){if(e.type==='on'){if(on.has(e.id))notes.push([on.get(e.id),e.t]);on.set(e.id,e.t);}else if(e.type==='off'||e.type==='mute')for(const id of e.type==='mute'?[...on.keys()]:[e.id])if(on.has(id)){notes.push([on.get(id),e.t]);on.delete(id);}}
+    for(const v of on.values())notes.push([v,Infinity]);
+    const line=(step,lo,hi)=>{const out=[];for(let i=Math.ceil((lo-song.downbeat)/step-1e-6);song.downbeat+i*step<=hi+1e-6;i++)out.push(song.downbeat+i*step);return out.filter(x=>x<=trackLength-.2);};
+    const cost=x=>{const at=x-t.start,cut=notes.some(([a,b])=>a<at-.09&&b>at+.09&&b!==Infinity),held=notes.some(([a,b])=>a<at-.09&&b===Infinity),redo=notes.filter(([a])=>a>=at-.09).length;return (cut?1.2:0)+(held?.3:0)+Math.abs(stop-x)/bar*.8+(x>stop?.2:0)+Math.min(1,redo*.08);};
+    let list=line(bar,Math.max(t.start+bar*.9,stop-3*bar),stop+beat*.6);if(!list.length)list=line(beat,t.start+beat*.9,stop+beat*.3);if(!list.length)return {at:stop,clean:false,bar,beat,stop,notes};
+    const at=list.reduce((a,b)=>cost(b)<=cost(a)?b:a);return {at,clean:!notes.some(([a,b])=>a<at-t.start-.09&&b>at-t.start+.09),bar,beat,stop,notes};
+  }
+  const placeName=x=>{const beat=60/song.bpm,n=Math.round((x-song.downbeat)/beat*4)/4,b=Math.floor(n/song.meter+1e-6),k=n-b*song.meter;return 'bar '+(b+1)+(k>.05?', beat '+(+(k+1).toFixed(2)):'');};
+  // A copy of the take that ends at x. Notes still down there are let go. The whole thing stays in Takes as it was.
+  async function endAt(t,x){
+    const d=x-t.start,name=sectionAt(t.start,x)?.name||sectionLabel(t.start,x),cut={...clone(t),id:UID(),duration:d,name:name+' · take '+(triesAt(t.start,x)+1)},on=new Set();delete cut.extras;
+    cut.events=sorted(t.events).filter(e=>e.t<d-.004);for(const e of cut.events){if(e.type==='on')on.add(e.id);if(e.type==='off')on.delete(e.id);if(e.type==='mute')on.clear();}for(const id of on)cut.events.push({type:'off',id,t:Math.min(d,t.duration)});
+    song.tries={...song.tries,[triesKey(t.start,x)]:triesAt(t.start,x)+1};
+    const ex=await getExtras(t).catch(()=>null);if(ex){const n=Math.min(ex.length,Math.ceil(d*ex.sampleRate)),b=ctx.createBuffer(ex.numberOfChannels,n,ex.sampleRate),f=Math.min(n,Math.round(.03*ex.sampleRate));for(let c=0;c<b.numberOfChannels;c++){const o=b.getChannelData(c);o.set(ex.getChannelData(c).subarray(0,n));for(let i=0;i<f;i++)o[n-1-i]*=i/f;}extrasPassAudio.set(cut.id,wavSliced(b,()=>slp(0)));}
+    else if(cut.droneOnly)delete cut.droneOnly;
+    return cut;
+  }
+  const carryDialog=document.createElement('dialog');carryDialog.className='approve-dialog carry-dialog';document.body.append(carryDialog);
+  // wanted: where the whole stretch was meant to end.
+  function carryOn(t,wanted){
+    const A=assessEnd(t),opts=[],add=(x,label)=>{if(x>t.start+A.beat*.9&&x<trackLength-.2&&!opts.some(o=>Math.abs(o[0]-x)<.03))opts.push([x,label]);};
+    add(A.at,'Best spot · '+placeName(A.at)+(Math.abs(A.at-A.stop)<.05?', where I stopped':''));for(const [n,label] of [[A.beat,'1 beat before that'],[A.bar,'1 bar before that'],[2*A.bar,'2 bars before that'],[4*A.bar,'4 bars before that']])add(A.at-n,label+' · '+placeName(A.at-n));add(A.stop,'Exactly where I stopped · '+clock(A.stop));
+    let lead='bar2';try{lead=localStorage.getItem('phase:carry-lead')||'bar2';}catch{/* private */}
+    const back=A.stop-A.at,beats=Math.max(1,Math.round(back/A.beat)),why=back>A.beat*.6?'You stopped about '+(back/A.bar>=.95?Math.round(back/A.bar*10)/10+(back/A.bar<1.05?' bar':' bars'):beats+(beats===1?' beat':' beats'))+' after the start of '+placeName(A.at)+'. '+(A.clean?'Nothing is ringing across that spot, so the join will be clean.':'It’s the closest bar line, though a note was still ringing there.'):'You stopped right around '+placeName(A.at)+(A.clean?', and nothing is cut off there.':'.');
+    carryDialog.innerHTML='<div class="dialog-title"><h2>Got it: '+clock(t.duration)+' saved as a take</h2></div><p>'+safe(why)+(!song.gridSource&&song.sourceKey!=='demo'&&!song.made?' <b>This song’s bar lines aren’t set yet, so that spot is a guess. Takes → Analyze → Apply estimated grid sets them.</b>':'')+'</p>'+
+      '<label class="approve-pick">Next take starts at <select data-c="at">'+opts.map(([x,l],i)=>'<option value="'+i+'">'+safe(l)+'</option>').join('')+'</select></label>'+
+      '<label class="approve-pick">Play up to it from <select data-c="lead">'+[['bar1','1 bar before'],['bar2','2 bars before'],['bar4','4 bars before'],['song','the start of the song'],['a','no lead-up']].map(([v,l])=>'<option value="'+v+'"'+(v===lead?' selected':'')+'>'+l+'</option>').join('')+'</select></label>'+
+      '<p data-c="note"></p><div class="approve-actions"><button type="button" data-c="go" class="tape-yes">● Carry on</button><button type="button" data-c="hear">▶ Hear it</button><button type="button" data-c="again">Start over</button><button type="button" data-c="later">Not now</button></div>';
+    const c=k=>carryDialog.querySelector('[data-c='+k+']'),pick=()=>opts[+c('at').value][0],note=()=>{const x=pick(),lost=A.notes.filter(([a])=>a>=x-t.start-.09).length;c('note').textContent='This take ends there too'+(lost?', so you replay the last '+(lost===1?'note':lost+' notes'):'')+'. You’ll hear it lead into the new one.';};c('at').onchange=note;note();
+    c('later').onclick=()=>carryDialog.close();
+    c('hear').onclick=()=>{carryDialog.close();reviewChoice=t.id;void hearTake().catch(e=>status(e.message));api.nudge?.('Saved '+clock(t.duration)+' as a take.',[['● Carry on',()=>carryOn(t,wanted)]]);};
+    c('again').onclick=()=>{carryDialog.close();void tapRecord().catch(e=>status(e.message));};
+    c('go').onclick=async()=>{
+      const x=pick(),from=c('lead').value;try{localStorage.setItem('phase:carry-lead',from);}catch{/* private */}carryDialog.close();
+      try{
+        const cut=await endAt(t,x),r=ensureSection(t.start,x);await keep(cut);if(!song.takes.some(v=>v.id===cut.id))throw Error('There is no room to save that take. Free some space and try again.');
+        r.pick=cut.id;const end=wanted>x+A.beat*.9?wanted:trackLength,old=sectionAt(t.start,wanted);
+        // The stretch this one was cut from is empty now.
+        if(old?.rest&&!old.pick&&!old.bounced)song.regions=song.regions.filter(v=>v!==old);if(!sectionAt(x,end))ensureSection(x,end).rest=true;await setPlayRegion(x,end);setRollFrom(from);renderSections();scheduleSave();await start(true);
+      }catch(error){status(error.message);}
+    };
+    carryDialog.showModal();settleTaps(carryDialog);
+  }
+  // Called when you stop a recording yourself, before anything is cleared.
+  function stopEarly(){
+    const s=session;if(!s?.record||s.fix||punch||s.automationBase||!liveCurrent||ctx.currentTime<s.passStart+.6)return ()=>{};
+    const whole=song.b-song.a,wanted=song.b,first=s.cycle?!cycle?.take:s.passStart===s.origin,before=latestPerformance;let kept=null;
+    // One take and Cycle used to drop an unfinished take. Now it is saved like any other.
+    if(s.onePass){kept=endPass(true,Math.min(whole,ctx.currentTime-s.passStart));if(kept)addRecent(kept);}
+    return ()=>{
+      const t=kept||(latestPerformance!==before?recent.find(v=>v.id===latestPerformance):null);if(!t||!/partial/.test(t.name))return false;
+      const bar=60/song.bpm*song.meter;if(!first||t.duration<bar*.5)return !!kept;
+      // A long stretch asks straight away. A short loop only offers, so it never gets in the way.
+      if(whole>=bar*7.5||whole>=20)carryOn(t,wanted);else api.nudge?.('Saved '+clock(t.duration)+' as a take.',[['● Carry on from there',()=>carryOn(t,wanted)]]);return true;
+    };
+  }
   async function tapRecord(){
     if(free){await freeStop();return;}
     const now=performance.now();if(starting&&now-starting<4000)return;
@@ -710,10 +796,12 @@ export function setupRecorder(root,api){
     if(practice){stopPractice();decisionChanged();if(!record){status('Stopped.');return;}}
     if(!record&&!base&&!punch&&!session&&!cycle&&!resuming&&practiceSpeed()<1)return startPractice();
     if(session?.fix){stop();status('Stopped. The take is as it was.');return;}
-    if(session?.onePass){const cycling=session.cycle;stop();status(cycling?(cycle?.take?'Stopped. That unfinished take was dropped. Tap Retake, or Accept the last one.':'Stopped. Tap Rec to start again.'):'One-take recording canceled.');return;}
-    if(session){const armFromPlayback=record&&!session.record;stop();if(!armFromPlayback)return;}
+    if(session?.onePass){const cycling=session.cycle,after=stopEarly();stop();const saved=after();status(saved?'Stopped. What you played is saved as a take.'+(cycling&&cycle?.take?' Tap Retake, or Accept the last one.':''):'Stopped. Tap Rec to start again.');return;}
+    if(session){const armFromPlayback=record&&!session.record,after=stopEarly();stop();after();if(!armFromPlayback)return;}
     if(!cycle){muteClips=muteNext;muteNext=false;}
     const request=++startRequest;await ready();if(request!==startRequest)return;stopAudition();await Promise.race([Promise.resolve(api.startLiveCapture?.()).then(()=>{if(!session&&request!==startRequest)api.stopLiveCapture?.();}),slp(api.captureWarm?.()===false?600:90)]);if(request!==startRequest){if(!session)api.stopLiveCapture?.();return;}
+    // Held drones and a latched arp let go when the song starts, if that's how you have it set.
+    if(!base&&!punch&&!resuming&&!(cycle?.run>0))api.letGo?.(record&&!runOnce?'rec':'play');
     const fresh=record&&!base&&!punch,cycling=fresh&&recordMode()==='cycle',fixing=punch?.fix?punch:null,onePass=cycling||!!fixing||fresh&&recordMode()==='review';
     const gap=song.breather&&!onePass?60/song.bpm*song.meter:0;
     // Lead-up: play the song from an earlier point, with the takes already chosen there, and arrive at A.
@@ -1157,7 +1245,7 @@ export function setupRecorder(root,api){
     return parts.filter(p=>p.end>p.start);
   }
   async function playAssembled(fromLead){
-    stop();stopAudition();
+    stop();stopAudition();api.letGo?.('play');
     const request=++startRequest;await ready();if(request!==startRequest)return;
     const list=picked().filter(x=>!x.r.bounced);let from=0;
     if(fromLead){const prev=list.filter(x=>x.r.a<song.a-.02).pop();from=prev?prev.r.a:Math.max(0,song.a-60/song.bpm*song.meter);}
@@ -1473,7 +1561,8 @@ export function setupRecorder(root,api){
     if(quiet)return;
     if(flow.next!=='go')return ()=>whatNext(t,name);
     const starting=song.regions.filter(x=>near(x.a,a)&&!x.bounced).sort((x,y)=>(y.part?1:0)-(x.part?1:0));
-    const next=starting[0]||ensureSection(a,Math.min(trackLength,a+length));
+    // A take over two sections is followed by the next two.
+    const many=spanUnit()==='section'?covered(t.start,a):0,far=many>1?reach(a,many):null,next=far?ensureSection(far.a,far.b,far.name):starting[0]||ensureSection(a,Math.min(trackLength,a+length));
     await setPlayRegion(next.a,next.b);renderSections();scheduleSave();
     const rolling=recordMode()==='cycle'&&flow.after==='go';
     return async()=>{await start(rolling);
@@ -1671,7 +1760,7 @@ export function setupRecorder(root,api){
     return {rate,out};
   }
   async function startPractice(){
-    const speed=practiceSpeed(),request=++startRequest;await ready();if(request!==startRequest)return;stopAudition();if(!inputBuffer)throw Error('Load a song first.');
+    api.letGo?.('play');const speed=practiceSpeed(),request=++startRequest;await ready();if(request!==startRequest)return;stopAudition();if(!inputBuffer)throw Error('Load a song first.');
     if(song.b-song.a>121)throw Error('Practice speed works on loops up to two minutes. Bring B and C closer together.');
     const key=[song.sourceKey,song.a,song.b,speed,droneClips().length].join('|');
     if(practiceReady?.key!==key){const make=async()=>{const {rate,out}=loopTracks(),names=Object.keys(out),done=await stretch(names.map(k=>out[k]),speed,rate,()=>slp(0)),bufs={};names.forEach((k,i)=>{const b=ctx.createBuffer(2,done[i][0].length,rate);for(let c=0;c<2;c++)b.copyToChannel(done[i][c],c);bufs[k]=b;});return {key,bufs,len:done[0][0].length/rate};};
@@ -1776,30 +1865,35 @@ export function setupRecorder(root,api){
   /* ---------- after a take is accepted: where next? ---------- */
   async function whatNext(t,name){
     const end=t.start+t.duration,bar=60/song.bpm*song.meter,atEnd=end>=trackLength-.05;
+    const many=spanUnit()==='section'?covered(t.start,end):0;
     const range=a=>{
+      if(many>1){const far=reach(a,many);if(far)return far;}
       // A part that starts here sets the length. Otherwise the next take is as long as the last one.
       const part=orderedSections().filter(r=>near(r.a,a)).sort((x,y)=>(y.part?1:0)-(x.part?1:0)||(x.bounced?1:0)-(y.bounced?1:0))[0];
       return part?{a:part.a,b:part.b,name:part.name}:{a,b:Math.min(trackLength,a+t.duration),name:sectionLabel(a,Math.min(trackLength,a+t.duration))};
     };
     const firstBar=Math.max(0,Math.ceil((0-song.downbeat)/bar-1e-6)),bars=Math.max(1,Math.floor((trackLength-song.downbeat)/bar-firstBar+.01));
     const barStart=n=>clamp(song.downbeat+(firstBar+n-1)*bar,0,Math.max(0,trackLength-.1));
-    const parts=orderedSections(),after=atEnd?null:range(end),option=(v,text)=>'<option value="'+v+'">'+safe(text)+'</option>';
+    const parts=orderedSections();let after=atEnd?null:range(end);const option=(v,text)=>'<option value="'+v+'">'+safe(text)+'</option>';
     const nearBar=clamp(Math.round((end-song.downbeat)/bar)-firstBar+1,1,bars);
     const already=r=>song.regions.some(x=>x.bounced&&x.a<r.b-.05&&x.b>r.a+.05);
     if(after){
       const answer=await new Promise(resolve=>{
         const opens={'0':'right at B','0.5':'half a beat before B','1':'one beat before B','2':'two beats before B',bar:'one bar before B',free:''}[flow.early]??'one beat before B';
+        const about=()=>safe(name)+' is in the song. Next: <b>'+safe(after.name)+'</b>, '+clock(after.a)+'–'+clock(after.b)+'.'+(already(after)?' <b>That part already has bass. When you accept a new take, you can replace it or add to it.</b>':''),unit=spanUnit(),size=()=>Math.max(1,covered(after.a,after.b)),most=reach(after.a,999)?.max||1;
         askDialog.innerHTML='<div class="dialog-title"><h2>Proceed to next section?</h2></div>'+
-          '<p>'+safe(name)+' is in the song. Next: <b>'+safe(after.name)+'</b>, '+clock(after.a)+'–'+clock(after.b)+'.'+(already(after)?' <b>That part already has bass. When you accept a new take, you can replace it or add to it.</b>':'')+'</p>'+
+          '<p data-p="about">'+about()+'</p>'+(most>1?'<div class="tp-line next-size"><button type="button" data-size="-1" aria-label="One fewer '+unit+'">−</button><b data-p="size"></b><button type="button" data-size="1" aria-label="One more '+unit+'">+</button></div>':'')+
           '<p>Yes plays the song from the beginning with your new take in it, then records. '+(opens?'The pads stay locked and open '+opens+'.':'The pads stay open.')+'</p>'+whyBox(t)+
           '<div class="approve-actions"><button type="button" data-p="yes" class="tape-yes">Yes</button><button type="button" data-p="no">No</button><button type="button" data-p="else">Somewhere else…</button></div>';
-        for(const b of askDialog.querySelectorAll('[data-p]'))b.onclick=()=>{askDialog.close();resolve(b.dataset.p);};
+        const showSize=()=>{const n=size(),q=k=>askDialog.querySelector(k);if(!q('[data-p=size]'))return;q('[data-p=size]').textContent=n+' '+unit+(n===1?'':'s');q('[data-p=about]').innerHTML=about();q('[data-size="-1"]').disabled=n<=1;q('[data-size="1"]').disabled=n>=most;};showSize();
+        for(const b of askDialog.querySelectorAll('[data-size]'))b.onclick=()=>{const far=reach(after.a,clamp(size()+ +b.dataset.size,1,most));if(far)after=far;showSize();};
+        for(const b of askDialog.querySelectorAll('button[data-p]'))b.onclick=()=>{askDialog.close();resolve(b.dataset.p);};
         askDialog.oncancel=e=>{e.preventDefault();askDialog.close();resolve('no');};
         askDialog.showModal();settleTaps(askDialog);
       });
       if(answer==='no'){decisionChanged();status(name+' is in the song. ▶ Hear all plays it all.');return;}
       if(answer==='yes'){
-        ensureSection(after.a,after.b);await setPlayRegion(after.a,after.b);
+        ensureSection(after.a,after.b,after.name);await setPlayRegion(after.a,after.b);
         // The full run happens once. Retakes come in from the last part.
         if(!/^bar/.test(rollMode()))setRollFrom('prev');
         renderSections();scheduleSave();runOnce={from:0};await start(true);return;
@@ -1826,7 +1920,7 @@ export function setupRecorder(root,api){
         try{
           const r=target();
           if(action!=='stop'){
-            ensureSection(r.a,r.b);await setPlayRegion(r.a,r.b);setRollFrom(from.value);renderSections();scheduleSave();
+            ensureSection(r.a,r.b,r.name);await setPlayRegion(r.a,r.b);setRollFrom(from.value);renderSections();scheduleSave();
             await start(action==='rec');
           }else{decisionChanged();status(name+' is in the song. ▶ Hear all plays it all.');}
         }catch(error){status(error.message);}
@@ -2292,6 +2386,7 @@ export function setupRecorder(root,api){
     await hearTake();
   }
   async function hearTake(){
+    if(!isAuditioning())api.letGo?.('play');
     if(session?.onePass){status('This take will play automatically at the end of the selection.');return;}
     if(decision){
       if(reviewing)stopAudition();else if(decision.take)await passAction('listen');
@@ -2792,7 +2887,7 @@ export function setupRecorder(root,api){
         case 'sec-rename':{const nm=q('[data-region-name]').value.trim(),r=currentSection();if(!r)throw Error('Loop a section first (tap one in the list or the strip).');if(!nm)throw Error('Type the new name first.');r.name=nm.slice(0,100);q('[data-region-name]').value='';renderSections();refreshInputs();scheduleSave();break;}
         case 'sec-go':{const r=song.regions.find(x=>x.id===el.dataset.sec);if(r)await goSection(r);break;}
         case 'sec-del':{const r=song.regions.find(x=>x.id===el.dataset.sec);if(r&&confirm('Forget the section "'+r.name+'"? Its takes stay in Takes.')){song.regions=song.regions.filter(x=>x!==r);scheduleSave();renderSections();}break;}
-        case 'sec-prev':case 'sec-next':await stepSection(op==='sec-next'?1:-1);break;
+        case 'sec-prev':case 'sec-next':if(spanUnit()==='section'&&covered(song.a,song.b)>1){await stepSpan(op==='sec-next'?1:-1);break;}await stepSection(op==='sec-next'?1:-1);break;
         case 'sec-whole':await ready();await setPlayRegion(0,trackLength);status('The loop is the whole track: '+fmt(trackLength)+' s.');break;
         case 'song-play':case 'song-lead':await playAssembled(op==='song-lead');break;
         case 'song-wav':await exportSong();break;
@@ -2937,7 +3032,7 @@ export function setupRecorder(root,api){
     if(!isNew&&(song.takes.length||recent.length||song.sourceKey!=='demo'))status('Picked up “'+folderName()+'” where you left off.'+(recent.length?' '+recent.length+' unkept take'+(recent.length>1?'s are':' is')+' waiting in Takes.':''));
     await bringBackTake().catch(()=>{});
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=recentReady=true;window.dispatchEvent(new CustomEvent('phase-song'));api.setTempo?.(quarterTempo(song));decisionChanged();}})();
-  return {earSong,playedNotes,heardNotes,setPractice,event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
+  return {wholeSong:()=>setPlayRegion(0,trackLength),span,setSpan,stepSpan,spanBy,earSong,playedNotes,heardNotes,setPractice,event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},
     songTap:()=>ctx?backingDestination():null,setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},
