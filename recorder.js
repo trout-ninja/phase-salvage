@@ -1,12 +1,13 @@
 import {numberField} from './adjustment.js';
 import {signatureOptions,signatureOf,parseSignature,quarterTempo,accentsOf} from './meter.js';
 import {silentFile,cutParts,nameParts,tidyRun} from './songmaker.js';
-import {makeEngine, presets} from './engine.js';
+import {makeEngine, presets, voiceFamily} from './engine.js';
 import {revoiceTake} from './revoice.js';
 import {drawBackingWave} from './play-loop.js';
 import {listen,why} from './ear.js';
 import {stretch} from './stretch.js';
-import {clone,clamp,noteName,wav,wavSliced,download,demo,peaks,analyze,suggestRecipes,noteSpans,sliceEvents,sorted,songStructure} from './tape-tools.js';
+import {hearSong,tellSong,suggestBass} from './bass-fit.js';
+import {clone,clamp,noteName,wav,wavSliced,download,demo,peaks,analyze,BASS_LEGENDS,noteSpans,sliceEvents,sorted,songStructure} from './tape-tools.js';
 
 const UID=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const fmt=n=>Number(n||0).toFixed(2);
@@ -561,7 +562,9 @@ export function setupRecorder(root,api){
       await store('delete','rescue').catch(()=>{});for(const x of got.list||[])await store('delete','rescue-bit:'+x.n).catch(()=>{});
     }
     const run=await store('get','sketch').catch(()=>null);
-    if(run?.open){delete run.open;await store('put','sketch',run).catch(()=>{});if(run.events?.length||run.chunks?.length)api.nudge?.('The app closed during your song run. '+clock(run.duration)+' of it is safe.',[['Open it',()=>openPlan(run)]]);}
+    // A run left in the old single slot joins the list too.
+    if(run&&!run.open&&!run.filed&&(run.events?.length||run.chunks?.length))await fileRun(run).catch(()=>{});
+    if(run?.open){delete run.open;await store('put','sketch',run).catch(()=>{});if(run.events?.length||run.chunks?.length)await fileRun(run).catch(()=>{});if(run.events?.length||run.chunks?.length)api.nudge?.('The app closed during your song run. '+clock(run.duration)+' of it is safe.',[['Open it',()=>openPlan(run)]]);}
   }
   function freshTake(start,patch,held){
     const events=[...held.values()].map(e=>({...clone(e),t:0}));
@@ -1365,7 +1368,7 @@ export function setupRecorder(root,api){
   const busyText=text=>{const p=busyDialog.querySelector('p');if(p)p.lastChild.textContent=' '+text;};
   let approving=false;
   async function approve(){
-    if(free){await freeStop();return;}
+    if(free){await freeStop('',true);return;}
     if(approving)return;approving=true;try{await approveNow();}finally{approving=false;}
   }
   async function approveNow(){
@@ -1487,16 +1490,16 @@ export function setupRecorder(root,api){
   async function openFree(){
     if(free){await freeStop();return;}
     if(session?.record)throw Error('Stop recording first.');
-    stop();stopAudition();const last=await store('get','sketch').catch(()=>null),set=await store('get','free-settings').catch(()=>null)||{};
+    stop();stopAudition();const last=await store('get','sketch').catch(()=>null),gone=await store('get','sketch-deleted').catch(()=>null),set=await store('get','free-settings').catch(()=>null)||{};
     const bpm=Math.round(set.tempo||set.bpm||api.songTempo?.()||96),taps=[];
-    freeDialog.innerHTML='<h2 class="free-title" tabindex="-1" autofocus>Make a song</h2><p>Play one long run with your synth and drones, for up to ten minutes. When you stop, it is cut into parts you can repeat, reorder or drop.</p>'+
+    freeDialog.innerHTML='<h2 class="free-title" tabindex="-1" autofocus>Make a song</h2><p>Play one long run with your synth and drones, for up to ten minutes. When you stop, it comes back as one take to hear, keep, or delete and go again.</p>'+
       '<div class="free-tempo"><label>Tempo <input type="number" inputmode="numeric" min="40" max="240" step="1" value="'+bpm+'" data-f="bpm"></label><button type="button" data-f="tap">Tap the beat</button><label>Time signature <select data-f="meter">'+signatureOptions(parseSignature(set.signature)?set.signature:signatureOf(song))+'</select></label></div>'+
       '<label class="approve-extras"><input type="checkbox" data-f="click"'+(set.click===false?'':' checked')+'> Metronome while I play (never recorded)</label>'+
-      '<div class="approve-actions"><button type="button" class="tape-yes" data-f="go">● Start after one bar</button>'+(last?.events?.length||last?.chunks?.length?'<button type="button" data-f="last">Open my last run</button>':'')+'<button type="button" data-f="no">Cancel</button></div>'+
+      '<div class="approve-actions"><button type="button" class="tape-yes" data-f="go">● Start after one bar</button>'+(last?.events?.length||last?.chunks?.length?'<button type="button" data-f="last">Open my last take</button>':'')+(gone?.events?'<button type="button" data-f="gone">↶ Bring back the one I deleted</button>':'')+'<button type="button" data-f="no">Cancel</button></div>'+
       '<div class="free-blank"><p>Or start with a <b>blank song</b> and build it up take by take.</p><label>Length <select data-f="bars">'+[4,8,16,24,32,48,64,96].map(n=>'<option value="'+n+'"'+(n===(set.bars||16)?' selected':'')+'>'+n+' bars</option>').join('')+'</select></label><button type="button" data-f="blank">▢ Blank song</button></div>';
     const f=k=>freeDialog.querySelector('[data-f='+k+']');
     f('tap').onclick=()=>{const t=performance.now();if(taps.length&&t-taps.at(-1)>2000)taps.length=0;taps.push(t);if(taps.length>6)taps.shift();if(taps.length>2)f('bpm').value=Math.round(clamp(60000*(taps.length-1)/(taps.at(-1)-taps[0]),40,240));};
-    f('no').onclick=()=>freeDialog.close();if(f('last'))f('last').onclick=()=>{freeDialog.close();openPlan(last);};
+    f('no').onclick=()=>freeDialog.close();if(f('gone'))f('gone').onclick=()=>{freeDialog.close();void fileRun(gone).then(()=>store('delete','sketch-deleted')).catch(()=>{});openPlan(gone);};if(f('last'))f('last').onclick=()=>{freeDialog.close();openPlan(last);};
     const chosen=()=>{const tempo=clamp(Math.round(+f('bpm').value)||96,40,240),sig=parseSignature(f('meter').value)||{meter:4,note:4};const o={tempo,signature:signatureOf(sig),...sig,bpm:tempo*(sig.note===8?2:1),click:f('click').checked,bars:+f('bars').value};void store('put','free-settings',{tempo,signature:o.signature,click:o.click,bars:o.bars}).catch(()=>{});return o;};
     f('blank').onclick=()=>{const o=chosen();freeDialog.close();blankStart(o).catch(e=>status(e.message));};
     f('go').onclick=()=>{const o=chosen();freeDialog.close();freeStart(o).catch(e=>status(e.message));};
@@ -1513,7 +1516,7 @@ export function setupRecorder(root,api){
     const request=++startRequest;await openAudio();cycle=null;clearDecision();api.show?.('play');api.setTempo?.(quarterTempo({bpm,note}));
     await Promise.race([Promise.resolve(api.startLiveCapture?.()),slp(250)]);if(request!==startRequest||session||free)return;
     const bar=60/bpm*meter,origin=ctx.currentTime+.12+bar;
-    free={bpm,meter,note,click,origin,events:[],held:new Map(),patch:clone(api.getPatch()),beat:0,nextBar:-1,chunks:[],from:0,busy:Promise.resolve(),saved:0};
+    free={bpm,meter,note,click,origin,events:[],held:new Map(),patch:clone(api.getPatch()),running:api.running?.(),beat:0,nextBar:-1,chunks:[],from:0,busy:Promise.resolve(),saved:0};
     window.dispatchEvent(new CustomEvent('phase-grid',{detail:{time:origin,into:0,bar}}));window.dispatchEvent(new CustomEvent('phase-pass',{detail:{time:origin,bpm,meter,length:FREE_LIMIT}}));
     free.timer=setInterval(freeTick,90);freeTick();decisionChanged();status('Get ready. Recording starts after one bar. Tap ● Stop when you are done.');
   }
@@ -1540,38 +1543,64 @@ export function setupRecorder(root,api){
   }
   function freeSketch(t){const bar=60/free.bpm*free.meter,whole=Math.floor(t/bar),over=t-whole*bar,
     // Tapping Stop a moment after the bar line shouldn't leave an almost empty bar behind.
-    bars=Math.max(1,over<bar*.4&&!free.events.some(e=>e.type==='on'&&e.t>=whole*bar-.02)?whole:whole+1);return {bpm:free.bpm,meter:free.meter,note:free.note,events:sorted(clone(free.events)),patch:free.patch,duration:bars*bar,bars,chunks:free.chunks,when:Date.now()};}
-  async function freeStop(note=''){
+    bars=Math.max(1,over<bar*.4&&!free.events.some(e=>e.type==='on'&&e.t>=whole*bar-.02)?whole:whole+1);return {bpm:free.bpm,meter:free.meter,note:free.note,events:sorted(clone(free.events)),patch:free.patch,duration:bars*bar,bars,chunks:free.chunks,when:Date.now(),click:free.click,running:free.running};}
+  async function freeStop(note='',keepIt=false){
     if(!free)return;const run=free,t=freeClock();clearInterval(run.timer);
     if(t>run.from+.05)freePiece(t-run.from);
     const sketch=freeSketch(Math.max(.2,t));free=null;
     if(api.endSinglePass)api.endSinglePass();else liveEngine?.mute();
     for(const s of sourceNodes){try{s.stop();}catch{}}sourceNodes.clear();api.showCount?.('');q('[data-clock]').textContent='STOP';decisionChanged();
     if(!sketch.events.some(e=>e.type==='on')){await run.busy;if(!run.chunks.length){if(run.wrote)saverDo(()=>store('delete','sketch'));api.stopLiveCapture?.();status('Nothing was played in that run. Try again when you are ready.');return;}}
-    await whileBusy('Cutting your run into parts…',async()=>{await run.busy;api.stopLiveCapture?.();sketch.chunks=run.chunks;await saverDo(()=>store('put','sketch',sketch));});
+    await whileBusy('Saving your take…',async()=>{await run.busy;api.stopLiveCapture?.();sketch.chunks=run.chunks;await saverDo(()=>store('put','sketch',sketch));});
     // The drone and beat were part of the run. Silence them so you can hear the parts.
+    await fileRun(sketch).catch(()=>{});
     api.hush?.();openPlan(sketch);if(note)status(note);
+    if(keepIt&&plan)await buildSong();
   }
+  // Every finished run goes on the 💡 list right away, so nothing depends on which button you tap next.
+  async function fileRun(sketch){
+    const list=await store('get','ideas').catch(()=>null)||[],n=list.reduce((m,x)=>Math.max(m,+/^Free play (\d+)$/.exec(x.name)?.[1]||0),0)+1,id=UID(),name='Free play '+n;sketch.filed={id,name};
+    await store('put','idea:'+id,sketch);await store('put','ideas',[{id,name,when:Date.now(),length:sketch.duration,notes:sketch.events.filter(e=>e.type==='on').length,sound:!!sketch.chunks?.length,run:true},...list]);await store('put','sketch',sketch);
+  }
+  async function unfileRun(sketch){const id=sketch.filed?.id;if(!id)return;const list=await store('get','ideas').catch(()=>null)||[];await store('put','ideas',list.filter(x=>x.id!==id));await store('delete','idea:'+id);}
   const planBar=()=>60/plan.sketch.bpm*plan.sketch.meter,kept=()=>plan.parts.filter(p=>!p.drop);
+  // A run comes back as one take. Cutting it into parts is there if you ask for it.
   function openPlan(sketch){
     const bar=60/sketch.bpm*sketch.meter;
-    plan={sketch,parts:cutParts(sketch.events,bar,sketch.meter,sketch.bars,sketch.chunks),name:'Song '+(folders.list.length+1),sounds:new Map(),playing:null};
+    plan={sketch,parts:cutParts(sketch.events,bar,sketch.meter,sketch.bars,sketch.chunks),name:sketch.filed?.name||'Song '+(folders.list.length+1),sounds:new Map(),playing:null};
     if(!plan.parts.length){status('No notes were found in that run.');plan=null;return;}
+    wholeRun();
     drawPlan();if(!planDialog.open)planDialog.showModal();settleTaps(planDialog);
-    // Make the parts ready in the background, so ▶ and Build don't have to wait.
-    void (async mine=>{for(const p of [...mine.parts]){if(plan!==mine)return;await partSound(p).catch(()=>{});await slp(30);}})(plan);
+  }
+  const readyText=()=>(plan?.sketch.filed?'It’s already saved under 💡 as '+plan.sketch.filed.name+'. ':'')+'Keep makes it a song of its own, in one piece. Delete starts a new take right away with the same sounds, drones and tempo.';
+  function wholeRun(){const p=plan.parts,notes=p.reduce((n,x)=>n+(x.notes||0),0);plan.whole=true;plan.parts=[{from:Math.min(...p.map(x=>x.from)),to:Math.max(...p.map(x=>x.to)),times:1,drop:false,name:'Free play',notes}];getReady(plan);}
+  // Make the sound in the background, so ▶ and Keep don't have to wait.
+  function getReady(mine){void (async()=>{for(const p of [...mine.parts]){if(plan!==mine||!mine.parts.includes(p))return;await partSound(p).catch(()=>{});if(plan===mine&&mine.whole){mine.ready=true;const typing=planDialog.contains(document.activeElement)&&document.activeElement.matches('input'),x=planDialog.querySelector('.tape-explain');if(typing&&x)x.textContent=readyText();else drawPlan();}await slp(30);}})();}
+  // Throw the run away and start recording again with the same sounds, drones and tempo.
+  async function againFresh(){
+    const {sketch}=plan,how={bpm:sketch.bpm,meter:sketch.meter,note:sketch.note,click:sketch.click??true},on=sketch.running;closePlan();
+    await saverDo(async()=>{await store('put','sketch-deleted',sketch);await store('delete','sketch');await unfileRun(sketch);});
+    await openAudio();if(on)await api.bringBack?.(on);await freeStart(how);
   }
   function closePlan(){planStop();planDialog.close();plan=null;}
-  planDialog.addEventListener('cancel',e=>{e.preventDefault();closePlan();status('Your run is saved. Open it again from ♫ Make a song.');});
+  planDialog.addEventListener('cancel',e=>{e.preventDefault();closePlan();status('Your take is saved. Find it under 💡 Free play and ideas in Takes.');});
   function drawPlan(){
     const bars=kept().reduce((n,p)=>n+(p.to-p.from)*p.times,0),top=planDialog.scrollTop;
+    if(plan.whole){
+      const p=plan.parts[0],on=plan.playing!=null;
+      planDialog.innerHTML='<h2 class="free-title" tabindex="-1" autofocus>Your take <small>'+(p.to-p.from)+' bars · '+clock((p.to-p.from)*planBar())+'</small></h2><label class="plan-name">Name <input maxlength="60" data-p="name" value="'+safe(plan.name)+'"></label>'+
+        '<div class="one-take"><button type="button" data-p="all">'+(on?'■ Stop':'▶ Hear it')+'</button><button type="button" class="tape-yes" data-p="build">★ Keep</button><button type="button" class="one-bin" data-p="fresh">🗑 Delete and go again</button></div>'+
+        '<p class="tape-explain">'+(plan.ready?safe(readyText()):'Getting your take ready… <b data-pct>'+(plan.pct||0)+'%</b>. You can already keep it or go again.')+'</p>'+
+        '<div class="approve-actions"><button type="button" data-p="cut">✂ Cut into parts instead</button><button type="button" data-p="close">Decide later</button></div>';
+      return;
+    }
     planDialog.innerHTML='<h2>Your song <small>'+bars+' bars · '+clock(bars*planBar())+'</small></h2><label class="plan-name">Name <input maxlength="60" data-p="name" value="'+safe(plan.name)+'"></label>'+
       '<ol class="plan-list">'+plan.parts.map((p,i)=>'<li class="'+(p.drop?'dropped':'')+(plan.playing===i?' playing':'')+'" data-i="'+i+'"><button type="button" data-p="play" aria-label="Play part '+safe(p.name)+'">'+(plan.playing===i?'■':'▶')+'</button><b>'+safe(p.name)+'</b><span>'+(p.to-p.from)+' bar'+(p.to-p.from>1?'s':'')+' · '+p.notes+' ♪</span>'+
         '<span class="plan-times"><button type="button" data-p="less" aria-label="Play it fewer times"'+(p.times<2?' disabled':'')+'>−</button><output>×'+p.times+'</output><button type="button" data-p="more" aria-label="Play it more times"'+(p.times>15?' disabled':'')+'>＋</button></span>'+
         '<button type="button" data-p="drop">'+(p.drop?'Put back':'Drop')+'</button><button type="button" data-p="edit" aria-expanded="'+(plan.open===i)+'" aria-label="More for part '+safe(p.name)+'">⋯</button>'+
         (plan.open===i?'<div class="plan-more"><button type="button" data-p="up"'+(i?'':' disabled')+'>↑ Earlier</button><button type="button" data-p="down"'+(i<plan.parts.length-1?'':' disabled')+'>↓ Later</button><button type="button" data-p="split"'+(p.to-p.from>1?'':' disabled')+'>Split in half</button><button type="button" data-p="join"'+(plan.parts[i+1]?.from===p.to?'':' disabled')+'>Join with next</button><button type="button" data-p="copy">Copy</button></div>':'')+'</li>').join('')+'</ol>'+
       '<p class="tape-explain">Tap ▶ to hear a part. Nothing here changes your run, and it stays saved until you make another.</p>'+
-      '<div class="approve-actions"><button type="button" class="tape-yes" data-p="build"'+(bars?'':' disabled')+'>Build the song</button><button type="button" data-p="all">'+(plan.playing==='all'?'■ Stop':'▶ Hear it all')+'</button><button type="button" data-p="again">● Record again</button><button type="button" data-p="close">Close</button></div>';
+      '<div class="approve-actions"><button type="button" class="tape-yes" data-p="build"'+(bars?'':' disabled')+'>Build the song</button><button type="button" data-p="all">'+(plan.playing==='all'?'■ Stop':'▶ Hear it all')+'</button><button type="button" data-p="one">Back to one take</button><button type="button" data-p="close">Close</button></div>';
     planDialog.scrollTop=top;
   }
   planDialog.addEventListener('input',e=>{if(e.target.dataset.p==='name'&&plan)plan.name=e.target.value;});
@@ -1579,8 +1608,8 @@ export function setupRecorder(root,api){
     const b=e.target.closest('button[data-p]');if(!b||!plan||b.disabled)return;const i=+b.closest('li')?.dataset.i,p=plan.parts[i],list=plan.parts,rename=()=>nameParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,list);
     const act={play:()=>plan.playing===i?planStop():void planPlay([p],i),all:()=>plan.playing==='all'?planStop():void planPlay(kept().flatMap(x=>Array(x.times).fill(x)),'all'),less:()=>p.times--,more:()=>p.times++,drop:()=>{p.drop=!p.drop;},edit:()=>{plan.open=plan.open===i?-1:i;},
       up:()=>{list.splice(i-1,0,...list.splice(i,1));plan.open=i-1;},down:()=>{list.splice(i+1,0,...list.splice(i,1));plan.open=i+1;},split:()=>{const mid=p.from+Math.ceil((p.to-p.from)/2);list.splice(i+1,0,{...p,from:mid});p.to=mid;rename();},join:()=>{p.to=list[i+1].to;list.splice(i+1,1);rename();},copy:()=>{list.splice(i+1,0,{...p,times:1});rename();},
-      close:()=>{closePlan();status('Your run is saved. Open it again from ♫ Make a song.');},again:()=>{closePlan();openFree().catch(x=>status(x.message));},build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
-    if(!act)return;if(!['play','all','close','again','build','edit'].includes(b.dataset.p))planStop();act();if(plan&&b.dataset.p!=='build')drawPlan();
+      close:()=>{closePlan();status('Your take is saved. Open it again from ♫ Make a song.');},fresh:()=>{againFresh().catch(x=>status(x.message));},cut:()=>{plan.whole=false;plan.parts=cutParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,plan.sketch.chunks);getReady(plan);},one:()=>wholeRun(),build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
+    if(!act)return;if(!['play','all','close','fresh','build','edit'].includes(b.dataset.p))planStop();act();if(plan&&b.dataset.p!=='build')drawPlan();
   });
   // One part as a take, starting at zero, with the sound that was set when it was played.
   function partTake(p){
@@ -1591,7 +1620,7 @@ export function setupRecorder(root,api){
   // The rendered bass and the drone under one part. Kept, so repeats cost nothing.
   function partSound(p){
     const key=p.from+'-'+p.to+'|'+plan.parts.map(x=>x.from).join();if(!plan.sounds.has(key))plan.sounds.set(key,(async()=>{
-      const take=partTake(p),bass=await render(take),a=p.from*planBar(),len=take.duration,hits=plan.sketch.chunks.filter(c=>c.at<a+len&&c.at+c.len>a);let drone=null;
+      const take=partTake(p),mine=plan,bass=await render(take,mine.whole?x=>{mine.pct=Math.round(x*100);const s=planDialog.querySelector('[data-pct]');if(s)s.textContent=mine.pct+'%';}:undefined),a=p.from*planBar(),len=take.duration,hits=mine.sketch.chunks.filter(c=>c.at<a+len&&c.at+c.len>a);let drone=null;
       if(hits.length){const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,Math.ceil(len*ctx.sampleRate),ctx.sampleRate);
         for(const c of hits){const buf=await decodeBlob(c.blob),s=oc.createBufferSource(),skip=Math.max(0,a-c.at);s.buffer=buf;s.connect(oc.destination);s.start(Math.max(0,c.at-a),skip);}
         drone=await oc.startRendering();if(!audible(drone))drone=null;}
@@ -1718,9 +1747,9 @@ export function setupRecorder(root,api){
   ideasDialog.addEventListener('close',()=>{stopIdea();ideas.open='';});
   function drawIdeas(){
     const day=w=>new Date(w).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),top=ideasDialog.scrollTop;
-    ideasDialog.innerHTML='<h2>Ideas</h2><p>Tap 💡 on Play after you play something you like. It keeps the last 30 seconds, even when you weren’t recording.</p>'+
+    ideasDialog.innerHTML='<h2>Free play and ideas</h2><p>Every free play take lands here by itself. So does the last 30 seconds you played, whenever you tap 💡 on Play.</p>'+
       (ideas.list.length?'<ol class="idea-list">'+ideas.list.map(x=>'<li data-id="'+safe(x.id)+'"><button type="button" data-i="play" aria-label="Play '+safe(x.name)+'">'+(ideas.playing===x.id?'■':'▶')+'</button><div><b>'+safe(x.name)+'</b><small>'+Math.round(x.length)+' s · '+(x.notes?x.notes+' ♪':'')+(x.notes&&x.sound?' + ':'')+(x.sound?'drones/arp':'')+' · '+safe(day(x.when))+'</small></div><button type="button" data-i="more" aria-expanded="'+(ideas.open===x.id)+'" aria-label="More for '+safe(x.name)+'">⋯</button>'+
-        (ideas.open===x.id?'<div class="idea-more"><button type="button" data-i="here">Put it in this song</button><button type="button" data-i="song">Make a song from it</button><button type="button" data-i="wav">Save WAV</button><button type="button" data-i="rename">Rename</button><button type="button" data-i="delete" class="tape-danger">Delete</button></div>':'')+'</li>').join('')+'</ol>':'<p>No ideas caught yet.</p>')+
+        (ideas.open===x.id?'<div class="idea-more"><button type="button" data-i="here">Put it in this song</button><button type="button" data-i="song">Make a song from it</button><button type="button" data-i="wav">Save WAV</button><button type="button" data-i="rename">Rename</button><button type="button" data-i="delete" class="tape-danger">Delete</button></div>':'')+'</li>').join('')+'</ol>':'<p>Nothing here yet.</p>')+
       '<div class="approve-actions"><button type="button" data-i="close">Close</button></div>';ideasDialog.scrollTop=top;
   }
   const saveIdeas=()=>store('put','ideas',ideas.list);
@@ -2070,6 +2099,7 @@ export function setupRecorder(root,api){
     const d=q('details[data-cat=mix]');d.open=true;requestAnimationFrame(()=>d.scrollIntoView({block:'start'}));
   }
   function quickKeep(){
+    if(free)return freeStop('',true);
     if(free)return freeStop();
     if(decision)return passAction('keep');
     if(cycle?.take)return keep(cycle.take);
@@ -2534,14 +2564,27 @@ export function setupRecorder(root,api){
     q('[data-tweaks]').replaceChildren();q('[data-fit-name]').textContent='';
     q('[data-fit-tools]').hidden=true;
   }
+  // The bass voices to choose from: every bass, artist study and pluck in the app.
+  const bassVoices=()=>presets.filter(v=>['Synth bass','Electric & acoustic bass','Artist studies'].includes(voiceFamily(v.name))||/Pluck/.test(v.name));
+  const legendOf=c=>Object.entries(BASS_LEGENDS).find(([k])=>k.endsWith('· '+c.voice))?.[1]||{'Worrell · Stacked Moogs':BASS_LEGENDS['Stand out · Rubber Bass'],'Kashif · Round Minimoog':BASS_LEGENDS['Fill · Round Bass'],'Moroder · Offbeat Echo':BASS_LEGENDS['Fill · Wood Pluck'],'TONTO · Bass Under Clav':BASS_LEGENDS['Blend · Round Bass']}[c.voice]||null;
+  function bassIdeas(heardIt,fresh=false){
+    if(!heardIt)return [];const all=bassVoices();let seen=song.bassSeen||{};if(all.filter(v=>!seen[v.name]).length<4&&fresh)seen={};
+    let recent=[];try{recent=JSON.parse(localStorage.getItem('phase:bass-recent'))||[];}catch{}
+    const list=suggestBass(heardIt,all,{seen,recent,fresh});for(const c of list){c.legend=legendOf(c);seen[c.voice]=(seen[c.voice]||0)+1;}
+    song.bassSeen=seen;scheduleSave();try{localStorage.setItem('phase:bass-recent',JSON.stringify([...list.map(c=>c.voice),...recent].slice(0,8)));}catch{}return list;
+  }
+  const recipeCards=(recipes,heardIt)=>recipes.length?'<p class="heard-song">'+safe(tellSong(heardIt))+'</p><p>Bass ideas for this song · tap one and your sound switches to it right away. '+btn('more-bass','🎲 Show me others')+' '+btn('my-sound','↺ My original sound')+'</p>'+
+      '<div class="tape-recipes">'+recipes.map((c,i)=>'<div>'+btn('rec-preset',safe(c.role+' · '+c.voice),'data-recipe="'+i+'" aria-pressed="false"')+
+      '<small>'+safe(c.why)+'</small>'+(c.legend?'<small class="tape-legend"><b>Legend: '+safe(c.legend.who)+'.</b> '+safe(c.legend.text)+' Listen for '+safe(c.legend.listen)+'.</small>':'')+'<small>'+c.settings.cutoff+' Hz cutoff · '+Math.round(c.settings.subMix*100)+'% sub · '+Math.round(c.settings.release*1000)+' ms release</small></div>').join('')+'</div>':'<p>No audible signal to fit in this section.</p>';
   async function analysis(whole){
     await ready();const run=++analysisRun,buffer=inputBuffer;
     const a=whole?0:song.a,b=whole?trackLength:song.b,meter=song.note===8?Math.max(2,Math.round(song.meter/2)):song.meter;
     status('Analyzing the rhythm, notes and tone…');await slp(25);
     if(run!==analysisRun||buffer!==inputBuffer)return;
-    const result=analyze(buffer,a,b,meter),recipes=suggestRecipes(result);
+    const result=analyze(buffer,a,b,meter);await slp(0);if(run!==analysisRun||buffer!==inputBuffer)return;
+    const heardIt=result.audible?hearSong(buffer,a,b,{bpm:result.rhythm?.bpm||song.bpm,root:result.keys[0]?.root??api.getKey?.().root??4}):null,recipes=bassIdeas(heardIt);
     stopAudition();
-    fit={original:clone(api.getPatch()),analysis:result,recipes,changes:[],explore:false,whole};
+    fit={original:clone(api.getPatch()),analysis:result,recipes,heard:heardIt,changes:[],explore:false,whole};
     const r=result.rhythm;
     let rhythm='No steady pulse found here. Set the BPM and first downbeat below by ear.';
     if(r){
@@ -2552,10 +2595,7 @@ export function setupRecorder(root,api){
     const keys=result.keys.length?'<p>Suggested keys · tap one to set the pads to it.</p>'+
       result.keys.map(k=>btn('key',safe(noteName(k.root)+' '+k.scale),'data-key="'+k.root+'" data-scale="'+k.scale+'"')).join(' '):
       '<p>No clear key here. Try a longer section with more pitched notes.</p>';
-    const choices=recipes.length?'<p>Bass settings · tap one and your sound switches to it right away. '+btn('my-sound','↺ My original sound')+'</p>'+
-      '<div class="tape-recipes">'+recipes.map((c,i)=>'<div>'+btn('rec-preset',safe(c.role+' · '+c.voice),'data-recipe="'+i+'" aria-pressed="false"')+
-      '<small>'+safe(c.why)+'</small>'+(c.legend?'<small class="tape-legend"><b>Legend: '+safe(c.legend.who)+'.</b> '+safe(c.legend.text)+' Listen for '+safe(c.legend.listen)+'.</small>':'')+'<small>'+c.settings.cutoff+' Hz cutoff · '+Math.round(c.settings.subMix*100)+'% sub · '+Math.round(c.settings.release*1000)+' ms release</small></div>').join('')+'</div>':
-      '<p>No audible signal to fit in this section.</p>';
+    const choices='<div data-choices>'+recipeCards(recipes,heardIt)+'</div>';
     q('[data-results]').innerHTML='<strong>'+(whole?'Track':'Loop')+' · '+fmt(a)+'–'+fmt(b)+' s</strong><p>'+rhythm+'</p>'+keys+'<div data-keymap></div>'+(whole?'<div data-structure></div>':'')+choices;
     if(!whole)renderKeyMap();
     q('[data-fit-tools]').hidden=!recipes.length;
@@ -2585,7 +2625,7 @@ export function setupRecorder(root,api){
     cat('folder','Song folder <small data-folder-sum></small>',[
       '<p>A folder holds one song: its guitar track, its sections and every take you keep.</p>',
       row('<label>Open <select data-folders aria-label="Song folders"></select></label>'),
-      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('song-new','♫ Make a song from scratch'),btn('ideas','💡 Ideas you caught'),btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
+      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('song-new','♫ Make a song from scratch'),btn('ideas','💡 Free play and ideas'),btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
       '<label>New folder from a song file <input type="file" accept="'+audioTypes+'" data-new-track></label>',
       '<label>Replace this folder’s guitar track <input type="file" accept="'+audioTypes+'" data-track></label>',
       row(btn('folder-clear','Clear this folder’s takes','class="tape-danger"'),btn('folder-delete','Delete this folder','class="tape-danger"')),
@@ -2807,6 +2847,7 @@ export function setupRecorder(root,api){
         case 'key':api.key?.(+el.dataset.key,el.dataset.scale);root.querySelectorAll('[data-r="key"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));status('Pads now in '+el.textContent+'.');break;
         case 'keyseg':{const r=song.keyMap?.[+el.dataset.i];if(!r)break;api.key?.(r.root,r.scale);followed=r.root+r.scale;root.querySelectorAll('[data-r="keyseg"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));status('Pads now in '+keyName(r)+' ('+clock(r.a)+'–'+clock(r.b)+').');break;}
         case 'keyloop':{const r=song.keyMap?.[+el.dataset.i];if(!r)break;api.key?.(r.root,r.scale);followed=r.root+r.scale;await setPlayRegion(r.a,r.b);status('Looping the '+keyName(r)+' part, pads in '+keyName(r)+'.');break;}
+        case 'more-bass':{if(!fit?.heard)break;fit.recipes=bassIdeas(fit.heard,true);fit.recipe=null;const box=q('[data-choices]');if(box)box.innerHTML=recipeCards(fit.recipes,fit.heard);break;}
         case 'rec-preset':{fitPanel(false,+el.dataset.recipe);const p=applyFit();stopAudition();api.setPatch(p);status('Your sound is now '+p.name+'. Tap another to switch, ↺ My original sound to go back, or Hear original / Hear fitted to compare over the loop.');break;}
         case 'my-sound':{if(!fit)break;stopAudition();api.setPatch(clone(fit.original));root.querySelectorAll('[data-recipe]').forEach(b=>b.setAttribute('aria-pressed','false'));status('Back to your original sound ('+(fit.original.name||'Custom')+').');break;}
         case 'fit':case 'explore':{fitPanel(op==='explore');const p=applyFit();if(p){api.setPatch(p);status('Your sound is now '+p.name+'. Untick any change you don’t want.');}break;}
@@ -2898,7 +2939,7 @@ export function setupRecorder(root,api){
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=recentReady=true;window.dispatchEvent(new CustomEvent('phase-song'));api.setTempo?.(quarterTempo(song));decisionChanged();}})();
   return {earSong,playedNotes,heardNotes,setPractice,event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},
-    setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
+    songTap:()=>ctx?backingDestination():null,setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},
     setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength}),
     undoLoop:()=>stepRegion(-1),redoLoop:()=>stepRegion(1),undoTake,canUndoLoop:()=>regionHistory.undo.some(s=>s.key===song.sourceKey)};

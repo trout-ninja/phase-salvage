@@ -140,5 +140,9 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   function dispose() { if (dead) return; dead = true; for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
   // voiceIn: where an arpeggio that plays a synth voice joins, so it shares this drone's arp volume, duck, echo and reverb.
-  return { voiceIn: sweep, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+  // tap: this drone by itself, before echo and reverb, for the spectrum.
+  return { voiceIn: sweep, tap: level, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
 }
+
+// Reverbs take a moment to make the first time. This makes one early.
+export const warmRoom = (ctx, d) => { room(ctx, Math.round((d.size || 3) * 2) / 2); noiseBuffer(ctx); };
