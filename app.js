@@ -187,7 +187,9 @@ const api = {
     shift=0;$('#transpose').checked=transpose;padRange.restore(s);setKey(s.key);
   },
   setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
-  songTempo:()=>recorder?.trackInfo()?.tempo ?? patch.bpm,
+  // While practising slowly, arps, drones, beats and the click slow down with the song.
+  songTempo:()=>{const t=recorder?.trackInfo();return t?t.tempo*(t.practice||1):patch.bpm;},
+  scaleSteps:()=>[...scales[selection.scale]],
   view: name=>show(name),
   livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id,undefined,e.fade);else if(e.type==='slide')engine.slide(e.id,e.midi);},
   subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)},
@@ -523,7 +525,7 @@ countChoice.onchange=()=>recorder.setCountMode(countChoice.value);
 const earlyChoice=$('#early-choice'),overlapChoice=$('#overlap-choice'),afterChoice=$('#after-choice'),nextChoice=$('#next-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
 function reflectSetup(){
   const t=recorder.trackInfo();
-  afterChoice.value=t.after;nextChoice.value=t.next;earlyChoice.value=t.early;overlapChoice.value=t.overlap;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
+  practiceChoice.value=String(t.practiceSpeed);afterChoice.value=t.after;nextChoice.value=t.next;earlyChoice.value=t.early;overlapChoice.value=t.overlap;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
   for(const el of document.querySelectorAll('#transport-setup-dialog [data-for]'))el.hidden=el.dataset.for!==t.recordMode;
   $('#recording-note').textContent=t.recordMode==='cycle'?'Red: you are recording. Green: that take plays back with the song. '+(t.after==='go'?'It keeps cycling until you tap Accept or stop it.':'Then tap Retake or Accept.')
     :t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
@@ -534,6 +536,7 @@ $('#fix-spot').onclick=()=>{try{recorder.openFix();}catch(err){status(err.messag
 $('#hear-all').onclick=async()=>{try{await recorder.hearAll();}catch(err){status(err.message);}};
 $('#open-replay').onclick=()=>{$('#review-dialog').close();try{recorder.openReplay();}catch(err){status(err.message);}};
 $('#skip-ahead').onclick=()=>recorder.skipAhead().catch(err=>status(err.message));
+const practiceChoice=$('#practice-speed');setupChange(practiceChoice,v=>recorder.setPractice(+v));
 setupChange(nextChoice,v=>recorder.setNext(v));setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
 setupChange(rollChoice,v=>recorder.setRollFrom(v));setupChange(repeatChoice,v=>recorder.setRepeatCount(v));
 modeChoice.addEventListener('phase-mode',reflectSetup);
@@ -602,7 +605,7 @@ function transportDisplay(){
   if(box.dataset.tone!==boxTone)box.dataset.tone=boxTone;
   if(box.firstChild.textContent!==boxText)box.firstChild.textContent=boxText;
   const boxPlace=t.free?(t.free.t<0?'after one bar':'bar '+t.free.bar):t.sectionName;if(box.lastChild.textContent!==boxPlace)box.lastChild.textContent=boxPlace;
-  const playButton=$('#back-play'),glyph=t.playing||t.cycle==='play'?'■':'▶';
+  const playButton=$('#back-play'),glyph=t.playing||t.cycle==='play'?'■':t.practiceSpeed<1?'▶ '+Math.round(t.practiceSpeed*100)+'%':'▶';
   const scope=$('#track-open'),action=scope.querySelector('.track-action');
   if(scope.dataset.tone!==t.tone)scope.dataset.tone=t.tone;
   const banner=t.tone==='rec'?'● REC':t.tone==='play'?'▶ PLAYBACK':t.tone==='ready'?'GET READY':t.cycle==='wait'?'Your call ›':'Edit loop ›';
