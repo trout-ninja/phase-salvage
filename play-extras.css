@@ -314,3 +314,12 @@ button.dkey.down.w2{background:#c4e6ff;box-shadow:inset 0 0 0 2px #3f9be0,0 0 16
 .px-nudge{position:fixed;z-index:60;left:50%;top:max(10px,env(safe-area-inset-top));transform:translateX(-50%);display:flex;flex-wrap:wrap;align-items:center;gap:8px;width:max-content;max-width:min(94vw,620px);padding:9px 11px;border:1px solid #ffc060;border-radius:10px;background:#1a1510f7;color:#fff3d8;font:600 14px/1.35 var(--mono);box-shadow:0 6px 24px #000a}
 .px-nudge span{flex:1 1 180px}.px-nudge button{min-height:44px;padding:4px 14px}.px-nudge .primary{background:#ffbd61;color:#282015}.px-nudge .px-bye{min-width:44px;padding:0}
 .ch-parts button small{color:inherit}
+
+/* Latch and the idea catcher */
+.px-latch.on{background:linear-gradient(#3b3a66,#282748);color:#ece9ff;border-color:#a9a3ff}.px-latch.live{background:#a9a3ff;color:#1a1638}
+.px-latch{flex:0 0 auto}#pads .pad.latched{box-shadow:inset 0 0 0 3px #a9a3ff,0 0 10px #a9a3ff88}
+#arp-switch.running span:last-child{animation:arp-run 1s ease-in-out infinite alternate}#arp-switch.running:not(.arp) span:last-child{color:#c9c4ff}
+@keyframes arp-run{from{box-shadow:inset 0 0 0 2px #a9a3ff33}to{box-shadow:inset 0 0 0 2px #a9a3ff}}
+#catch-idea{flex:0 0 auto;min-width:42px;padding:2px 8px;font-size:16px}
+.idea-list{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}.idea-list li{display:grid;grid-template-columns:48px minmax(0,1fr) 48px;gap:8px;align-items:center;padding:6px;border:1px solid #4d6862;border-radius:8px}.idea-list li>button{min-height:48px}.idea-list b,.idea-list small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.idea-list small{opacity:.8}
+.idea-list .idea-more{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}.idea-more button{min-height:44px;flex:1 1 auto;padding:4px 10px}

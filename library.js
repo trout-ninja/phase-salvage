@@ -73,5 +73,7 @@ export function setupLibrary({ api, extras, status }) {
   });
   // Keep a copy of everything without opening the sheet. False means the phone is out of room.
   function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
-  return { open: show, edited, stash, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
+  // A whole setup, put on without touching the saved list. Songs use it to bring their own sounds back.
+  function wear(e) { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
+  return { open: show, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }
