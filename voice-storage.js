@@ -39,7 +39,7 @@ export async function saveVoice(kind, name, voice, expected = null) {
     const index = all.findIndex(v => valid(kind,v) && v.name === clean);
     const existing = all[index];
     if (existing && JSON.stringify(existing) !== expected) return {collision:JSON.stringify(existing)};
-    const saved = {...JSON.parse(JSON.stringify(voice)), name:clean};
+    const saved = {...JSON.parse(JSON.stringify(voice)), name:clean, when:Date.now()};
     if (kind === 'preset') saved.voiceOrigin = 'saved';
     const next = all.slice();
     if (index >= 0) next.splice(index, 1);

@@ -1,4 +1,5 @@
 // Phase Salvage · Save & load: one sheet for synth sounds, drones and whole setups.
+import { stamp } from './dates.js';
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { makeFactoryPatch, presets, isRetired } from './engine.js';
 import { download } from './tape-tools.js';
@@ -38,10 +39,10 @@ export function setupLibrary({ api, extras, status }) {
     box.innerHTML = '<div class="lib-top"><h2>Save &amp; load</h2><button type="button" data-l="close" aria-label="Close">✕</button></div>' +
       '<div class="lib-tabs" role="tablist">' + Object.entries(kinds).map(([k, v]) => '<button type="button" role="tab" data-l="tab" data-kind="' + k + '" aria-selected="' + (k === kind) + '">' + v.tab + '</button>').join('') + '</div>' +
       (K.about ? '<p class="tape-explain">' + K.about + '</p>' : '') +
-      (!now ? '<p class="tape-explain">' + K.none + '</p>' : (changed ? '<button type="button" class="tape-yes lib-update" data-l="update">Update “' + esc(known.name) + '”</button>' : known ? '<p class="lib-ok">✓ “' + esc(known.name) + '” is saved, with no changes since.</p>' : '') +
+      (!now ? '<p class="tape-explain">' + K.none + '</p>' : (changed ? '<button type="button" class="tape-yes lib-update" data-l="update">Update “' + esc(known.name) + '”</button>' : known ? '<p class="lib-ok">✓ “' + esc(known.name) + '” is saved, with no changes since ' + stamp(known) + '.</p>' : '') +
         '<form class="lib-save"><input data-l="name" maxlength="60" enterkeyhint="done" autocomplete="off" aria-label="Name" value="' + esc(name) + '"><button type="submit"' + (changed ? '' : ' class="tape-yes"') + '>Save' + (known ? ' as new' : '') + '</button></form>') +
       '<p class="lib-note" role="status">' + esc(note) + (undo ? ' <button type="button" data-l="undo">↶ Undo</button>' : '') + '</p>' +
-      (list.length ? '<ul class="lib-list">' + list.map((v, i) => '<li data-i="' + i + '"' + (v.name === from ? ' class="on"' : '') + '><button type="button" data-l="load"><b>' + esc(v.name) + '</b><small>' + (v.name === from ? (changed ? 'in use · changed' : 'in use') : 'tap to load') + '</small></button><button type="button" data-l="more" aria-expanded="' + (open === i) + '" aria-label="More for ' + esc(v.name) + '">⋯</button>' +
+      (list.length ? '<ul class="lib-list">' + list.map((v, i) => '<li data-i="' + i + '"' + (v.name === from ? ' class="on"' : '') + '><button type="button" data-l="load"><b>' + esc(v.name) + '</b><small>' + (v.name === from ? (changed ? 'in use · changed since' : 'in use') + ' · ' : '') + stamp(v) + '</small></button><button type="button" data-l="more" aria-expanded="' + (open === i) + '" aria-label="More for ' + esc(v.name) + '">⋯</button>' +
         (open === i ? '<div class="plan-more"><button type="button" data-l="rename">Rename</button><button type="button" data-l="delete">Delete</button></div>' : '') + '</li>').join('') + '</ul>' : '<p class="tape-explain">No saved ' + K.noun + 's yet.</p>') +
       '<div class="lib-files"><button type="button" data-l="export">Back up all to a file</button><label>Bring back from a file<input type="file" accept=".json,application/json" data-l="import"></label></div>';
   }
@@ -56,7 +57,7 @@ export function setupLibrary({ api, extras, status }) {
   box.addEventListener('click', e => {
     if (e.target === box) { box.close(); return; } const b = e.target.closest('button[data-l]'); if (!b) return; const K = kinds[kind], list = K.list(), i = +(b.closest('li')?.dataset.i ?? -1), v = list[i];
     const act = { close: () => box.close(), tab: () => show(b.dataset.kind), more: () => { open = open === i ? -1 : i; }, undo: () => { undo?.(); mark('Undone.'); },
-      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(); next[at] = { ...clone(K.now()), name: from, when: Date.now() }; delete next[at].saved; if (kind === 'synth') next[at].voiceOrigin = 'saved'; store(K, next, 'Updated “' + from + '”.', list); },
+      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(); fresh1 = { ...clone(K.now()), name: from, when: Date.now() }; delete fresh1.saved; if (kind === 'synth') fresh1.voiceOrigin = 'saved'; next.splice(at, 1); next.unshift(fresh1); store(K, next, 'Updated “' + from + '”.', list); },
       load: () => { K.load(v); mark('Loaded “' + v.name + '”.'); name = fresh(K); },
       rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
       delete: () => { store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); open = -1; },

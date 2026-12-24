@@ -1,3 +1,5 @@
+import { picksOf } from './picks.js';
+import { dated } from './dates.js';
 import { presets, voiceFamilies, voiceFamily, isRetired } from './engine.js';
 
 // Use native option groups so iPhone pickers can show families while saved
@@ -17,10 +19,13 @@ export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', saved
     const group = document.createElement('optgroup');
     group.label = savedGroup;
     saved.forEach((voice, index) => {
-      const option = new Option(voice.name, savedPrefix + index);
+      const option = new Option(dated(voice), savedPrefix + index);
       option.dataset.savedName = voice.name; group.append(option);
     });
     options.unshift(group);
   }
+  // Your picks lead, in your order.
+  const picks = picksOf('synth').map(ref => { const name = ref.slice(2), i = ref[0] === 's' ? saved.findIndex(v => v.name === name) : presets.findIndex(v => v.name === name); if (i < 0) return null; const o = new Option(name, (ref[0] === 's' ? savedPrefix : factoryPrefix) + i); if (ref[0] === 's') o.dataset.savedName = name; return o; }).filter(Boolean);
+  if (picks.length) { const group = document.createElement('optgroup'); group.label = '⭐ Picks'; group.append(...picks); options.unshift(group); }
   return options;
 }

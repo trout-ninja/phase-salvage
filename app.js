@@ -1,6 +1,9 @@
 import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
+import { setupSounds } from './sounds.js';
+import { picksOf, setPicks } from './picks.js';
+import {setupSync} from './sync.js';
 import { setupTempo } from './tempo.js';
 import { setupSynthScreen } from './synth-screen.js';
 import { setupExpression } from './expression.js';
@@ -122,7 +125,7 @@ async function audio(){
 let captureIsWarm=false;
 function warmCapture(){if(ctx&&engine&&!captureJob){captureJob=import('./capture.js').then(m=>m.createCapture(ctx,engine.analyser)).catch(()=>null);void captureJob.finally(()=>{captureIsWarm=true;});}}
 function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);}
-function recordEvent(e){if(ctx){const x={time:ctx.currentTime,...e};recorder?.hear?.(x);recorder?.event(x);}}
+function recordEvent(e){if(ctx){const x={hand:e.time==null,time:ctx.currentTime,...e};recorder?.hear?.(x);recorder?.event(x);}}
 // The idea catcher keeps the last minute of drones, chords and arps in memory. Synth notes are remembered as notes.
 let ideaJob;
 function warmIdeas(){if(ctx&&extras&&!ideaJob)ideaJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,15*1024*1024)).then(async c=>{if(c&&!await c.start()){ideaJob=null;return null;}return c;}).catch(()=>{ideaJob=null;return null;});}
@@ -219,9 +222,9 @@ api.adjustments = editPreviews(api, () => {
 });
 function updateVoicePicker(){
   const picker=$('#voice'), saved=savedVoices();
-  const signature=JSON.stringify(saved.map(v=>v.name));
+  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth')]);
   if(picker.dataset.signature!==signature){
-    picker.replaceChildren(new Option('💾 Save or load…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
+    picker.replaceChildren(new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
   }
   const userIndex=saved.findIndex(v=>v.name===patch.name);
   const factoryIndex=isRetired(patch.name)?-1:presets.findIndex(v=>v.name===patch.name);
@@ -239,17 +242,28 @@ function updateVoicePicker(){
     temp.textContent=patch.name||'Custom voice';picker.value='current';
   }
 }
+// A note you are holding finishes in its own sound. The next one uses the new sound.
+let nextVoice=null;
+function wearVoice(p){if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
+function takeNextVoice(){if(!nextVoice)return;const p=nextVoice;nextVoice=null;for(const id of [...held.keys()])stopNote(id);setPatch(p);}
+const refNow=()=>{const p=nextVoice||patch,s=savedVoices().some(v=>v.name===p.name),f=!isRetired(p.name)&&presets.some(v=>v.name===p.name);return s&&(p.voiceOrigin==='saved'||!f)?'s:'+p.name:f?'f:'+p.name:'';};
+function pickVoice(ref){const name=ref.slice(2),v=ref[0]==='s'?savedVoices().find(x=>x.name===name):null;if(ref[0]==='s'&&!v){status('That sound is gone.');return;}wearVoice(v?{...clone(v),voiceOrigin:'saved'}:makeFactoryPatch(name,api.songTempo()));}
+// ◂ and ▸ go through your picks. With none yet, they go through the whole menu.
+function stepVoice(d){
+  const known=r=>r[0]==='s'?savedVoices().some(v=>v.name===r.slice(2)):presets.some(v=>v.name===r.slice(2)),picks=picksOf('synth').filter(known),list=picks.length?picks:[...document.querySelectorAll('#voice optgroup option')].map(o=>(o.value[0]==='s'?'s:':'f:')+o.textContent);
+  if(!list.length)return;const i=list.indexOf(refNow()),to=list[i<0?(d>0?0:list.length-1):(i+d+list.length)%list.length];pickVoice(to);if(!nextVoice)status((picks.length?'Pick '+(list.indexOf(to)+1)+' of '+list.length+' · ':'')+to.slice(2));
+}
 $('#voice').addEventListener('change', e=>{
   const picker=e.target,v=picker.value;
-  if(v==='save'){updateVoicePicker();api.library('synth');return;}
+  if(v==='save'){updateVoicePicker();api.library('synth');return;}if(v==='browse'){updateVoicePicker();api.sounds('synth');return;}
   if(v[0]==='s'){
     const voice=savedVoices().find(item=>item.name===picker.selectedOptions[0]?.dataset.savedName);
-    if(voice)setPatch({...voice,voiceOrigin:'saved'});
+    if(voice)wearVoice({...voice,voiceOrigin:'saved'});
   }else if(v[0]==='f'){
     const voice=presets[Number(v.slice(1))];if(!voice)return;
-    setPatch(makeFactoryPatch(voice.name,api.songTempo()));
+    wearVoice(makeFactoryPatch(voice.name,api.songTempo()));
   }else return;
-  api.adjustments?.preview();
+  if(!nextVoice)api.adjustments?.preview();
 });
 window.addEventListener('phase-library',updateVoicePicker);
 window.addEventListener('storage',updateVoicePicker);
@@ -273,7 +287,7 @@ function chordPad(midi){
 function startNote(id,midi){
   if(recorder?.inputLocked?.())return;
   if(strikes.active('mute'))return;
-  api.adjustments?.stop();
+  takeNextVoice();api.adjustments?.stop();
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(chordPad(midi)){
     const begin=()=>{chordPads.set(id,midi);light(id,midi);extras.chordDown(id,midi);};
@@ -315,7 +329,7 @@ function stopNote(id){
   if(arpPads.has(id)){arpPads.delete(id);extras?.arpUp(id);clearPad(id);}
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(held.get(id)?.started){engine?.off(id);recordEvent({type:'off',id});extras?.noteEnded(id);}
-  held.delete(id);clearPad(id);
+  held.delete(id);clearPad(id);if(nextVoice&&!held.size)takeNextVoice();
 }
 function moveNote(id,midi){
   if(chordPads.has(id)){if(chordPads.get(id)!==midi)startNote(id,midi);return;}
@@ -442,7 +456,7 @@ function show(name){
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-Object.assign(api,{newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
+Object.assign(api,{arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),edited:()=>library.edited(),pickVoice,stepVoice,refNow,newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
 setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
@@ -530,7 +544,13 @@ extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.la
 lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
-const tempoPanel=setupTempo({api,recorder,extras});api.tempoPanel=()=>tempoPanel.open();api.letGo=when=>{extras?.letGo?.(when);};window.addEventListener('phase-tempo',followTempo);followTempo();
+const soundsBox=setupSounds({api,extras});
+{const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
+ const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
+ const show2=()=>{const t=recorder.trackInfo(),on=t.playing||t.auditioning||t.recording||recorder.mixing?.();b('stop').disabled=!on;b('play').disabled=t.recording;b('play').classList.toggle('on',t.playing&&!t.songPlaying&&!t.recording);b('all').classList.toggle('on',!!t.songPlaying);b('all').disabled=t.recording;b('rec').classList.toggle('on',!!t.recording);b('rec').textContent=t.recording?'■ Rec':'● Rec';out.textContent=t.playhead!=null?time(Math.max(0,t.playhead))+' / '+time(t.duration):time(t.a)+'–'+time(t.b);};
+ b('play').onclick=run(async()=>{recorder.stopAll();await recorder.quickPlay();});b('stop').onclick=run(()=>recorder.stopAll());b('all').onclick=run(async()=>{recorder.stopAll();await recorder.hearAll();});b('rec').onclick=run(()=>recorder.quickRecord());setInterval(()=>{if(currentView==='takes'&&!document.hidden)show2();},150);window.addEventListener('phase-tab',e=>{if(e.detail==='takes')show2();});}api.sounds=(kind,view)=>soundsBox.open(kind,view);window.addEventListener('phase-picks',updateVoicePicker);
+{const v=$('#voice').closest('label'),mk=(t,d,l)=>{const b=document.createElement('button');b.type='button';b.className='voice-step';b.textContent=t;b.setAttribute('aria-label',l);b.title=l;b.onclick=()=>stepVoice(d);return b;};v.before(mk('◂',-1,'Previous sound'));v.after(mk('▸',1,'Next sound'));}
+const lineUp=setupSync({api,recorder});api.syncLate=()=>lineUp.late();api.lineUp=lineUp;const tempoPanel=setupTempo({api,recorder,extras});api.tempoPanel=()=>tempoPanel.open();api.letGo=when=>{extras?.letGo?.(when);};api.holding=()=>extras?.holding?.();api.keepsOnRec=()=>extras?.letGoMode?.()!=='both';api.holdAgain=h=>extras?.holdAgain?.(h);window.addEventListener('phase-tempo',followTempo);followTempo();
 // Tempo and time signature, within reach of Play.
 const meterRow=document.createElement('div');meterRow.className='recording-fields meter-row';
 meterRow.innerHTML='<label class="count-choice"><span>Tempo (BPM)</span><input id="song-tempo" type="number" inputmode="decimal" min="30" max="300" step="any"></label><label class="count-choice"><span>Time signature</span><select id="song-signature">'+signatureOptions('4/4')+'</select></label>';

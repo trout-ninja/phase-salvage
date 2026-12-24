@@ -1,0 +1,69 @@
+// Phase Salvage · 📁 Sounds. Go through every synth, drone and arp: hear one, star it, or toss one of your own.
+import { presets, voiceFamilies, voiceFamily, isRetired } from './engine.js';
+import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
+import { picksOf, setPicks, refName } from './picks.js';
+import { stamp, whenText } from './dates.js';
+const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+const TRASH = 'phase:trash', KEEP = 60, clampTo = (v, n) => Math.min(n - 1, Math.max(0, v));
+
+export function setupSounds({ api, extras }) {
+  const box = el('dialog', 'sounds'); box.setAttribute('aria-label', 'Sounds'); document.body.append(box); let kind = 'synth', view = 'all', playing = '', timer = 0, undo = null, find = '';
+  const KINDS = { synth: 'Synth', drone: 'Drones', arp: 'Arps' }, NOUN = { synth: 'synth sound', drone: 'drone', arp: 'arp' }, VIEWS = { all: 'All', picks: '⭐ Picks', mine: 'Yours', trash: '🗑' };
+  const mine = { synth: { get: () => savedVoices('preset'), put: v => replaceVoices(v) }, drone: { get: () => read('phase:drone-presets', []), put: v => write('phase:drone-presets', v) }, arp: { get: () => read('phase:arp-presets', []), put: v => write('phase:arp-presets', v) } };
+  const factory = k => k === 'synth' ? voiceFamilies.map(f => [f, presets.filter(v => voiceFamily(v.name) === f && !isRetired(v.name)).map(v => ({ ref: 'f:' + v.name, name: v.name }))]).filter(([, l]) => l.length) : k === 'drone' ? extras.readyDrones() : [['Ready-made arps', extras.readyArps()]];
+  const own = k => mine[k].get().map(v => ({ ref: 's:' + v.name, name: v.name, own: true, about: stamp(v), when: v.when || 0 })).sort((a, b) => b.when - a.when);
+  function groups() {
+    const all = [['Yours', own(kind)], ...factory(kind)], flat = all.flatMap(g => g[1]), picks = picksOf(kind).map(r => flat.find(x => x.ref === r)).filter(Boolean); if (view === 'picks') return [['Your picks, in your order', picks.map(x => ({ ...x, pick: true }))]]; if (view === 'mine') return [['Yours', own(kind)]];
+    return [['⭐ Picks', picks], ...all].filter(g => g[1].length);
+  }
+  // The order you go through them in: each sound once.
+  const order = () => [...new Map(groups().flatMap(g => g[1]).map(x => [x.ref, x])).values()];
+  function stop() { clearTimeout(timer); extras.hearStop(); playing = ''; }
+  async function play(ref) { const again = playing === ref; stop(); if (again) { draw(); return; } playing = ref; draw(); try { const s = await extras.hear(kind, ref); if (playing === ref) timer = setTimeout(() => { if (playing === ref) { playing = '…' + ref; draw(); } }, s * 1000); } catch (e) { playing = ''; api.status(e.message); draw(); } }
+  const at = () => playing.replace('…', '');
+  function next(from = at()) { const list = order(), i = list.findIndex(x => x.ref === from), to = list[i + 1]; if (!to) { stop(); api.status('That’s all of them.'); draw(); return; } void play(to.ref); }
+  function star(ref) { const list = picksOf(kind), on = list.includes(ref); setPicks(kind, on ? list.filter(r => r !== ref) : [...list, ref]); draw(); }
+  function toss(ref) {
+    const name = refName(ref), list = mine[kind].get(), item = list.find(v => v.name === name); if (!item) return; const after = order(), i = after.findIndex(x => x.ref === ref), to = after[i + 1], was = picksOf(kind), trash = read(TRASH, []);
+    if (!write(TRASH, [{ kind, item, when: Date.now() }, ...trash].slice(0, KEEP))) { api.status('This phone has no room for the trash, so nothing was tossed.'); return; } mine[kind].put(list.filter(v => v !== item)); setPicks(kind, was.filter(r => r !== ref));
+    undo = { text: 'Tossed “' + name + '”.', back() { mine[kind].put(list); setPicks(kind, was); write(TRASH, trash); } }; changed(); if (at() === ref) { stop(); if (to) { void play(to.ref); return; } } draw();
+  }
+  function restore(i) { const trash = read(TRASH, []), t = trash[i]; if (!t) return; const list = mine[t.kind].get(), name = copyName(t.item.name, list.map(v => v.name)); if (mine[t.kind].put([{ ...t.item, name }, ...list]) === false) { api.status('This phone has no room to bring it back.'); return; } write(TRASH, trash.filter((_, j) => j !== i)); changed(); draw(); api.status('“' + name + '” is back.'); }
+  const changed = () => { dispatchEvent(new Event('phase-library')); extras.soundsChanged(); };
+  const use = ref => { stop(); extras.useSoundRef(kind, ref); box.close(); };
+  function move(ref, d) { const list = picksOf(kind), i = list.indexOf(ref), j = i + d; if (i < 0 || j < 0 || j >= list.length) return; list.splice(j, 0, ...list.splice(i, 1)); setPicks(kind, list); draw(); }
+  // Drag a pick by its handle.
+  function grab(handle, li, ref) {
+    // The rows only slide while you drag. The order changes when you let go, so the finger never loses its grip.
+    handle.onpointerdown = e => { e.preventDefault(); try { handle.setPointerCapture(e.pointerId); } catch { /* the touch has ended */ } const rows = [...li.parentNode.children], from = rows.indexOf(li), size = li.getBoundingClientRect().height + 4, list = box.querySelector('.sd-list'), y0 = e.clientY + list.scrollTop; let to = from; li.classList.add('drag');
+      handle.onpointermove = m => { const v = list.getBoundingClientRect(); if (m.clientY < v.top + 40) list.scrollTop -= 9; else if (m.clientY > v.bottom - 40) list.scrollTop += 9; const dy = m.clientY + list.scrollTop - y0; to = clampTo(from + Math.round(dy / size), rows.length); li.style.transform = 'translateY(' + dy + 'px)'; rows.forEach((r, k) => { if (r !== li) r.style.transform = k > from && k <= to ? 'translateY(' + -size + 'px)' : k < from && k >= to ? 'translateY(' + size + 'px)' : ''; }); };
+      handle.onpointerup = handle.onpointercancel = () => { handle.onpointermove = handle.onpointerup = handle.onpointercancel = null; const refs = rows.map(x => x.dataset.ref); refs.splice(to, 0, ...refs.splice(from, 1)); setPicks(kind, refs); draw(); }; };
+    handle.onkeydown = e => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); move(ref, e.key === 'ArrowUp' ? -1 : 1); } };
+  }
+  function row(x) {
+    const li = el('li', at() === x.ref ? 'on' : ''), on = playing === x.ref, name = el('button', 'sd-name'); name.type = 'button'; li.dataset.ref = x.ref; name.onclick = () => void play(x.ref); name.append(el('i', '', on ? '■' : '▶'), el('b', '', x.name)); if (x.about) name.append(el('small', '', x.about)); name.setAttribute('aria-label', (on ? 'Stop ' : 'Hear ') + x.name);
+    if (x.pick) { const h = el('button', 'sd-grip', '≡'); h.type = 'button'; h.setAttribute('aria-label', 'Move ' + x.name + '. Drag, or use the arrow keys'); grab(h, li, x.ref); li.append(h); }
+    const s = btn(picksOf(kind).includes(x.ref) ? '★' : '☆', () => star(x.ref), 'sd-star'); s.setAttribute('aria-label', (picksOf(kind).includes(x.ref) ? 'Take out of your picks: ' : 'Add to your picks: ') + x.name); s.setAttribute('aria-pressed', String(picksOf(kind).includes(x.ref))); li.append(name, s);
+    if (x.own) { const d = btn('✕', () => toss(x.ref), 'sd-x'); d.setAttribute('aria-label', 'Toss ' + x.name); li.append(d); } return li;
+  }
+  function draw() {
+    const top = box.querySelector('.sd-list')?.scrollTop || 0, head = el('div', 'sd-head'), tabs = el('div', 'sd-tabs'), views = el('div', 'sd-tabs small'), list = el('div', 'sd-list'); head.append(el('h2', '', '📁 Sounds'), btn('Done', () => box.close()));
+    for (const [k, t] of Object.entries(KINDS)) { const b = btn(t, () => { stop(); kind = k; undo = null; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === kind ? 'on' : ''); b.setAttribute('aria-pressed', String(k === kind)); tabs.append(b); }
+    const trash = read(TRASH, []); for (const [k, t] of Object.entries(VIEWS)) { const b = btn(t + (k === 'trash' && trash.length ? ' ' + trash.length : ''), () => { stop(); view = k; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === view ? 'on' : ''); b.setAttribute('aria-pressed', String(k === view)); if (k === 'trash') b.setAttribute('aria-label', 'Trash'); views.append(b); }
+    if (view === 'trash') {
+      const ul = el('ul'); trash.forEach((t, i) => { const li = el('li'), n = el('div', 'sd-name'); n.append(el('b', '', t.item.name), el('small', '', NOUN[t.kind] + ' · tossed ' + whenText(t.when))); li.append(n, btn('Bring back', () => restore(i))); ul.append(li); });
+      list.append(trash.length ? ul : el('p', 'sd-none', 'The trash is empty. Tossed sounds wait here until you empty it.')); if (trash.length) list.append(btn('Empty the trash', () => { if (!confirm('Delete ' + trash.length + ' tossed sound' + (trash.length > 1 ? 's' : '') + ' for good? This can’t be undone.')) return; write(TRASH, []); undo = null; draw(); }, 'danger'));
+    } else {
+      const gs = groups(); for (const [t, items] of gs) if (items.length) { const ul = el('ul'); ul.append(...items.map(row)); list.append(el('h3', '', t), ul); }
+      if (!gs.some(g => g[1].length)) list.append(el('p', 'sd-none', view === 'picks' ? 'No picks yet. Tap ☆ beside any sound and it goes to the top of the menus.' : 'Nothing saved here yet. Tap 💾 on Play or Save in Lab to keep a sound of your own.'));
+      if (view === 'picks' && gs[0][1].length > 1) list.append(el('p', 'sd-none', 'Drag ≡ to put them in order. ◂ and ▸ beside Voice on Play go through them.'));
+    }
+    const parts = [head, tabs, views, list], now = order().find(x => x.ref === at());
+    if (undo) { const u = el('div', 'sd-undo'); u.append(el('span', '', undo.text), btn('↶ Undo', () => { undo.back(); undo = null; changed(); draw(); })); parts.push(u); }
+    if (now && view !== 'trash') { const bar = el('div', 'sd-bar'), a = el('div', 'sd-act'); a.append(...(now.own ? [btn('✕ Toss', () => toss(now.ref), 'sd-x')] : []), btn(picksOf(kind).includes(now.ref) ? '★ Picked' : '☆ Pick', () => star(now.ref)), btn('Use it', () => use(now.ref)), btn(now.own ? '✓ Keep ▸' : 'Next ▸', () => next(), 'primary')); bar.append(el('b', '', now.name), a); parts.push(bar); }
+    box.replaceChildren(...parts); const l = box.querySelector('.sd-list'); l.scrollTop = top; const row1 = l.querySelector('li.on'); if (row1 && playing && playing[0] !== '…') { const r = row1.getBoundingClientRect(), v = l.getBoundingClientRect(); if (r.top < v.top || r.bottom > v.bottom) row1.scrollIntoView({ block: 'center' }); }
+  }
+  box.addEventListener('close', stop); box.addEventListener('click', e => { if (e.target === box) box.close(); });
+  return { open(k = 'synth', v = 'all') { kind = KINDS[k] ? k : 'synth'; view = VIEWS[v] ? v : 'all'; undo = null; draw(); if (!box.open) box.showModal(); box.querySelector('.sd-list').scrollTop = 0; } };
+}
