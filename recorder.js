@@ -1124,13 +1124,18 @@ export function setupRecorder(root,api){
     mix.cache=mix.peak=null;mix.run++;mix.at=0;
     matchA=matchB=null;regionHistory.undo.length=regionHistory.redo.length=0;takeHistory.undo.length=0;resetAnalysis();
   }
-  async function openSong(s){
+  // Each song keeps its own sounds: they are put away when you leave it and put back on when you return.
+  const putAway=async()=>{if(!song.folderId||!folders.list.some(f=>f.id===song.folderId)||!api.getSounds)return '';const name=folderName();try{await store('put','sounds:'+song.folderId,api.getSounds());return name;}catch{return '';}};
+  async function openSong(s,{leave=true}={}){
+    const kept=leave&&s.folderId!==song.folderId?await putAway():'',sounds=await store('get','sounds:'+s.folderId).catch(()=>null);
     ++gen;song=s;recentReady=false;ensureSectionIds();await loadRecent();
     trackLength=Math.max(Number.isFinite(song.duration)?song.duration:song.b,.025);inputBuffer=bassBuffer=null;overview=[];backingBlob=null;
     await loadBlob();
     zoomStart=0;zoomEnd=trackLength;focused=song.lastSaved||song.takes.at(-1)?.id||'';
+    if(sounds)try{api.wearSounds?.(sounds);}catch{/* an older copy */}
     followed='';syncFolderIndex();refreshInputs();renderTakes();renderFolders();renderKeyMap();renderStructure();draw();api.setTempo?.(quarterTempo(song));usePadKey();
     try{await ready();refreshInputs();draw();}catch(error){status(error.message);}
+    return {kept,sounds:!!sounds};
   }
   function renderFolders(){
     const sel=q('[data-folders]');if(!sel)return;
@@ -1142,13 +1147,13 @@ export function setupRecorder(root,api){
     const typed=name||q('[data-folder-name]').value.trim();
     await flushSave();resetSessionState();
     const s=blankSong();s.folderId=UID();s.folderName=(typed||(file?file.name.replace(/\.[^.]+$/,''):'Song '+(folders.list.length+1))).slice(0,80);
-    await openSong(s);if(file)await loadTrack(file,quiet);await flushSave();renderFolders();q('[data-folder-name]').value='';
+    const {kept}=await openSong(s);if(file)await loadTrack(file,quiet,kept);await flushSave();renderFolders();q('[data-folder-name]').value='';
     status('Folder "'+folderName()+'" is ready'+(file?' with '+file.name:' with the practice loop. Import your song below')+'.');
   }
   async function switchFolder(id){
     if(id===song.folderId)return;
     await flushSave();const s=await store('get','song:'+id);if(!s){renderFolders();throw Error('That folder could not be read on this device.');}
-    resetSessionState();await openSong(s);await flushSave();status('Opened "'+folderName()+'".');
+    resetSessionState();const {sounds}=await openSong(s);await flushSave();status('Opened "'+folderName()+'"'+(sounds?' with its own sounds':'')+'.');
   }
   async function deleteAudio(ids){for(const id of ids){await queueWrite(()=>store('delete','audio:'+id)).catch(()=>{});await queueWrite(()=>store('delete','lead:'+id)).catch(()=>{});await queueWrite(()=>store('delete','live:'+id)).catch(()=>{});
     // An accepted drone stays in the song even when its take is removed.
@@ -1165,7 +1170,7 @@ export function setupRecorder(root,api){
     if(!confirm('Delete the folder "'+folderName()+'" with its '+song.takes.length+' takes and sections? This cannot be undone.'))return;
     const gone=song,ids=[...gone.takes,...recent].map(t=>t.id);resetSessionState();
     folders.list=folders.list.filter(f=>f.id!==gone.folderId);
-    await deleteAudio(ids);await queueWrite(()=>store('delete','song:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','recent:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','under:'+gone.folderId)).catch(()=>{});
+    await deleteAudio(ids);await queueWrite(()=>store('delete','song:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','sounds:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','recent:'+gone.folderId)).catch(()=>{});await queueWrite(()=>store('delete','under:'+gone.folderId)).catch(()=>{});
     const versions=s=>[s.sourceKey,originalKey(s),...(s.lineage||[]),...(s.bounceHistory||[]).map(x=>x.sourceKey)],inUse=new Set(['demo']);
     for(const f of folders.list){const o=await store('get','song:'+f.id).catch(()=>null);if(o)versions(o).forEach(k=>inUse.add(k));}
     for(const key of new Set(versions(gone)))if(!inUse.has(key))await dropVersion(key);
@@ -1559,6 +1564,82 @@ export function setupRecorder(root,api){
     planDialog.close();plan=null;api.show?.('play');decisionChanged();
     status('"'+name+'" is ready. Tap Hear all to play it, or ● Rec to redo a part. ♩ Click gives you a metronome.');
   }
+  /* ---------- idea catcher: the last 30 seconds you played, even when nothing was recording ---------- */
+  const IDEA=30,heard={events:[],held:new Map(),patch:null,caught:-1};
+  function settle(e,held){if(e.type==='on')held.set(e.id,e);else if(e.type==='off')held.delete(e.id);else if(e.type==='mute')held.clear();else if(e.type==='slide'&&held.has(e.id))held.set(e.id,{...held.get(e.id),midi:e.midi});}
+  function hear(e){
+    const log=heard.events,last=log.at(-1);heard.patch||=clone(e.patch||api.getPatch());
+    if(e.type==='patch'&&last?.type==='patch'&&e.time-last.time<.05){last.patch=e.patch;return;}log.push(e);
+    while(log.length&&(log[0].time<e.time-90||log.length>6000)){const old=log.shift();if(old.type==='patch')heard.patch=old.patch;settle(old,heard.held);}
+  }
+  const ideasDialog=document.createElement('dialog');ideasDialog.className='approve-dialog ideas-dialog';document.body.append(ideasDialog);
+  const ideas={list:[],open:'',playing:'',run:0,nodes:[],timer:0};
+  async function catchIdea(){
+    if(!api.ctx?.()){await openIdeas();return;}await openAudio();
+    const now=ctx.currentTime,log=heard.events.slice().sort((a,b)=>a.time-b.time),played=log.filter(e=>e.type!=='patch'&&e.type!=='mute'),down=new Map(heard.held);for(const e of log)settle(e,down);
+    const quiet=api.soundedAt?.()??-1,lastNote=down.size?now:played.at(-1)?.time??-1,active=Math.max(lastNote,quiet);
+    if(active<=heard.caught+.5){await openIdeas();status('Nothing new to catch. Play something, then tap 💡.');return;}
+    const end=Math.min(now,active+1.5),earliest=Math.max(0,heard.caught,end-IDEA),before=new Map(heard.held);for(const e of log)if(e.time<earliest)settle(e,before);
+    const first=before.size?earliest:log.find(e=>e.type==='on'&&e.time>=earliest)?.time??Infinity,bar=60/song.bpm*song.meter;
+    // Drones and arps with their own voice are kept as sound.
+    const wide=earliest-bar>0?earliest-bar:0;let sound=quiet>earliest?await api.getIdeaSound?.(wide,end-wide).catch(()=>null):null;if(sound&&!audible(sound))sound=null;
+    if(!Number.isFinite(first)&&!sound){status('Nothing to catch yet. Play something, then tap 💡.');return;}
+    const heardFrom=()=>{const a=sound.getChannelData(0),b=sound.getChannelData(1);for(let i=0;i<a.length;i+=64)if(Math.abs(a[i])>.002||Math.abs(b[i])>.002)return wide+i/sound.sampleRate;return end;};
+    const start=Math.max(earliest,Math.min(first,sound?heardFrom():Infinity)),line=api.barLineBefore?.(start),origin=line!=null&&line>=wide&&line<=start+.07?line:Math.max(0,start-.01);
+    // Rebuild what was sounding at the first moment, then everything after it.
+    const held=new Map(heard.held);let patch=heard.patch||api.getPatch();const events=[];
+    for(const e of log){if(e.time<origin-.002){if(e.type==='patch')patch=e.patch;settle(e,held);continue;}if(e.time>end)break;const x={type:e.type,t:Math.max(0,e.time-origin)};for(const k of ['id','midi','accent','ghost','fade','patch'])if(e[k]!=null)x[k]=clone(e[k]);events.push(x);}
+    for(const h of held.values())events.unshift({type:'on',id:h.id,midi:h.midi,accent:h.accent,ghost:h.ghost,t:0});
+    const bars=Math.max(1,Math.ceil((end-origin)/bar-.1)),chunks=[];
+    if(sound){const from=Math.max(0,Math.round((origin-wide)*sound.sampleRate)),n=sound.length-from;if(n>0)chunks.push({at:0,len:n/sound.sampleRate,blob:wav(sound,from,n)});}
+    const list=await store('get','ideas').catch(()=>null)||[],id=UID(),n=list.reduce((m,x)=>Math.max(m,+/^Idea (\d+)$/.exec(x.name)?.[1]||0),0)+1,name='Idea '+n,length=end-origin;
+    const sketch={bpm:song.bpm,meter:song.meter,note:song.note,events:sorted(events),patch:clone(patch),duration:bars*bar,bars,chunks,when:Date.now()};
+    await store('put','idea:'+id,sketch);await store('put','ideas',[{id,name,when:Date.now(),length,notes:events.filter(e=>e.type==='on').length,sound:!!chunks.length},...list]);heard.caught=active;
+    api.nudge?.('Caught the last '+Math.round(length)+' seconds as '+name+'.',[['▶ Hear it',()=>{void openIdeas().then(()=>playIdea(id)).catch(e=>status(e.message));}]]);
+  }
+  async function ideaSound(id){
+    const s=await store('get','idea:'+id);if(!s)throw Error('That idea could not be read on this device.');await openAudio();
+    const take={id:'idea:'+id,name:'Idea',patch:s.patch,events:s.events,duration:s.duration,start:0};return {s,take,bass:s.events.some(e=>e.type==='on')?await render(take):null,drone:s.chunks[0]?await decodeBlob(s.chunks[0].blob):null};
+  }
+  function stopIdea(){ideas.run++;ideas.playing='';clearTimeout(ideas.timer);for(const n of ideas.nodes){try{n.stop();}catch{}}ideas.nodes=[];}
+  async function playIdea(id){
+    const was=ideas.playing===id;stopIdea();if(was){drawIdeas();return;}const run=ideas.run;ideas.playing=id;drawIdeas();
+    try{const {s,bass,drone}=await ideaSound(id);if(ideas.run!==run)return;stop();stopAudition();ideas.playing=id;const at=ctx.currentTime+.06;
+      if(bass)ideas.nodes.push(source(bass,at,0,bass.duration,1,false,false));if(drone)ideas.nodes.push(source(drone,at,0,drone.duration,1,false,'drone'));
+      const mine=ideas.run;ideas.timer=setTimeout(()=>{if(ideas.run===mine){stopIdea();drawIdeas();}},(s.duration+.4)*1000);
+    }catch(error){stopIdea();drawIdeas();throw error;}
+  }
+  async function openIdeas(){ideas.list=await store('get','ideas').catch(()=>null)||[];drawIdeas();if(!ideasDialog.open)ideasDialog.showModal();settleTaps(ideasDialog);}
+  function closeIdeas(){stopIdea();ideasDialog.close();}
+  ideasDialog.addEventListener('close',()=>{stopIdea();ideas.open='';});
+  function drawIdeas(){
+    const day=w=>new Date(w).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),top=ideasDialog.scrollTop;
+    ideasDialog.innerHTML='<h2>Ideas</h2><p>Tap 💡 on Play after you play something you like. It keeps the last 30 seconds, even when you weren’t recording.</p>'+
+      (ideas.list.length?'<ol class="idea-list">'+ideas.list.map(x=>'<li data-id="'+safe(x.id)+'"><button type="button" data-i="play" aria-label="Play '+safe(x.name)+'">'+(ideas.playing===x.id?'■':'▶')+'</button><div><b>'+safe(x.name)+'</b><small>'+Math.round(x.length)+' s · '+(x.notes?x.notes+' ♪':'')+(x.notes&&x.sound?' + ':'')+(x.sound?'drones/arp':'')+' · '+safe(day(x.when))+'</small></div><button type="button" data-i="more" aria-expanded="'+(ideas.open===x.id)+'" aria-label="More for '+safe(x.name)+'">⋯</button>'+
+        (ideas.open===x.id?'<div class="idea-more"><button type="button" data-i="here">Put it in this song</button><button type="button" data-i="song">Make a song from it</button><button type="button" data-i="wav">Save WAV</button><button type="button" data-i="rename">Rename</button><button type="button" data-i="delete" class="tape-danger">Delete</button></div>':'')+'</li>').join('')+'</ol>':'<p>No ideas caught yet.</p>')+
+      '<div class="approve-actions"><button type="button" data-i="close">Close</button></div>';ideasDialog.scrollTop=top;
+  }
+  const saveIdeas=()=>store('put','ideas',ideas.list);
+  ideasDialog.addEventListener('click',e=>{
+    const b=e.target.closest('button[data-i]');if(!b)return;const id=b.closest('li')?.dataset.id,x=ideas.list.find(v=>v.id===id);
+    const act={close:closeIdeas,play:()=>playIdea(id),more:()=>{ideas.open=ideas.open===id?'':id;drawIdeas();},
+      rename:async()=>{const n=prompt('New name',x.name)?.trim().slice(0,60);if(!n)return;x.name=n;await saveIdeas();drawIdeas();},
+      delete:async()=>{if(!confirm('Delete "'+x.name+'"? This cannot be undone.'))return;stopIdea();ideas.list=ideas.list.filter(v=>v!==x);await saveIdeas();await store('delete','idea:'+id);drawIdeas();},
+      song:async()=>{const s=await store('get','idea:'+id);if(!s)throw Error('That idea could not be read on this device.');if(session)stop();closeIdeas();await openAudio();openPlan(s);if(plan){plan.name=x.name;drawPlan();}},
+      wav:async()=>{const {s,bass,drone}=await whileBusy('Making a WAV…',()=>ideaSound(id)),rate=ctx.sampleRate,Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,Math.ceil((s.duration+1.5)*rate),rate);for(const buf of [bass,drone])if(buf){const n=oc.createBufferSource();n.buffer=buf;n.connect(oc.destination);n.start();}download(wav(await oc.startRendering()),x.name+'.wav');},
+      here:()=>ideaHere(id,x)}[b.dataset.i];
+    Promise.resolve(act?.()).catch(error=>status(error.message));
+  });
+  // As a take, starting at B. Notes follow this song's tempo; recorded sound can't.
+  async function ideaHere(id,x){
+    if(session?.record)throw Error('Stop recording first.');
+    const {s,drone}=await ideaSound(id),stretch=drone?1:(60/song.bpm*(song.note===8?2:1))/(60/s.bpm*(s.note===8?2:1)),duration=Math.min(s.duration*stretch,trackLength-song.a);if(duration<.2)throw Error('There is no room after B. Move B earlier first.');
+    const t={id:UID(),name:x.name,patch:clone(s.patch),events:sorted(s.events.map(e=>({...clone(e),t:e.t*stretch})).filter(e=>e.t<duration)),duration,start:song.a,sourceKey:song.sourceKey};
+    if(!t.events.some(e=>e.type==='on')){t.droneOnly=true;t.events=[];}
+    if(drone)extrasPassAudio.set(t.id,Promise.resolve(wav(drone,0,Math.min(drone.length,Math.round(duration*drone.sampleRate)))));
+    closeIdeas();addRecent(t);await keep(t);status(x.name+' is a take at '+clock(song.a)+' now.'+(drone&&Math.abs(s.bpm-song.bpm)>.5?' Its drones were played at '+Math.round(s.bpm)+' BPM, so they may drift from this song.':'')+(duration<s.duration*stretch-.05?' It was cut at the end of the song.':''));
+  }
+
   /* ---------- after a take is accepted: where next? ---------- */
   async function whatNext(t,name){
     const end=t.start+t.duration,bar=60/song.bpm*song.meter,atEnd=end>=trackLength-.05;
@@ -2183,7 +2264,7 @@ export function setupRecorder(root,api){
     status('Playing original capture.');
   }
   async function takeBackup(){
-    stop();await ready();await pendingBackup;const json={format:'phase-salvage-project',version:1,song:clone(song),voice:clone(api.getPatch()),settings:api.getSettings?.(),audio:{},live:{},extras:{},source:null};
+    stop();await ready();await pendingBackup;const json={format:'phase-salvage-project',version:1,song:clone(song),voice:clone(api.getPatch()),settings:api.getSettings?.(),sounds:api.getSounds?.(),audio:{},live:{},extras:{},source:null};
     if(backingBlob)json.source=await readAsDataURL(backingBlob);
     json.tracks=2;json.song.origKey=originalKey(song);if(bassBuffer)json.bass=await readAsDataURL(wav(bassBuffer,0,bassBuffer.length));
     for(const t of song.takes){
@@ -2212,7 +2293,7 @@ export function setupRecorder(root,api){
     const extrasList=Object.entries(data.extras||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     const audios=Object.entries(data.audio||{}).map(([id,raw])=>[id,decodeDataURL(raw)]);
     if(token!==gen)return;clearDecision();stop();stopAudition();await pendingBackup;if(token!==gen)return;
-    await flushSave().catch(()=>{});cycle=null;recentReady=false;
+    await flushSave().catch(()=>{});await putAway();cycle=null;recentReady=false;
     song=data.song;song.folderId=UID();song.folderName=(data.song.folderName||data.song.name||'Restored project').slice(0,80);ensureSectionIds();song.duration=buffer.duration;backingBlob=blob;inputBuffer=buffer;bassBuffer=bassTrack;trackLength=buffer.duration;zoomStart=0;zoomEnd=trackLength;overview=peaks(buffer);resetAnalysis();matchA=matchB=null;
     recent=[];focused='';latestPerformance='';reviewChoice='';renders.clear();renderSizes.clear();quickAudio.clear();originalAudio.clear();
     if(blob){await store('put','source:'+originalKey(song),blob);storedSources.add(originalKey(song));}
@@ -2221,9 +2302,10 @@ export function setupRecorder(root,api){
     livePassAudio.clear();for(const [id,ba] of lives){livePassAudio.set(id,Promise.resolve(ba));await store('put','live:'+id,ba);}
     for(const [id,ba] of audios){originalAudio.set(id,ba);await store('put','audio:'+id,ba);}
     extrasPassAudio.clear();extrasBuffers.clear();droneBuffers.clear();for(const [id,ba] of extrasList){await store('put','extras:'+id,ba);}
+    if(data.sounds)try{api.wearSounds?.(data.sounds);}catch{/* an older copy */}
     if(data.voice)api.setPatch(data.voice);api.restoreSettings?.(data.settings);api.setTempo?.(quarterTempo(song));recentReady=true;renderTakes();refreshInputs();draw();scheduleSave();renderFolders();status('Project restored as the folder "'+folderName()+'".');
   }
-  async function loadTrack(file,quiet=false){
+  async function loadTrack(file,quiet=false,kept=''){
     const token=++gen;await openAudio();status('Decoding '+file.name+'…');
     const b=await ctx.decodeAudioData(await file.arrayBuffer());if(token!==gen)return;
     clearDecision();stop();stopAudition();cycle=null;delete song.rollMark;if(song.rollFrom==='mark')delete song.rollFrom;inputBuffer=b;bassBuffer=null;delete song.origKey;delete song.under;delete song.mixTrim;trackLength=b.duration;overview=peaks(b);backingBlob=file;
@@ -2236,11 +2318,11 @@ export function setupRecorder(root,api){
     }catch{
       if(token===gen)status('Backing loaded in this session. Keep take can retry device storage.');
     }
-    if(token===gen&&!quiet)void showAnalyzer(file.name);
+    if(token===gen&&!quiet)void showAnalyzer(file.name,kept);
   }
-  async function showAnalyzer(name){
+  async function showAnalyzer(name,kept=''){
     const d=q('details[data-cat=analyze]');if(d){d.open=true;requestAnimationFrame(()=>d.scrollIntoView({block:'start',behavior:'smooth'}));}
-    const mine=song.sourceKey,fresh=()=>{if(song.sourceKey!==mine||!api.cleanSlate?.(folderName()||name))return;if(fit){fit.original=clone(api.getPatch());if(fit.recipes?.length)fitPanel(false);}};
+    const mine=song.sourceKey,fresh=()=>{if(song.sourceKey!==mine||!api.cleanSlate?.(folderName()||name,kept))return;if(fit){fit.original=clone(api.getPatch());if(fit.recipes?.length)fitPanel(false);}};
     try{await analysis(true);const n=song.keyMap?.length||0;fresh();status('Loaded '+name+' and analyzed it'+(n>1?': '+n+' key areas found':'')+'. The loop is the whole track ('+fmt(trackLength)+' s). Tap a key, a key-change part or a bass setting below.');}
     catch(error){fresh();status('Loaded '+name+'. '+(error?.message||'Analysis is unavailable.')+' Tap Analyze track to try again.');}
   }
@@ -2398,7 +2480,7 @@ export function setupRecorder(root,api){
     cat('folder','Song folder <small data-folder-sum></small>',[
       '<p>A folder holds one song: its guitar track, its sections and every take you keep.</p>',
       row('<label>Open <select data-folders aria-label="Song folders"></select></label>'),
-      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('song-new','♫ Make a song from scratch'),btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
+      row('<input data-folder-name placeholder="Folder name" aria-label="Folder name" maxlength="80">',btn('song-new','♫ Make a song from scratch'),btn('ideas','💡 Ideas you caught'),btn('folder-new','＋ New folder'),btn('folder-rename','Rename this folder')),
       '<label>New folder from a song file <input type="file" accept="'+audioTypes+'" data-new-track></label>',
       '<label>Replace this folder’s guitar track <input type="file" accept="'+audioTypes+'" data-track></label>',
       row(btn('folder-clear','Clear this folder’s takes','class="tape-danger"'),btn('folder-delete','Delete this folder','class="tape-danger"')),
@@ -2586,6 +2668,7 @@ export function setupRecorder(root,api){
         case 'mix-save-bass':await saveMix('bass');break;
         case 'mix-save-drone':await saveMix('drone');break;
         case 'mix-save-song':await saveMix('song');break;
+        case 'ideas':await openIdeas();break;
         case 'folder-new':await newFolder(null);break;
         case 'folder-rename':{const nm=q('[data-folder-name]').value.trim();if(!nm)throw Error('Type the new folder name first.');song.folderName=nm.slice(0,80);q('[data-folder-name]').value='';scheduleSave();renderFolders();status('Renamed this folder "'+song.folderName+'".');break;}
         case 'folder-clear':await clearFolder();break;
@@ -2706,7 +2789,7 @@ export function setupRecorder(root,api){
     storageReady=true;if(isNew)await flushSave();
     if(!isNew&&(song.takes.length||recent.length||song.sourceKey!=='demo'))status('Picked up “'+folderName()+'” where you left off.'+(recent.length?' '+recent.length+' unkept take'+(recent.length>1?'s are':' is')+' waiting in Takes.':''));
     }catch{status('Local storage unavailable; use project backups.');}finally{storageReady=recentReady=true;window.dispatchEvent(new CustomEvent('phase-song'));api.setTempo?.(quarterTempo(song));decisionChanged();}})();
-  return {event,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
+  return {event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},
     setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},

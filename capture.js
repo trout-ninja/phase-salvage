@@ -73,7 +73,7 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     if (!running && epoch === session) detach();
   }
   // patch: fill missing moments with silence instead of giving up (for sound that can't be rendered again).
-  async function slice(startTime, duration, {patch=false}={}) {
+  async function slice(startTime, duration, {patch=false,least=.5}={}) {
     if (!epoch || !Number.isFinite(startTime) || !Number.isFinite(duration) || duration <= 0) return null;
     const rate = ctx.sampleRate, first = Math.round(startTime * rate);
     const last = Math.round((startTime + duration) * rate), count = last - first;
@@ -91,7 +91,7 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
       if (cursor >= last) break;
     }
     if (cursor < last && !patch || !chunks.length) return null;
-    if (patch && chunks.reduce((n, b) => n + Math.min(last, b.frame + b.count) - Math.max(first, b.frame), 0) < count * .5) return null;
+    if (patch && chunks.reduce((n, b) => n + Math.min(last, b.frame + b.count) - Math.max(first, b.frame), 0) < count * least) return null;
     let audio;
     try { audio = ctx.createBuffer(2, count, rate); } catch { return null; }
     const left = audio.getChannelData(0), right = audio.getChannelData(1);

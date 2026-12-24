@@ -119,7 +119,10 @@ async function audio(){
 let captureIsWarm=false;
 function warmCapture(){if(ctx&&engine&&!captureJob){captureJob=import('./capture.js').then(m=>m.createCapture(ctx,engine.analyser)).catch(()=>null);void captureJob.finally(()=>{captureIsWarm=true;});}}
 function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);}
-function recordEvent(e){if(ctx) recorder?.event({time:ctx.currentTime,...e});}
+function recordEvent(e){if(ctx){const x={time:ctx.currentTime,...e};recorder?.hear?.(x);recorder?.event(x);}}
+// The idea catcher keeps the last minute of drones, chords and arps in memory. Synth notes are remembered as notes.
+let ideaJob;
+function warmIdeas(){if(ctx&&extras&&!ideaJob)ideaJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,15*1024*1024)).then(async c=>{if(c&&!await c.start()){ideaJob=null;return null;}return c;}).catch(()=>{ideaJob=null;return null;});}
 // Undo history for sound changes. A slider drag or expression sweep counts as one step:
 // edits arriving less than 0.7 s apart join the step that is already open.
 const history={undo:[],redo:[],stamp:0,restoring:false};
@@ -154,7 +157,7 @@ function setPatch(next){
 }
 const api = {
   isMuted:()=>strikes.active('mute'),
-  endSinglePass:()=>{extras?.arpCut();releaseNotes();engine?.mute();},
+  endSinglePass:()=>{extras?.arpCut('pass');releaseNotes();engine?.mute();},
   audio, captureWarm:()=>captureIsWarm, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
@@ -281,7 +284,7 @@ const arpPads=new Set();let arpSerial=0;
 // fade: this note is the last one, and takes that long to die away.
 // own: the arp's own voice, when it isn't the synth's. Those notes are captured as sound beside the drones, not as notes in the take.
 function playArp(midi,at,length,fade=null,own=null,accent=false){
-  if(!engine||recorder?.inputLocked?.()||strikes.active('mute'))return null;
+  if(!engine||(!own&&recorder?.inputLocked?.())||strikes.active('mute'))return null;
   const id='arp'+(++arpSerial),on={type:'on',id,midi,ghost:strikes.active('ghost'),accent:accent||strikes.active('accent')},end=at+length;
   if(own){own.on(id,midi,on,at);own.off(id,end,fade);extras?.noteStruck(id,midi,at,length+(fade||0)*.4);return {end,ring(s){own.ring(id,s);}};}
   engine.on(id,midi,on,at);engine.off(id,end,fade);const off={type:'off',id,...(fade!=null?{fade}:{})};
@@ -313,7 +316,7 @@ function releaseInputs(){
 }
 function silence(){
   api.adjustments?.stop();
-  extras?.arpCut();releaseNotes();extras?.roomClear();engine?.mute();recordEvent({type:'mute'});$('#status').textContent='Muted';
+  extras?.arpCut('mute');releaseNotes();extras?.roomClear();engine?.mute();recordEvent({type:'mute'});$('#status').textContent='Muted';
 }
 function setKey(k){
   const root=Number(k.root),scale=String(k.scale||'minor').toLowerCase();
@@ -487,15 +490,20 @@ api.warmExtras=warmExtras;api.show=show;api.hush=()=>extras?.stopAll();api.hushD
 // Links such as index.html#lab/drones open that part of Lab.
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
+api.warmIdeas=warmIdeas;api.getIdeaSound=async(start,duration)=>{const c=await ideaJob;return c?c.slice(start,duration,{patch:true,least:.01}):null;};
+api.barLineBefore=t=>extras?.barLineBefore(t)??null;api.soundedAt=()=>extras?.soundedAt()??-1;api.nudge=(...a)=>extras?.nudge(...a);
+api.getSounds=()=>library.snapshot();api.wearSounds=e=>library.wear(e);
+$('#catch-idea').onclick=()=>recorder.catchIdea().catch(e=>status(e.message));
 api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};
 // Switch between synth and arp with fingers down: whatever is held carries straight on in the new mode.
 api.swapHeld=change=>{const down=[...new Set([...held.keys(),...arpPads])].map(id=>[id,activeNotes.get(id)]);down.forEach(([id])=>stopNote(id));change();for(const [id,m] of down)if(m!=null)startNote(id,m);};
 // A new song starts clean. What you had is kept as a setup first.
-api.cleanSlate=name=>{
-  const kept=extras.isBlank()&&!library.edited()&&patch.name==='Round Bass'?null:library.stash('Before '+String(name||'new song').replace(/\.[^.]+$/,'').slice(0,40));
+// from: the song that already keeps what you had, so no extra copy is needed.
+api.cleanSlate=(name,from)=>{
+  const kept=extras.isBlank()&&!library.edited()&&patch.name==='Round Bass'?null:from?library.snapshot():library.stash('Before '+String(name||'new song').replace(/\.[^.]+$/,'').slice(0,40));
   if(kept===false){status('This phone has no room to save your sounds, so nothing was reset.');return false;}
   releaseNotes();extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);
-  extras.nudge(kept?'Clean slate. What you had is saved as “'+kept.name+'”.':'Clean slate, ready for this song.',kept?[['↶ Bring it back',()=>library.load('setup',kept)]]:[]);return true;
+  extras.nudge(kept?from?'Clean slate. “'+from+'” keeps the sounds you had.':'Clean slate. What you had is saved as “'+kept.name+'”.':'Clean slate, ready for this song.',kept?[['↶ Bring it back',()=>library.wear(kept)]]:[]);return true;
 };
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 lab=setupLab($('#lab-content'),api);
