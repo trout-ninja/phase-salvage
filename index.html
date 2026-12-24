@@ -14,7 +14,7 @@
 <main class="console">
 <header class="chrome">
 <div class="brand"><span class="brand-mark" aria-hidden="true">ϟ</span><span>PHASE SALVAGE</span></div>
-<nav aria-label="Instrument screens"><button data-tab="play" class="active" aria-current="page">Play</button><button data-tab="lab">Lab</button><button data-tab="takes">Takes</button><button data-tab="learn">Learn</button></nav>
+<nav aria-label="Instrument screens"><button data-tab="play" class="active" aria-current="page">Play</button><button data-tab="synth">Synth</button><button data-tab="drones">Drones</button><button data-tab="lab">Lab</button><button data-tab="takes">Takes</button><button data-tab="learn">Learn</button></nav>
 <button id="help" data-tab="manual" aria-label="Manuals" title="Manuals">?</button>
 <div class="rotate-hint" aria-hidden="true"><span class="rotate-phone"></span><span>Turn sideways<b>full instrument</b></span></div>
 </header>
@@ -45,6 +45,8 @@
 <output aria-live="polite" id="status">Tap a pad to play</output>
 </div>
 </section>
+<section id="drones" class="screen panel" aria-label="Drones" hidden><div class="panel-body" id="drones-content"></div></section>
+<section id="synth" class="screen panel" aria-label="Synth" hidden><div class="panel-body" id="synth-content"></div></section>
 <section id="lab" class="screen panel" aria-label="Voice Lab" hidden><div class="panel-body" id="lab-content"></div></section>
 <section id="takes" class="screen panel" aria-label="Takes and loop editor" hidden><div class="panel-body" id="takes-content"></div></section>
 <section id="learn" class="screen panel" aria-label="Tutorial game" hidden><nav class="academy-door" aria-label="Academy"><a href="./academy.html#path"><strong>Academy ›</strong><span>Sound-synthesis lessons with live scopes, Pedal School, practice games</span></a><a href="./academy.html#chords"><strong>♯ Chord Grid ›</strong><span>Tap chords in any key, split with single notes, cycle or pulse</span></a><a href="#lab/drones"><strong>∿ Drones ›</strong><span>Build, pulse and arpeggiate drones in Lab</span></a><a href="./academy.html#drone"><strong>▦ Drum memory ›</strong><span>Layer up to 64 seconds of drums</span></a></nav><div class="panel-body" id="learn-content"></div></section>

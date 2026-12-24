@@ -1,6 +1,7 @@
 // Phase Salvage · the drone instrument.
 // Each drone is one machine: stacked oscillators left, right and centre, a sub, air, grit, a steep filter that wanders,
 // a pulse gate, an arpeggiator, ducking under the synth, and its own echo and reverb.
+import { WAVES } from './waves.js';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mtof = m => 440 * 2 ** ((m - 69) / 12);
 // Pure ratios, counted from the drone's root. A piano is a little off every one of them, which makes slow beating.
@@ -12,7 +13,8 @@ export const DRONE_WAVES = {
   organ: ['Organ pipes', [1, .75, .5, .6, .08, .35, .04, .42, 0, .12, 0, .2]],
   reed: ['Reed · bagpipe', [.55, .7, 1, .85, .7, .75, .5, .55, .3, .35, .2, .22, .12, .12, .08]],
   choir: ['Choir · vowel', [1, .55, .3, .25, .5, .75, .5, .2, .1, .08, .16, .2, .1]],
-  glass: ['Glass · bell-like', [1, 0, .32, 0, .1, 0, .24, 0, 0, .1, 0, 0, .12]]
+  glass: ['Glass · bell-like', [1, 0, .32, 0, .1, 0, .24, 0, 0, .1, 0, 0, .12]],
+  oh: ['Voice · oh', WAVES.oh.h], brass: ['Brass', WAVES.brass.h], string: ['Struck string', WAVES.string.h], metal: ['Metal', WAVES.metal.h], power: ['Power stack', WAVES.power.h], pulse8: ['Needle pulse', WAVES.pulse8.h]
 };
 export const ARP_SOUNDS = { wave: 'The drone’s own wave', pluck: 'Pluck', glass: 'Glass', square: 'Square', bass: 'Deep' };
 
@@ -95,7 +97,9 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     cutoffNow = clamp(d.cutoff * 2 ** (x * 2.2), 60, 15000); to(f1.frequency, cutoffNow); to(f2.frequency, cutoffNow * 1.08); to(f1.Q, .4); to(f2.Q, d.q * 1.25);
     const grit = clamp(d.grit + up * .45, 0, 1), drive = .06 + grit * grit * 1.5; to(pre.gain, drive); to(post.gain, 1 / Math.min(5 * drive, .9 + 2.2 * drive) * (1 - .25 * grit));
     to(sweep.frequency, d.osc.type === 'filter' && d.osc.depth > 0 ? clamp(cutoffNow * 3, 300, 12000) : 20000);
-    to(airF.frequency, clamp(cutoffNow * 1.8, 300, 9000)); to(airG.gain, clamp(d.air * (1 + x) + up * .06, 0, 1.4) * .7);
+    to(airF.frequency, clamp(cutoffNow * 1.8, 300, 9000)); 
+    // Air is hiss, and a little goes a long way: half on the slider is a quarter of the hiss, and at zero there is none.
+    to(airG.gain, clamp(d.air * d.air * (1 + x), 0, 1.4) * .7);
     const o = d.osc, depth = o.type === 'none' ? 0 : o.depth; to(lfo.frequency, Math.max(.01, o.rate));
     to(lCut.gain, o.type === 'filter' ? depth * 2400 : 0); to(lPitch.gain, o.type === 'vibrato' ? depth * 60 : 0); to(lAmp.gain, o.type === 'tremolo' ? depth / 2 : 0); to(trem.gain, o.type === 'tremolo' ? 1 - depth / 2 : 1); to(lPan.gain, o.type === 'pan' ? depth : 0);
     const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);

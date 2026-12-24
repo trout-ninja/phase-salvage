@@ -1,5 +1,6 @@
 import {numberField, onRangeCommit} from './adjustment.js';
 import { defaultPatch, makeFactoryPatch, presets, makePedal, pedalDefs } from './engine.js';
+import { WAVE_LIST } from './waves.js';
 import {savedVoices, saveVoiceDialog} from './voice-storage.js';
 import { voiceOptions } from './voice-menu.js';
 
@@ -16,9 +17,11 @@ const parameters = {
   unison: ['Unison voices', 1, 3, 1], detune: ['Unison detune', 0, 60, 1, '¢'],
   spread: ['Unison width', 0, 1, .01], vibrato: ['Vibrato depth', 0, 100, 1, '¢'],
   vibratoRate: ['Vibrato rate', .2, 14, .1, 'Hz'], glide: ['Glide time', 0, 2, .005, 's'],
-  altPan: ['Alternate pan', 0, 1, .01]
+  altPan: ['Alternate pan', 0, 1, .01],
+  wobble: ['Filter wobble', 0, 4, .01, 'oct'], wobbleRate: ['Wobble rate', .05, 16, .05, 'Hz'], pitchEnv: ['Pitch drop', -24, 48, .1, 'st'], pitchTime: ['Drop time', .005, 1, .005, 's'],
+  fmRatio: ['FM pitch (× the note)', .25, 14, .01], fmHold: ['FM that stays', 0, 1, .01]
 };
-const waves = ['sine', 'triangle', 'square', 'sawtooth'];
+const waves = WAVE_LIST;
 const node = (tag, cls, message) => {
   const el = document.createElement(tag);
   if (cls) el.className = cls;
@@ -121,6 +124,7 @@ export function setupLab(root, api) {
   }
   // Some controls only work once another one is up. Those are greyed and say which.
   const waitsFor = {detune:l=>(l.unison??1)>1||'Turn Unison voices up to 2 or 3 first',spread:l=>(l.unison??1)>1||'Turn Unison voices up to 2 or 3 first',vibratoRate:l=>l.vibrato>0||'Turn Vibrato depth up first',
+    fmRatio:l=>l.fm>0||'Turn FM amount up first',fmHold:l=>l.fm>0||'Turn FM amount up first',pitchTime:l=>!!l.pitchEnv||'Set Pitch drop first',wobbleSync:l=>l.wobble>0||'Turn Filter wobble up first',wobbleRate:l=>!(l.wobble>0)?'Turn Filter wobble up first':!(l.wobbleSync>0)||'Set Wobble speed to Free first',
     subWaveform:l=>l.subMix>0||'Turn Sub mix up first',subOctave:l=>l.subMix>0||'Turn Sub mix up first',filterDecay:l=>l.envAmount>0||l.fm>0||'Turn Filter sweep or FM amount up first',
     glide:l=>(l.glideMode??'off')!=='off'||'Set Glide on to Overlap or All notes first',glideCurve:l=>(l.glideMode??'off')!=='off'||'Set Glide on to Overlap or All notes first',legato:l=>(l.mono??true)||'Turn Monophonic on first',priority:l=>(l.mono??true)||'Turn Monophonic on first'};
   const waiting = () => {const l=api.getPatch().layers[store.layer];return Object.keys(waitsFor).filter(k=>waitsFor[k](l)!==true).join();};
@@ -131,7 +135,7 @@ export function setupLab(root, api) {
   }
   const recheck = () => {if(waiting()!==waitingShown)render();};
   function slider(key) {
-    return idle(control(parameters[key],api.getPatch().layers[store.layer][key],v=>changeLayer(key,v),()=>{preview(key);recheck();}),key);
+    return idle(control(parameters[key],api.getPatch().layers[store.layer][key]??{fmRatio:2.01,fmHold:.28,wobbleRate:2,pitchTime:.06,wobble:0,pitchEnv:0}[key],v=>changeLayer(key,v),()=>{preview(key);recheck();}),key);
   }
   function enumField(label,key,choices,fallback,asNumber = false) {
     return idle(select(label,choices,api.getPatch().layers[store.layer][key] ?? fallback,v=>{changeLayer(key,asNumber ? +v : v);preview(key);recheck();}),key);
@@ -207,7 +211,8 @@ export function setupLab(root, api) {
       accordion('Oscillators',[enumField('Wave','waveform',waves,'sine'),slider('subMix'),enumField('Sub octave','subOctave',[[-1,'−1 octave'],[-2,'−2 octaves']],-1,true),
         enumField('Sub wave','subWaveform',['sine','square'],'sine'),slider('unison'),slider('detune'),slider('spread'),slider('noise'),slider('fm')]),
       accordion('Amplitude envelope',['attack','decay','sustain','release'].map(slider)),
-      accordion('Filter & motion',['cutoff','resonance','envAmount','filterDecay','vibratoRate','vibrato'].map(slider)),
+      accordion('Filter & motion',[enumField('Filter type','filterType',[['lowpass','Low-pass · keeps the lows'],['bandpass','Band-pass · keeps the middle'],['highpass','High-pass · keeps the highs']],'lowpass'),...['cutoff','resonance','envAmount','filterDecay'].map(slider)]),
+      accordion('Movement',[slider('wobble'),enumField('Wobble speed','wobbleSync',[[0,'Free'],[2,'2 beats'],[1,'1 beat'],[.75,'¾ beat'],[.5,'½ beat'],[1/3,'Triplet'],[.25,'¼ beat'],[.125,'⅛ beat']],0,true),...['wobbleRate','pitchEnv','pitchTime','fmRatio','fmHold','vibrato','vibratoRate'].map(slider)]),
       accordion('Playing response',[flag('Monophonic','mono',true),flag('Legato attack','legato',false),flag('Phase reset','phaseReset',true),
         enumField('Mono priority','priority',['last','low','high'],'last'),
         enumField('Glide on','glideMode',[['off','Off'],['legato','Overlap'],['always','All notes']],'off'),

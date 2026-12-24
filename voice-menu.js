@@ -1,4 +1,4 @@
-import { presets, voiceFamilies, voiceFamily } from './engine.js';
+import { presets, voiceFamilies, voiceFamily, isRetired } from './engine.js';
 
 // Use native option groups so iPhone pickers can show families while saved
 // performances and existing menu shortcuts continue to use the same indices.
@@ -9,6 +9,7 @@ export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', saved
     return [family, group];
   }));
   presets.forEach((voice, index) => {
+    if (isRetired(voice.name)) return;
     groups.get(voiceFamily(voice.name)).append(new Option(voice.name, factoryPrefix + index));
   });
   const options = [...groups.values()].filter(group => group.childElementCount);
