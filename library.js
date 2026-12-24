@@ -1,6 +1,6 @@
 // Phase Salvage · Save & load: one sheet for synth sounds, drones and whole setups.
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
-import { makeFactoryPatch, presets } from './engine.js';
+import { makeFactoryPatch, presets, isRetired } from './engine.js';
 import { download } from './tape-tools.js';
 const clone = x => JSON.parse(JSON.stringify(x));
 const read = (k, f) => { try { return JSON.parse(localStorage.getItem(k)) ?? f; } catch { return f; } };
@@ -27,7 +27,7 @@ export function setupLibrary({ api, extras, status }) {
   // Has the synth sound been changed since it was picked?
   function edited() {
     const p = api.getPatch(), mine = p.voiceOrigin === 'saved' && savedVoices('preset').find(v => v.name === p.name);
-    if (mine) return !same('synth', mine, p); if (!presets.some(v => v.name === p.name)) return true;
+    if (mine) return !same('synth', mine, p); if (isRetired(p.name) || !presets.some(v => v.name === p.name)) return true;
     return !same('synth', makeFactoryPatch(p.name, p.bpm), p);
   }
   const box = document.createElement('dialog'); box.className = 'approve-dialog library'; box.id = 'library'; document.body.append(box);

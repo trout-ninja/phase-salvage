@@ -12,6 +12,7 @@ const voiceRanges = {
   release: [.001, 8, 'ratio'], sustain: [0, 1], vibrato: [0, 100],
   vibratoRate: [.1, 20, 'ratio'], glide: [0, 4], envAmount: [0, 4],
   filterDecay: [.001, 8, 'ratio'], fm: [0, 8], noise: [0, 1], detune: [0, 60],
+  wobble: [0, 5], wobbleRate: [.02, 30, 'ratio'], pitchEnv: [-48, 60], pitchTime: [.002, 4, 'ratio'], fmRatio: [.1, 16, 'ratio'], fmHold: [0, 1],
   spread: [0, 1], subMix: [0, 1], offset: [-48, 48], enabled: [], solo: []
 };
 const patchRanges = {volume: [0, 1.5]};

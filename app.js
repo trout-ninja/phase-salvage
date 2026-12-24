@@ -1,6 +1,7 @@
 import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
+import { setupSynthScreen } from './synth-screen.js';
 import { setupExpression } from './expression.js';
 import { setupStrikeControls } from './strike-controls.js';
 import { setupPadRange } from './pad-range.js';
@@ -10,7 +11,7 @@ import { voiceOptions } from './voice-menu.js';
 import { setupBassMonitor } from './bass-monitor.js';
 import { setupTakePlayback } from './take-playback.js';
 import { setupPlayLoop } from './play-loop.js';
-import { makeEngine, presets, defaultPatch, makeFactoryPatch, pedalDefs } from './engine.js';
+import { makeEngine, presets, isRetired, defaultPatch, makeFactoryPatch, pedalDefs } from './engine.js';
 import { setupLab } from './lab.js';
 import { setupRecorder } from './recorder.js';
 import { setupLearn } from './learn.js';
@@ -217,7 +218,7 @@ function updateVoicePicker(){
     picker.replaceChildren(new Option('💾 Save or load…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
   }
   const userIndex=saved.findIndex(v=>v.name===patch.name);
-  const factoryIndex=presets.findIndex(v=>v.name===patch.name);
+  const factoryIndex=isRetired(patch.name)?-1:presets.findIndex(v=>v.name===patch.name);
   let isSaved=userIndex>=0 && (patch.voiceOrigin==='saved' || factoryIndex<0);
   if(userIndex>=0 && factoryIndex>=0 && !patch.voiceOrigin){
     // An older patch may share a name with a factory voice. Identify its saved sound
@@ -285,7 +286,7 @@ function startNote(id,midi){
   held.set(id,entry);light(id,midi);
   const play=e=>{
     if(held.get(id)!==entry)return;
-    const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent};
+    const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent,fresh:true};
     e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck(id,entry.midi);
   };
   if(engine && ctx.state==='running'){play(engine);return;}
@@ -427,7 +428,7 @@ for(const [target,type] of [[document,'visibilitychange'],[window,'pagehide']])t
 window.addEventListener('blur',releaseInputs);
 
 function show(name){
-  if(!['play','lab','takes','learn','manual'].includes(name))return;
+  if(!['play','synth','drones','lab','takes','learn','manual'].includes(name))return;
   releaseInputs();if(currentView==='lab')lab?.stopAudition?.();
   currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
   document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
@@ -435,6 +436,8 @@ function show(name){
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
+Object.assign(api,{newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
+setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
 for(const [i,n] of names.entries())$('#key-root').add(new Option(n,i));

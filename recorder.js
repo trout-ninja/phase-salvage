@@ -1,7 +1,7 @@
 import {numberField} from './adjustment.js';
 import {signatureOptions,signatureOf,parseSignature,quarterTempo,accentsOf} from './meter.js';
 import {silentFile,cutParts,nameParts,tidyRun} from './songmaker.js';
-import {makeEngine, presets, voiceFamily} from './engine.js';
+import {makeEngine, presets, isRetired, voiceFamily} from './engine.js';
 import {revoiceTake} from './revoice.js';
 import {drawBackingWave} from './play-loop.js';
 import {listen,why} from './ear.js';
@@ -42,7 +42,7 @@ async function store(op,key,value){
   }finally{db.close();}
 }
 function applyEvent(engine,e,t){
-  if(e.type==='on')engine.on(e.id,e.midi,{accent:e.accent,ghost:e.ghost},t);
+  if(e.type==='on')engine.on(e.id,e.midi,{accent:e.accent,ghost:e.ghost,fresh:e.fresh},t);
   if(e.type==='off')engine.off(e.id,t,e.fade);
   if(e.type==='slide')engine.slide(e.id,e.midi,t);
   if(e.type==='mute')engine.mute(t);
@@ -783,7 +783,7 @@ export function setupRecorder(root,api){
     const from=run.passStart-run.early,open=new Map(),out=[];let begun=false;
     if(!(run.early>0))return null;
     const begin=()=>{if(begun)return;begun=true;for(const v of open.values())out.push({...v,t:0});};
-    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost','fade'])if(e[k]!=null)v[k]=e[k];return v;};
+    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost','fade','fresh'])if(e[k]!=null)v[k]=e[k];return v;};
     for(const e of run.earlyEvents){
       if(e.time>=from){begin();out.push(tidy(e));continue;}
       if(e.type==='on')open.set(e.id,tidy(e));if(e.type==='off')open.delete(e.id);if(e.type==='mute')open.clear();
@@ -836,7 +836,7 @@ export function setupRecorder(root,api){
     }
     if(session.automationBase&&!['mute','patch'].includes(e.type))return;
     const ev={type:e.type,t:clamp((e.time??ctx.currentTime)-session.passStart,0,song.b-song.a)};
-    for(const k of ['id','midi','accent','ghost','fade','patch'])if(e[k]!=null)ev[k]=clone(e[k]);
+    for(const k of ['id','midi','accent','ghost','fade','fresh','patch'])if(e[k]!=null)ev[k]=clone(e[k]);
     if(ev.type==='on')session.held.set(ev.id,ev);
     if(ev.type==='slide'&&session.held.has(ev.id))session.held.set(ev.id,{...session.held.get(ev.id),midi:ev.midi});
     if(ev.type==='off')session.held.delete(ev.id);if(ev.type==='mute')session.held.clear();
@@ -1538,8 +1538,8 @@ export function setupRecorder(root,api){
   function freeEvent(e){
     const t=(e.time??ctx.currentTime)-free.origin;
     if(t<0&&t>-.15&&e.type==='on'||t>=0){if(t>=0&&!free.begun){free.begun=true;for(const h of free.held.values())free.events.push({...h,t:0});free.held.clear();}
-      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','fade','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
-    if(e.type==='on')free.held.set(e.id,{type:'on',id:e.id,midi:e.midi,accent:e.accent,ghost:e.ghost});if(e.type==='off')free.held.delete(e.id);if(e.type==='mute')free.held.clear();if(e.type==='patch'&&e.patch)free.patch=clone(e.patch);
+      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','fade','fresh','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
+    if(e.type==='on')free.held.set(e.id,{type:'on',id:e.id,midi:e.midi,accent:e.accent,ghost:e.ghost,fresh:e.fresh});if(e.type==='off')free.held.delete(e.id);if(e.type==='mute')free.held.clear();if(e.type==='patch'&&e.patch)free.patch=clone(e.patch);
   }
   function freeSketch(t){const bar=60/free.bpm*free.meter,whole=Math.floor(t/bar),over=t-whole*bar,
     // Tapping Stop a moment after the bar line shouldn't leave an almost empty bar behind.
@@ -1721,8 +1721,8 @@ export function setupRecorder(root,api){
     const start=Math.max(earliest,Math.min(first,sound?heardFrom():Infinity)),line=api.barLineBefore?.(start),origin=line!=null&&line>=wide&&line<=start+.07?line:Math.max(0,start-.01);
     // Rebuild what was sounding at the first moment, then everything after it.
     const held=new Map(heard.held);let patch=heard.patch||api.getPatch();const events=[];
-    for(const e of log){if(e.time<origin-.002){if(e.type==='patch')patch=e.patch;settle(e,held);continue;}if(e.time>end)break;const x={type:e.type,t:Math.max(0,e.time-origin)};for(const k of ['id','midi','accent','ghost','fade','patch'])if(e[k]!=null)x[k]=clone(e[k]);events.push(x);}
-    for(const h of held.values())events.unshift({type:'on',id:h.id,midi:h.midi,accent:h.accent,ghost:h.ghost,t:0});
+    for(const e of log){if(e.time<origin-.002){if(e.type==='patch')patch=e.patch;settle(e,held);continue;}if(e.time>end)break;const x={type:e.type,t:Math.max(0,e.time-origin)};for(const k of ['id','midi','accent','ghost','fade','fresh','patch'])if(e[k]!=null)x[k]=clone(e[k]);events.push(x);}
+    for(const h of held.values())events.unshift({type:'on',id:h.id,midi:h.midi,accent:h.accent,ghost:h.ghost,fresh:h.fresh,t:0});
     const bars=Math.max(1,Math.ceil((end-origin)/bar-.1)),chunks=[];
     if(sound){const from=Math.max(0,Math.round((origin-wide)*sound.sampleRate)),n=sound.length-from;if(n>0)chunks.push({at:0,len:n/sound.sampleRate,blob:wav(sound,from,n)});}
     const list=await store('get','ideas').catch(()=>null)||[],id=UID(),n=list.reduce((m,x)=>Math.max(m,+/^Idea (\d+)$/.exec(x.name)?.[1]||0),0)+1,name='Idea '+n,length=end-origin;
@@ -2565,7 +2565,7 @@ export function setupRecorder(root,api){
     q('[data-fit-tools]').hidden=true;
   }
   // The bass voices to choose from: every bass, artist study and pluck in the app.
-  const bassVoices=()=>presets.filter(v=>['Synth bass','Electric & acoustic bass','Artist studies'].includes(voiceFamily(v.name))||/Pluck/.test(v.name));
+  const bassVoices=()=>presets.filter(v=>!isRetired(v.name)&&['Synth bass','Electric & acoustic bass','Artist studies'].includes(voiceFamily(v.name))||!isRetired(v.name)&&/Pluck|Low Monks|Triplet Chug|Clav Funk/.test(v.name));
   const legendOf=c=>Object.entries(BASS_LEGENDS).find(([k])=>k.endsWith('· '+c.voice))?.[1]||{'Worrell · Stacked Moogs':BASS_LEGENDS['Stand out · Rubber Bass'],'Kashif · Round Minimoog':BASS_LEGENDS['Fill · Round Bass'],'Moroder · Offbeat Echo':BASS_LEGENDS['Fill · Wood Pluck'],'TONTO · Bass Under Clav':BASS_LEGENDS['Blend · Round Bass']}[c.voice]||null;
   function bassIdeas(heardIt,fresh=false){
     if(!heardIt)return [];const all=bassVoices();let seen=song.bassSeen||{};if(all.filter(v=>!seen[v.name]).length<4&&fresh)seen={};

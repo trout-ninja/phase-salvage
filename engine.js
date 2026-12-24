@@ -1,4 +1,5 @@
 // Phase Salvage · stereo Web Audio instrument. Times in seconds; tuning in MIDI notes.
+import { WAVES } from './waves.js';
 const baseVoice = {
   name: 'Initial Voice', enabled: true, solo: false, level: .75, offset: 0,
   waveform: 'triangle', attack: .005, decay: .15, sustain: .76, release: .08,
@@ -16,7 +17,9 @@ const plucks = 'Plucked strings';
 const leads = 'Leads & winds';
 const pads = 'Pads & strings';
 const studies = 'Artist studies';
-export const voiceFamilies = [electricBass, synthBass, keys, plucks, leads, pads, studies];
+const rhythm = 'Moving & rhythmic';
+const hits = 'Drums & effects';
+export const voiceFamilies = [electricBass, synthBass, keys, plucks, leads, pads, rhythm, hits, studies];
 
 // Preserve the first six indexes for previous Play selections and lessons.
 const factoryVoices = [
@@ -105,9 +108,83 @@ const factoryVoices = [
   {family:studies, name:'TONTO · Bass Under Clav', waveform:'triangle', level:.8, attack:.004, decay:.25,
     sustain:.45, release:.08, cutoff:700, resonance:1.3, envAmount:1, filterDecay:.16, fm:.15, subMix:.15, legato:false},
   {family:studies, name:'Matsutake · MC-8 Pulse', waveform:'square', level:.55, attack:.001, decay:.09,
-    sustain:.25, release:.03, cutoff:1200, resonance:2.5, envAmount:1.6, filterDecay:.06, legato:false}
+    sustain:.25, release:.03, cutoff:1200, resonance:2.5, envAmount:1.6, filterDecay:.06, legato:false},
+
+  // v0.23: sounds built on the new waves, the moving filter, pitch drops and tuned FM.
+  {family:synthBass, name:'808 Boom', level:0.36, waveform:'sine', attack:.002, decay:1.7, sustain:0, release:.4, cutoff:1400, pitchEnv:19, pitchTime:.055, legato:false,
+    pedals:[{type:'drive', id:'boom-drive', enabled:true, amount:.22, mode:0, tone:3200, mix:.45}]},
+  {family:synthBass, name:'Wobble Bass', level:0.63, waveform:'sawtooth', attack:.004, decay:.2, sustain:.95, release:.08, cutoff:190, resonance:5.5, wobble:3.3, wobbleSync:.5, unison:2, detune:11, subMix:.42, glideMode:'legato', glide:.06},
+  {family:synthBass, name:'Talking Growl', level:0.19, waveform:'ah', attack:.006, decay:.3, sustain:.9, release:.09, cutoff:330, resonance:7, wobble:2.4, wobbleSync:.25, fm:1.1, fmRatio:1, fmHold:.8, subMix:.3, glideMode:'legato', glide:.05,
+    pedals:[{type:'drive', id:'growl-drive', enabled:true, amount:.5, mode:0, tone:5200, mix:.6}]},
+  {family:synthBass, name:'Solid FM Bass', level:0.63, waveform:'sine', attack:.002, decay:.42, sustain:.34, release:.06, cutoff:7000, fm:3.1, fmRatio:1, fmHold:.16, filterDecay:.09, legato:false},
+  {family:synthBass, name:'Donk', level:0.9, trim:1.04, waveform:'sine', attack:.001, decay:.17, sustain:0, release:.05, cutoff:9000, fm:4.4, fmRatio:3, fmHold:.05, filterDecay:.035, pitchEnv:5, pitchTime:.03, legato:false},
+  {family:synthBass, name:'Hoover', level:0.9, trim:1.63, waveform:'pulse25', attack:.012, decay:.4, sustain:.9, release:.3, cutoff:5200, resonance:1.4, unison:3, detune:38, spread:.7, subMix:.5, subWaveform:'sawtooth', pitchEnv:-9, pitchTime:.13, glideMode:'legato', glide:.12,
+    pedals:[{type:'chorus', id:'hoover-chorus', enabled:true, rate:.9, depth:.7, mix:.45}]},
+  {family:synthBass, name:'Power Stack', level:0.16, waveform:'power', attack:.003, decay:.4, sustain:.7, release:.1, cutoff:2300, resonance:1, envAmount:1, filterDecay:.2, legato:false,
+    pedals:[{type:'drive', id:'stack-drive', enabled:true, amount:.6, mode:0, tone:3600, mix:.65}]},
+  {family:synthBass, name:'Broken Speaker', level:0.12, waveform:'digital', attack:.002, decay:.3, sustain:.75, release:.05, cutoff:3300, resonance:2.4, envAmount:.6, filterDecay:.1, noise:.2, legato:false,
+    pedals:[{type:'drive', id:'speaker-fuzz', enabled:true, amount:.75, mode:1, tone:2200, mix:.7}]},
+  {family:synthBass, name:'Pipe Bass', level:0.54, waveform:'organ', attack:.01, decay:.12, sustain:.85, release:.06, cutoff:900, fm:.5, fmRatio:.5, fmHold:1, filterDecay:.1, legato:false},
+
+  {family:keys, name:'Clav Funk', level:0.9, trim:1.9, waveform:'pulse8', attack:.001, decay:.34, sustain:.16, release:.03, cutoff:1500, resonance:3, envAmount:2, filterDecay:.09, noise:.08, mono:false},
+  {family:keys, name:'Church Organ', level:0.9, waveform:'organ', attack:.05, decay:.2, sustain:1, release:.35, cutoff:6500, subMix:.4, unison:2, detune:4, spread:.5, mono:false,
+    pedals:[{type:'reverb', id:'church-room', enabled:true, room:1, decay:3.6, predelay:.03, mix:.4}]},
+  {family:keys, name:'House Organ', level:0.9, trim:1.07, waveform:'organ', attack:.001, decay:.24, sustain:.22, release:.09, cutoff:4200, fm:1.8, fmRatio:4, fmHold:.05, filterDecay:.05, mono:false},
+  {family:keys, name:'Music Box', level:0.53, waveform:'glass', offset:24, attack:.001, decay:.95, sustain:0, release:.5, cutoff:12000, fm:.6, fmRatio:7, fmHold:0, filterDecay:.02, mono:false,
+    pedals:[{type:'reverb', id:'box-room', enabled:true, room:0, decay:.9, predelay:.004, mix:.22}]},
+  {family:keys, name:'Thumb Piano', level:0.6, waveform:'sine', offset:12, attack:.001, decay:.5, sustain:0, release:.2, cutoff:9000, fm:2.6, fmRatio:5.4, fmHold:.02, filterDecay:.025, noise:.1, mono:false},
+  {family:keys, name:'Steel Drum', level:0.52, waveform:'sine', offset:12, attack:.003, decay:.62, sustain:.04, release:.3, cutoff:8000, fm:1.5, fmRatio:1.98, fmHold:.55, filterDecay:.3, pitchEnv:.8, pitchTime:.05, vibrato:7, vibratoRate:6.4, mono:false},
+  {family:keys, name:'Tin Piano', level:0.9, trim:1.88, waveform:'metal', offset:12, attack:.001, decay:.28, sustain:.03, release:.12, cutoff:6000, envAmount:1, filterDecay:.05, unison:2, detune:14, spread:.4, mono:false},
+  {family:keys, name:'Rave Stab', level:0.9, trim:2.51, waveform:'power', offset:12, attack:.001, decay:.24, sustain:.05, release:.18, cutoff:2300, resonance:2.2, envAmount:1.6, filterDecay:.16, unison:3, detune:15, spread:.7, mono:false,
+    pedals:[{type:'reverb', id:'rave-room', enabled:true, room:1, decay:1.5, predelay:.02, mix:.28}]},
+
+  {family:plucks, name:'Koto Snap', level:0.9, trim:1.19, waveform:'string', offset:12, attack:.001, decay:.75, sustain:0, release:.25, cutoff:3000, envAmount:1.5, filterDecay:.06, pitchEnv:1.6, pitchTime:.07, noise:.1, mono:false},
+  {family:plucks, name:'Sitar Buzz', level:0.85, waveform:'string', offset:12, attack:.002, decay:1.6, sustain:.05, release:.4, cutoff:1500, resonance:9, envAmount:2.2, filterDecay:.7, vibrato:10, vibratoRate:5.2, glideMode:'legato', glide:.09},
+  {family:plucks, name:'Muted Guitar', level:0.9, trim:1.86, waveform:'string', offset:12, attack:.001, decay:.13, sustain:0, release:.05, cutoff:1700, resonance:1.6, envAmount:1.4, filterDecay:.06, noise:.16, mono:false},
+  {family:plucks, name:'Harp', level:0.9, trim:1.34, waveform:'string', offset:12, attack:.002, decay:1.3, sustain:0, release:.9, cutoff:1500, envAmount:.8, filterDecay:.3, mono:false,
+    pedals:[{type:'reverb', id:'harp-hall', enabled:true, room:1, decay:2.2, predelay:.02, mix:.3}]},
+
+  {family:leads, name:'Talk Box', level:0.33, waveform:'oh', offset:12, attack:.03, decay:.4, sustain:.9, release:.09, filterType:'bandpass', cutoff:620, resonance:3.4, envAmount:1.7, filterDecay:.4, glideMode:'legato', glide:.09, vibrato:9, vibratoRate:5.4,
+    pedals:[{type:'drive', id:'tube-drive', enabled:true, amount:.35, mode:0, tone:5000, mix:.5}]},
+  {family:leads, name:'Brass Section', level:0.9, trim:1.14, waveform:'brass', offset:12, attack:.045, decay:.3, sustain:.8, release:.14, cutoff:1100, resonance:1.1, envAmount:1.7, filterDecay:.42, unison:3, detune:9, spread:.5, mono:false},
+  {family:leads, name:'Melodica', level:0.61, waveform:'reed', offset:12, attack:.05, decay:.2, sustain:.92, release:.1, cutoff:3400, vibrato:9, vibratoRate:4.8, noise:.05, mono:false,
+    pedals:[{type:'delay', id:'dub-echo', enabled:true, time:.4, sync:.75, feedback:.45, mix:.3, mode:0}]},
+  {family:leads, name:'Theremin', level:0.25, waveform:'sine', offset:24, attack:.14, decay:.2, sustain:1, release:.3, cutoff:9000, vibrato:34, vibratoRate:5.8, glideMode:'always', glide:.2},
+  {family:leads, name:'Screamer', level:0.09, waveform:'sawtooth', offset:12, attack:.005, decay:.3, sustain:.95, release:.15, cutoff:3600, resonance:2.4, envAmount:.6, filterDecay:.3, vibrato:15, vibratoRate:5.7, glideMode:'legato', glide:.06,
+    pedals:[{type:'drive', id:'scream-fuzz', enabled:true, amount:.85, mode:1, tone:3800, mix:.8},{type:'delay', id:'scream-echo', enabled:true, time:.35, sync:.75, feedback:.3, mix:.22, mode:0}]},
+  {family:leads, name:'Game Hero', level:0.9, trim:1.19, waveform:'pulse25', offset:12, attack:.001, decay:.09, sustain:.72, release:.02, cutoff:15000, vibrato:13, vibratoRate:7, legato:false},
+
+  {family:pads, name:'Choir Ahs', level:0.9, trim:1.65, waveform:'ah', offset:12, attack:.35, decay:.5, sustain:.9, release:.9, cutoff:2900, unison:3, detune:12, spread:.8, vibrato:9, vibratoRate:5, mono:false,
+    pedals:[{type:'reverb', id:'choir-hall', enabled:true, room:1, decay:3, predelay:.03, mix:.38}]},
+  {family:pads, name:'Low Monks', level:0.9, trim:1.54, waveform:'oh', attack:.28, decay:.5, sustain:.95, release:.7, cutoff:1300, resonance:1.6, unison:3, detune:8, spread:.4, vibrato:6, vibratoRate:3.4, subMix:.2, mono:false,
+    pedals:[{type:'reverb', id:'monk-hall', enabled:true, room:1, decay:4.2, predelay:.05, mix:.42}]},
+  {family:pads, name:'Ice Field', level:0.9, trim:1.15, waveform:'glass', offset:24, attack:.6, decay:1, sustain:.7, release:2, filterType:'highpass', cutoff:480, unison:3, detune:17, spread:1, mono:false,
+    pedals:[{type:'delay', id:'ice-echo', enabled:true, time:.5, sync:.75, feedback:.5, mix:.35, mode:0},{type:'reverb', id:'ice-hall', enabled:true, room:1, decay:4.6, predelay:.04, mix:.45}]},
+  {family:pads, name:'Worn Tape', level:0.9, trim:1.13, waveform:'brass', attack:.3, decay:.6, sustain:.85, release:1, cutoff:620, resonance:.9, unison:2, detune:7, spread:.6, vibrato:16, vibratoRate:.7, mono:false,
+    pedals:[{type:'chorus', id:'tape-wow', enabled:true, rate:.35, depth:.8, mix:.5}]},
+  {family:pads, name:'Slow Tide', level:0.78, waveform:'sawtooth', offset:12, attack:.5, decay:.8, sustain:.95, release:1.6, cutoff:420, resonance:3, wobble:3, wobbleSync:0, wobbleRate:.22, unison:3, detune:14, spread:.9, mono:false},
+
+  {family:rhythm, name:'Trance Gate', level:0.9, trim:1.67, waveform:'sawtooth', offset:12, attack:.01, decay:.2, sustain:1, release:.12, cutoff:4200, unison:3, detune:19, spread:.8, mono:false,
+    pedals:[{type:'tremolo', id:'gate', enabled:true, rate:8, depth:1, shape:1, sync:.25},{type:'reverb', id:'gate-hall', enabled:true, room:1, decay:1.6, predelay:.02, mix:.25}]},
+  {family:rhythm, name:'Auto-Wah Clav', level:0.9, trim:2.53, waveform:'pulse8', offset:12, attack:.001, decay:.4, sustain:.6, release:.05, filterType:'bandpass', cutoff:560, resonance:1.6, wobble:2.6, wobbleSync:.5, mono:false},
+  {family:rhythm, name:'Dotted Runner', level:0.9, trim:2.13, waveform:'pulse25', offset:12, attack:.001, decay:.14, sustain:0, release:.07, cutoff:1900, resonance:2, envAmount:1.6, filterDecay:.06, mono:false,
+    pedals:[{type:'delay', id:'dotted', enabled:true, time:.45, sync:.75, feedback:.62, mix:.6, mode:0}]},
+  {family:rhythm, name:'Triplet Chug', level:0.23, waveform:'brass', attack:.002, decay:.3, sustain:.95, release:.05, cutoff:300, resonance:4.5, wobble:2.9, wobbleSync:1/3, subMix:.3,
+    pedals:[{type:'drive', id:'chug-drive', enabled:true, amount:.45, mode:0, tone:4200, mix:.55}]},
+  {family:rhythm, name:'Backwards', level:0.9, trim:1.89, waveform:'string', offset:12, attack:.75, decay:.2, sustain:.9, release:.02, cutoff:900, envAmount:2.6, filterDecay:.3, unison:2, detune:8, spread:.5, mono:false},
+  {family:rhythm, name:'Dub Siren', level:0.24, waveform:'square', offset:12, attack:.01, decay:.2, sustain:1, release:.05, cutoff:2600, vibrato:200, vibratoRate:2.6,
+    pedals:[{type:'delay', id:'siren-echo', enabled:true, time:.5, sync:.75, feedback:.68, mix:.5, mode:0}]},
+
+  {family:hits, name:'Deep Kick', level:0.73, waveform:'sine', attack:.001, decay:.34, sustain:0, release:.12, cutoff:5000, pitchEnv:38, pitchTime:.045, noise:.1, mono:false},
+  {family:hits, name:'Tom', level:0.74, waveform:'triangle', offset:12, attack:.001, decay:.42, sustain:0, release:.16, cutoff:2400, pitchEnv:8, pitchTime:.14, noise:.22, mono:false},
+  {family:hits, name:'Pipe Clang', level:0.9, trim:1.89, waveform:'metal', offset:12, attack:.001, decay:.5, sustain:0, release:.4, cutoff:11000, fm:1.9, fmRatio:1.41, fmHold:.5, filterDecay:.2, mono:false,
+    pedals:[{type:'reverb', id:'clang-room', enabled:true, room:0, decay:1.4, predelay:.004, mix:.35}]},
+  {family:hits, name:'Laser', level:0.9, trim:1.75, waveform:'pulse25', offset:12, attack:.001, decay:.32, sustain:0, release:.08, cutoff:9000, pitchEnv:44, pitchTime:.2, mono:false}
 ];
 const familyByName = new Map(factoryVoices.map(voice => [voice.name, voice.family]));
+// Out of the menus since v0.23. Songs, takes, arps and lessons that use them still work.
+const retired = new Set([...factoryVoices.filter(v => v.family === studies).map(v => v.name), 'Picked Wire', 'Disco Snap', 'Portamento Sub', 'Octave Fuzz', 'Nylon Pluck', 'Chip Pulse', 'Hollow Reed']);
+export const isRetired = name => retired.has(name);
 export const voiceFamily = name => familyByName.get(name);
 export const presets = factoryVoices.map(({family, ...voice}) => ({...baseVoice, pedals:[], ...voice}));
 
@@ -149,7 +226,8 @@ const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 const n=(v,otherwise=0)=>Number.isFinite(Number(v))?Number(v):otherwise;
 const freq=midi=>440*Math.pow(2,(midi-69)/12);
 const gainAt=(db)=>Math.pow(10,db/20);
-const shape=(v,fb='sine')=>['sine','triangle','square','sawtooth'].includes(v)?v:fb;
+const shape=(v,fb='sine')=>Object.hasOwn(WAVES,v)?v:fb;
+const filterKind=v=>['bandpass','highpass'].includes(v)?v:'lowpass';
 const dbCache=new WeakMap();
 function cache(ctx) {
   if(!dbCache.has(ctx)) dbCache.set(ctx,{impulses:new Map(),drives:new Map(),noise:null,waves:new Map()});
@@ -206,11 +284,12 @@ function normPedal(p){
 function getWave(ctx,kind,phase) {
   const c=cache(ctx), key=kind+'/'+phase;
   if(c.waves.has(key))return c.waves.get(key);
-  const real=new Float32Array(65),imag=new Float32Array(65),angle=phase*Math.PI/8;
+  const drawn=WAVES[kind]?.h,real=new Float32Array(65),imag=new Float32Array(65),angle=phase*Math.PI/8;
   for(let k=1;k<real.length;k++){
     let b=k===1?1:0;
     if(kind==='sawtooth') b=(k%2?1:-1)/k;
     else if(kind==='square') b=k%2?1/k:0;
+    else if(drawn) b=drawn[k-1]||0;
     else if(kind==='triangle') b=k%2?Math.sin(Math.PI*k/2)/(k*k):0;
     real[k]=b*Math.sin(angle*k);imag[k]=b*Math.cos(angle*k);
   }
@@ -416,9 +495,9 @@ function makePatchEngine(ctx,destination){
     const node=x=>{owned.push(x);return x;};
     const source=()=>{const o=node(ctx.createOscillator());sources.push(o);return o;};
     const vol=(value=1)=>node(gain(ctx,value));
-    const mix=vol(.48), filter=node(ctx.createBiquadFilter()),amp=vol(0),panner=node(ctx.createStereoPanner()),raw=vol(0);
+    const mix=vol(.48*clamp(n(v.trim,1),.05,12)), filter=node(ctx.createBiquadFilter()),amp=vol(0),panner=node(ctx.createStereoPanner()),raw=vol(0);
     let currentMidi=midi,voice=v,actualFreq=0,ended=false;
-    filter.type='lowpass';mix.connect(filter).connect(amp).connect(panner).connect(l.sum);
+    filter.type=filterKind(v.filterType);mix.connect(filter).connect(amp).connect(panner).connect(l.sum);
     mix.connect(raw).connect(rawAnalyser);
     panner.pan.value=(l.alternate++%2===0?-1:1)*clamp(n(v.altPan),0,1);
     const attack=ghost?.002:Math.max(.001,n(v.attack,.005)),decay=ghost?.05:Math.max(.003,n(v.decay,.15)),
@@ -446,26 +525,38 @@ function makePatchEngine(ctx,destination){
     const count=clamp(Math.round(n(v.unison,1)),1,3);
     const vib=source(),vibDepth=vol(clamp(n(v.vibrato),0,200));
     vib.frequency.value=clamp(n(v.vibratoRate,5),.1,20);vib.connect(vibDepth);
+    // The filter swings up and back in time, starting low on every note.
+    let lfo=null,lfoDepth=null;const lfoRate=v=>n(v.wobbleSync)>0?clamp(n(current.bpm,100)/60/n(v.wobbleSync),.02,30):clamp(n(v.wobbleRate,2),.02,30);
+    function wobble(v,t){
+      const depth=clamp(n(v.wobble),0,5)*600;
+      if(!lfo){if(!depth)return;lfo=source();lfoDepth=vol(0);const lift=node(ctx.createConstantSource());sources.push(lift);lfo.setPeriodicWave(getWave(ctx,'sine',12));lfo.connect(lfoDepth).connect(filter.detune);lift.connect(lfoDepth);
+        put(lfo.frequency,lfoRate(v),t);put(lfoDepth.gain,depth,t);if(started){lfo.start(t);lift.start(t);}return;}
+      soft(lfoDepth.gain,depth,t);soft(lfo.frequency,lfoRate(v),t);
+    }
+    let started=false;wobble(v,t);
+    // The pitch starts off by this many half steps and falls into place.
+    const bend=clamp(n(v.pitchEnv),-48,60)?node(ctx.createConstantSource()):null;
+    if(bend){sources.push(bend);put(bend.offset,clamp(n(v.pitchEnv),-48,60)*100,t);bend.offset.setTargetAtTime(0,t,Math.max(.002,n(v.pitchTime,.06)/2));}
     const fm=source(),modDepth=vol(0);fm.connect(modDepth);
     const phase=v.phaseReset!==false?0:(token*7%15+1);
-    const setWave=(o,w)=>{if(phase)o.setPeriodicWave(getWave(ctx,w,phase));else o.type=w;};
+    const setWave=(o,w)=>{if(phase||WAVES[w]?.h)o.setPeriodicWave(getWave(ctx,w,phase));else o.type=w;};
     for(let i=0;i<count;i++){
       const o=source(),balance=node(ctx.createStereoPanner()),trim=vol(1/count);
       const side=count===1?0:2*i/(count-1)-1;
       setWave(o,shape(v.waveform));o.detune.value=side*n(v.detune);
       balance.pan.value=side*clamp(n(v.spread),0,1);
-      o.connect(trim).connect(balance).connect(mix);modDepth.connect(o.frequency);vibDepth.connect(o.detune);
+      o.connect(trim).connect(balance).connect(mix);modDepth.connect(o.frequency);vibDepth.connect(o.detune);bend?.connect(o.detune);
       const target={param:o.frequency,ratio:1};tuned.push(target);partials.push({o,balance,side,trim,target});
     }
     let sub=source(),subGate=vol();const subGain=vol(clamp(n(v.subMix),0,1));
-    setWave(sub,shape(v.subWaveform));sub.connect(subGate).connect(subGain).connect(mix);vibDepth.connect(sub.detune);
+    setWave(sub,shape(v.subWaveform));sub.connect(subGate).connect(subGain).connect(mix);vibDepth.connect(sub.detune);bend?.connect(sub.detune);
     const subTarget={param:sub.frequency,ratio:2**clamp(n(v.subOctave,-1),-2,-1)};tuned.push(subTarget);
-    tuned.push({param:fm.frequency,ratio:2.01});
+    const fmTarget={param:fm.frequency,ratio:clamp(n(v.fmRatio,2.01),.1,16)};tuned.push(fmTarget);const hold=()=>clamp(n(voice.fmHold,.28),0,1);
     function fmEnv(hz,t,initial){
       modDepth.gain.cancelScheduledValues(t);
       const d=hz*clamp(n(voice.fm),0,8);
-      if(initial){put(modDepth.gain,d,t);modDepth.gain.setTargetAtTime(d*.28,t+.003,Math.max(.01,n(voice.filterDecay,.15)));}
-      else soft(modDepth.gain,d*.28,t);
+      if(initial){put(modDepth.gain,d,t);modDepth.gain.setTargetAtTime(d*hold(),t+.003,Math.max(.01,n(voice.filterDecay,.15)));}
+      else soft(modDepth.gain,d*hold(),t);
     }
     function pitch(m,t,duration=0,from=actualFreq){
       const hz=freq(m+n(voice.offset)+current.tuning/100);
@@ -480,7 +571,7 @@ function makePatchEngine(ctx,destination){
       put(noiseGain.gain,ghost?.85:n(v.noise)*1.8,t);noiseGain.gain.setTargetAtTime(0,t+.001,ghost?.009:.014);
       hiss.connect(hp).connect(noiseGain).connect(mix);
     }
-    sources.forEach(s=>s.start(t));
+    sources.forEach(s=>s.start(t));started=true;
     let releaseAt=Infinity,releaseValue=0,releaseTau=.01;
     function valAt(at){
       if(at>=releaseAt)return releaseValue*Math.exp(-(at-releaseAt)/releaseTau);
@@ -530,11 +621,15 @@ function makePatchEngine(ctx,destination){
           if(next.detune!==old.detune)soft(o.detune,side*n(next.detune),t);
           if(next.spread!==old.spread)soft(balance.pan,side*clamp(n(next.spread),0,1),t);
         }
+        if(next.trim!==old.trim)soft(mix.gain,.48*clamp(n(next.trim,1),.05,12),t);
+        if(next.filterType!==old.filterType)filter.type=filterKind(next.filterType);
+        if(lfo||n(next.wobble))wobble(next,t);
+        if(next.fmRatio!==old.fmRatio){fmTarget.ratio=clamp(n(next.fmRatio,2.01),.1,16);soft(fmTarget.param,actualFreq*fmTarget.ratio,t);}
         soft(subGain.gain,clamp(n(next.subMix),0,1),t);
         soft(vib.frequency,clamp(n(next.vibratoRate,5),.1,20),t);soft(vibDepth.gain,clamp(n(next.vibrato),0,200),t);
         subTarget.ratio=2**clamp(n(next.subOctave,-1),-2,-1);
         if(next.offset!==old.offset||next.subOctave!==old.subOctave||current.tuning!==patch.tuning)pitch(currentMidi,t,.005);
-        if(next.fm!==old.fm)fmEnv(actualFreq,t,false);
+        if(next.fm!==old.fm||next.fmHold!==old.fmHold)fmEnv(actualFreq,t,false);
       }
     };
   }
@@ -555,13 +650,15 @@ function makePatchEngine(ctx,destination){
     // A connected pitch can carry its envelope. A ghost or a change of
     // strike strength asks for a fresh attack, including on overlapping pads.
     const carry=prior&&!prior.ghost&&!next.opts.ghost&&prior.accent===!!next.opts.accent;
-    if(carry&&(deliberateSlide||(v.legato&&next.m!==prior.m))){
+    // Notes from v0.22 on ask for this. Older takes still sound the way they were kept.
+    const age=prior?Math.max(0,t-prior.at-n(v.attack)):0,faded=!!next.opts.fresh&&!!prior&&!deliberateSlide&&n(v.sustain)+(1-n(v.sustain))*Math.exp(-4.6*age/Math.max(.01,n(v.decay)))<.35;
+    if(carry&&!faded&&(deliberateSlide||(v.legato&&next.m!==prior.m))){
       const d=deliberateSlide?.015:(v.glideMode==='off'?0:n(v.glide));
       prior.voice.pitch(next.m,t,d);l.mono={...prior,m:next.m,id:next.id};
     }else{
       prior?.voice.release(t,true);
       const voice=playVoice(l,v,next.m,next.opts,t,l.last,overlap);
-      l.mono={m:next.m,id:next.id,ghost:!!next.opts.ghost,accent:!!next.opts.accent,voice};
+      l.mono={m:next.m,id:next.id,ghost:!!next.opts.ghost,accent:!!next.opts.accent,voice,at:t};
     }
     l.last=next.m;
   }
