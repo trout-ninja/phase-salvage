@@ -1,3 +1,4 @@
+import { setupTidy, used, lately } from './tidy.js';
 import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
@@ -223,7 +224,7 @@ api.adjustments = editPreviews(api, () => {
 });
 function updateVoicePicker(){
   const picker=$('#voice'), saved=savedVoices();
-  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth')]);
+  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth'),lately('synth')]);
   if(picker.dataset.signature!==signature){
     picker.replaceChildren(new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
   }
@@ -245,7 +246,7 @@ function updateVoicePicker(){
 }
 // A note you are holding finishes in its own sound. The next one uses the new sound.
 let nextVoice=null;
-function wearVoice(p){if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
+function wearVoice(p){extras?.voicePicked?.(p.name);if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
 function takeNextVoice(){if(!nextVoice)return;const p=nextVoice;nextVoice=null;for(const id of [...held.keys()])stopNote(id);setPatch(p);}
 const refNow=()=>{const p=nextVoice||patch,s=savedVoices().some(v=>v.name===p.name),f=(!isRetired(p.name)||picksOf('synth').includes('f:'+p.name))&&presets.some(v=>v.name===p.name);return s&&(p.voiceOrigin==='saved'||!f)?'s:'+p.name:f?'f:'+p.name:'';};
 function pickVoice(ref){const name=ref.slice(2),v=ref[0]==='s'?savedVoices().find(x=>x.name===name):null;if(ref[0]==='s'&&!v){status('That sound is gone.');return;}wearVoice(v?{...clone(v),voiceOrigin:'saved'}:makeFactoryPatch(name,api.songTempo()));}
@@ -293,7 +294,7 @@ function chordPad(midi){
 function startNote(id,midi){
   if(recorder?.inputLocked?.())return;
   if(strikes.active('mute'))return;
-  takeNextVoice();api.adjustments?.stop();
+  takeNextVoice();used('synth',refNow());extras?.keepPlayed();api.adjustments?.stop();
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(chordPad(midi)){
     const begin=()=>{chordPads.set(id,midi);light(id,midi);extras.chordDown(id,midi);};
@@ -457,12 +458,12 @@ function show(name){
   if(!['play','synth','drones','lab','takes','learn','manual'].includes(name))return;
   releaseInputs();if(currentView==='lab')lab?.stopAudition?.();
   currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
-  document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
+  document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name||(name==='drones'&&b.dataset.tab==='synth');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   try{localStorage.setItem('phase:view',JSON.stringify(name));}catch{/* private mode */}
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-Object.assign(api,{arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
+Object.assign(api,{refNow,takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),comboMenu:()=>extras.comboMenu(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
 setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
@@ -550,7 +551,7 @@ extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.la
 api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
-const soundsBox=setupSounds({api,extras});
+const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;
 {const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
  const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
  const show2=()=>{const t=recorder.trackInfo(),on=t.playing||t.auditioning||t.recording||recorder.mixing?.();b('stop').disabled=!on;b('play').disabled=t.recording;b('play').classList.toggle('on',t.playing&&!t.songPlaying&&!t.recording);b('all').classList.toggle('on',!!t.songPlaying);b('all').disabled=t.recording;b('rec').classList.toggle('on',!!t.recording);b('rec').textContent=t.recording?'■ Rec':'● Rec';out.textContent=t.playhead!=null?time(Math.max(0,t.playhead))+' / '+time(t.duration):time(t.a)+'–'+time(t.b);};

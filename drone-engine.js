@@ -68,6 +68,8 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   for (const f of [f1, f2]) { lCut.connect(f.detune); wCut.connect(f.detune); } lCut.connect(airF.detune);
   // The arp joins before the tremolo and pan, so Oscillation moves it like the held drone. A synth voice passes one more filter for the sweep.
   const plucks = keep(G(.6)), sweep = keep(F('lowpass', 20000, .3)); plucks.connect(trem); sweep.connect(plucks); lCut.connect(sweep.detune);
+  // Synth voices a drone is built from join here, so its filter, grit, swell, pulse and movement shape them too.
+  const layersIn = keep(G(1)); layersIn.connect(f1);
   let lastPluck = null, gateLen = null;   // the arp note and the pulse heard last, so the ending can let them ring
   let root = 40, spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
   const heading = new Map();   // skip what is already on its way there, so moving one control stays light
@@ -85,7 +87,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     const now = at(), u = clamp(d.unison | 0, 1, 3), spread = clamp(d.width + x * .25, 0, 1), cents = (3 + 17 * spread) * (u > 1 ? 1 : 0);
     const freq = notes.map((m, j) => droneFreq(m, notes[0], d.pure) + (j ? d.beat * j : 0)); root = notes[0];
     while (stack.length > freq.length) drop(stack.pop());
-    const amp = .62 / Math.sqrt(Math.max(1, freq.length)) / Math.sqrt(u);
+    const amp = (d.own ?? 1) * .62 / Math.sqrt(Math.max(1, freq.length)) / Math.sqrt(u);
     freq.forEach((f, j) => { const fresh = !stack[j], n = stack[j] || addNote(f), on = u === 1 ? [0, 0, 1] : u === 2 ? [1, 1, 0] : [1, 1, 1];
       n.o.forEach((o, i) => { if (wave0 && wave0 !== d.wave && !fresh) setWave(o, waveOf(d.wave)); to(o.frequency, f, glide > 0 && !fresh ? glide / 3 : .005);
         to(o.detune, i === 0 ? -cents : i === 1 ? cents : 0); to(n.g[i].gain, on[i] * amp, fresh && !first ? .12 : .03); }); n.f = f; });
@@ -145,7 +147,7 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
   // voiceIn: where an arpeggio that plays a synth voice joins, so it shares this drone's arp volume, duck, echo and reverb.
   // tap: this drone by itself, before echo and reverb, for the spectrum.
-  return { voiceIn: sweep, tap: level, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+  return { voiceIn: sweep, layersIn, tap: level, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
 }
 
 // Reverbs take a moment to make the first time. This makes one early.
