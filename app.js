@@ -1,3 +1,7 @@
+import './work.js';
+import { VERSION } from './version.js';
+import { setupAudition } from './audition.js';
+import { setupSession } from './session.js';
 import { setupLoad } from './load.js';
 import { setupTidy, used } from './tidy.js';
 import {signatureOptions} from './meter.js';
@@ -85,17 +89,34 @@ function masterOut(){
     masterIn=ctx.createGain();masterIn.gain.value=1/R;const guard=ctx.createWaveShaper();guard.curve=curve;masterIn.connect(guard).connect(ctx.destination);}
   return masterIn;
 }
+// A phone speaker can't play the lowest octave: it only flaps. In speaker mode those lows are left out, and overtones of
+// the same notes are added, which is how the ear finds a bass note on a small speaker. Recordings always keep the full bass.
+let lowIn=null,lowSet=null,onSpeaker=read('phase:speaker',true)!==false;
+function lowStage(){
+  if(!lowIn){
+    const G=v=>{const g=ctx.createGain();g.gain.value=v;return g;},F=(type,f,q)=>{const b=ctx.createBiquadFilter();b.type=type;b.frequency.value=f;b.Q.value=q;return b;};
+    lowIn=G(1);const full=G(0),small=G(0),out=masterOut(),h1=F('highpass',95,-5.3),h2=F('highpass',95,2.3);
+    lowIn.connect(full).connect(out);lowIn.connect(h1).connect(h2).connect(small);
+    const deep=F('lowpass',78,-5.3),deep2=F('lowpass',78,2.3),bend=ctx.createWaveShaper(),up1=F('highpass',150,.1),up2=F('highpass',150,.1),soft=F('lowpass',900,.1),add=G(.9),N=2049,curve=new Float32Array(N);
+    for(let i=0;i<N;i++){const x=i/(N-1)*2-1;curve[i]=.6*Math.tanh(9*x)+.7*Math.abs(Math.tanh(4*x));}bend.curve=curve;
+    lowIn.connect(deep).connect(deep2).connect(bend).connect(up1).connect(up2).connect(soft).connect(add).connect(small);small.connect(out);
+    lowSet=()=>{const t=ctx.currentTime;full.gain.setTargetAtTime(onSpeaker?0:1,t,.02);small.gain.setTargetAtTime(onSpeaker?1:0,t,.02);};
+    full.gain.value=onSpeaker?0:1;small.gain.value=onSpeaker?1:0;
+  }
+  return lowIn;
+}
+function setSpeaker(on){onSpeaker=!!on;store('phase:speaker',onSpeaker);lowSet?.();}
 let bassBus=null,bassLevel=Math.max(0,Math.min(1.5,Number(read('phase:bass-volume',1))));
 if(!Number.isFinite(bassLevel))bassLevel=1;
 function bassOut(){
-  if(!bassBus){bassBus=ctx.createGain();bassBus.gain.value=bassLevel;bassBus.connect(masterOut());}
+  if(!bassBus){bassBus=ctx.createGain();bassBus.gain.value=bassLevel;bassBus.connect(lowStage());}
   return bassBus;
 }
 // Drones, chords and the beat have their own level, live and in the finished mix.
 let droneBus=null,droneLevel=Math.max(0,Math.min(1.5,Number(read('phase:drone-volume',1))));
 if(!Number.isFinite(droneLevel))droneLevel=1;
 function droneOut(){
-  if(!droneBus){droneBus=ctx.createGain();droneBus.gain.value=droneLevel;droneBus.connect(masterOut());}
+  if(!droneBus){droneBus=ctx.createGain();droneBus.gain.value=droneLevel;droneBus.connect(lowStage());}
   return droneBus;
 }
 function setDroneVolume(value){
@@ -116,7 +137,7 @@ async function audio(){
     if(!Context) throw Error('Web Audio is unavailable. Open this page in Safari or Chrome.');
     // Say this is music, so an iPhone plays it even with the ringer switched to silent (iOS 17 and later).
     try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{/* older browsers */}
-    ctx=new Context({latencyHint:'interactive'});
+    ctx=new Context({latencyHint:read('phase:steady',false)?.03:'interactive'});
   }
   // Request resumption inside the initiating gesture on iOS.
   const ready=ctx.state!=='running'?ctx.resume():null;
@@ -261,6 +282,10 @@ function updateVoicePicker(){
 let nextVoice=null;
 function wearVoice(p){extras?.voicePicked?.(p.name);if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
 function takeNextVoice(){if(!nextVoice)return;const p=nextVoice;nextVoice=null;for(const id of [...held.keys()])stopNote(id);setPatch(p);}
+// Go to another voice and back, and it is still the way you set it.
+let leftVoices=read('phase:left-synth',{});
+function stashVoice(){const r=refNow();if(!r)return;if(library?.edited()){delete leftVoices[r];leftVoices[r]=clone(patch);const all=Object.keys(leftVoices);if(all.length>24)delete leftVoices[all[0]];}else delete leftVoices[r];store('phase:left-synth',leftVoices);}
+function backTo(ref,fresh){const mine=ref!==refNow()&&leftVoices[ref];stashVoice();if(!mine){fresh();return;}wearVoice({...clone(mine),bpm:api.songTempo()});extras?.nudge?.('“'+ref.slice(2)+'” is back the way you left it.',[['↺ Start it fresh',()=>{delete leftVoices[ref];store('phase:left-synth',leftVoices);fresh();}]]);}
 const refNow=()=>{const p=nextVoice||patch,s=savedVoices().some(v=>v.name===p.name),f=(!isRetired(p.name)||picksOf('synth').includes('f:'+p.name))&&presets.some(v=>v.name===p.name);return s&&(p.voiceOrigin==='saved'||!f)?'s:'+p.name:f?'f:'+p.name:'';};
 function pickVoice(ref){const name=ref.slice(2),v=ref[0]==='s'?savedVoices().find(x=>x.name===name):null;if(ref[0]==='s'&&!v){status('That sound is gone.');return;}wearVoice(v?{...clone(v),voiceOrigin:'saved'}:makeFactoryPatch(name,api.songTempo()));}
 // ◂ and ▸ go through your picks. With none yet, they go through the whole menu.
@@ -271,17 +296,17 @@ function starNow(){
 }
 function stepVoice(d){
   const known=r=>r[0]==='s'?savedVoices().some(v=>v.name===r.slice(2)):presets.some(v=>v.name===r.slice(2)),picks=picksOf('synth').filter(known),list=picks.length?picks:[...document.querySelectorAll('#voice optgroup option')].map(o=>(o.value[0]==='s'?'s:':'f:')+o.textContent);
-  if(!list.length)return;const i=list.indexOf(refNow()),to=list[i<0?(d>0?0:list.length-1):(i+d+list.length)%list.length];pickVoice(to);if(!nextVoice)status((picks.length?'Pick '+(list.indexOf(to)+1)+' of '+list.length+' · ':'')+to.slice(2));
+  if(!list.length)return;const i=list.indexOf(refNow()),to=list[i<0?(d>0?0:list.length-1):(i+d+list.length)%list.length];backTo(to,()=>pickVoice(to));if(!nextVoice)status((picks.length?'Pick '+(list.indexOf(to)+1)+' of '+list.length+' · ':'')+to.slice(2));
 }
 $('#voice').addEventListener('change', e=>{
   const picker=e.target,v=picker.value;
   if(v==='save'){updateVoicePicker();api.library('synth');return;}if(v==='browse'){updateVoicePicker();api.sounds('synth');return;}
   if(v[0]==='s'){
     const voice=savedVoices().find(item=>item.name===picker.selectedOptions[0]?.dataset.savedName);
-    if(voice)wearVoice({...voice,voiceOrigin:'saved'});
+    if(voice)backTo('s:'+voice.name,()=>wearVoice({...voice,voiceOrigin:'saved'}));
   }else if(v[0]==='f'){
     const voice=presets[Number(v.slice(1))];if(!voice)return;
-    wearVoice(makeFactoryPatch(voice.name,api.songTempo()));
+    backTo('f:'+voice.name,()=>wearVoice(makeFactoryPatch(voice.name,api.songTempo())));
   }else return;
   if(!nextVoice)api.adjustments?.preview();
 });
@@ -476,7 +501,7 @@ function show(name){
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-Object.assign(api,{refNow,takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
+Object.assign(api,{refNow,suggest:who=>extras.suggest(who),takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
 setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
@@ -560,11 +585,18 @@ api.cleanSlate=(name,from)=>{
   releaseNotes();api.setJam(null);extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);
   extras.nudge(kept?from?'Clean slate. “'+from+'” keeps the sounds you had.':'Clean slate. What you had is saved as “'+kept.name+'”.':'Clean slate, ready for this song.',kept?[['↶ Bring it back',()=>library.wear(kept)]]:[]);return true;
 };
+// 🧹 An empty bench, with one tap to get everything back.
+api.clearBench=()=>{
+  const had=library.snapshot(),name=read('phase:setup-name',''),left=extras.leftNow(),voices=leftVoices;releaseNotes();api.setJam(null);extras.blank();extras.setLeft({});leftVoices={};store('phase:left-synth',{});setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);store('phase:setup-name','');
+  extras.nudge('The bench is clear.',[['↶ Bring it all back',()=>{library.wear(had);extras.setLeft(left);leftVoices=voices;store('phase:left-synth',voices);store('phase:setup-name',name);}]],20000);
+};
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
 api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
-const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;api.loadChip=load.chip;
+const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status});api.audition=aud.open;api.auditionMark=aud.mark;api.loadChip=load.chip;
+{const session=setupSession({api,extras,clear:api.clearBench,blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>{extras.blank();library.wear(clone(s));store('phase:setup-name',s.name);status('“'+s.name+'” is on.');}});
+  const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);}
 {const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
  const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
  const show2=()=>{const t=recorder.trackInfo(),on=t.playing||t.auditioning||t.recording||recorder.mixing?.();b('stop').disabled=!on;b('play').disabled=t.recording;b('play').classList.toggle('on',t.playing&&!t.songPlaying&&!t.recording);b('all').classList.toggle('on',!!t.songPlaying);b('all').disabled=t.recording;b('rec').classList.toggle('on',!!t.recording);b('rec').textContent=t.recording?'■ Rec':'● Rec';out.textContent=t.playhead!=null?time(Math.max(0,t.playhead))+' / '+time(t.duration):time(t.a)+'–'+time(t.b);};
@@ -606,6 +638,8 @@ songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0
 const bassRail=document.createElement('label');bassRail.className='song-rail bass-rail';
 bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0" max="150" step="1" aria-label="Bass listening volume"><output></output>';
 const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
+const outBtn=document.createElement('button');outBtn.type='button';outBtn.id='speaker';const reflectOut=()=>{outBtn.textContent=onSpeaker?'📱':'🎧';outBtn.setAttribute('aria-label',onSpeaker?'Bass is shaped for the phone speaker. Tap for headphones':'Full bass for headphones. Tap for the phone speaker');};
+outBtn.onclick=()=>{setSpeaker(!onSpeaker);reflectOut();status(onSpeaker?'📱 Phone speaker: lows it can’t play are turned into overtones you can hear.':'🎧 Full bass, for headphones or a big speaker.');};reflectOut();levels.append(outBtn);
 const droneRail=document.createElement('label');droneRail.className='song-rail drone-rail';
 droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="150" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
 const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
@@ -684,3 +718,19 @@ function transportDisplay(){
 }
 transportDisplay();setInterval(transportDisplay,120);
 if('serviceWorker' in navigator && window.isSecureContext)window.addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{});});
+// The version sits on the bottom rim, on every screen. When a newer one is online, it says so, and a tap brings it in.
+{
+  const tag=$('#version'),place=()=>{const m=document.querySelector('main.console').getBoundingClientRect(),rim=(m.height-document.querySelector('main.console').clientHeight)/2;tag.classList.add('rim');tag.style.left=Math.round(m.left+m.width/2-tag.offsetWidth/2)+'px';tag.style.top=Math.round(m.bottom-Math.max(rim/2+tag.offsetHeight/2,tag.offsetHeight))+'px';};document.body.append(tag);place();addEventListener('resize',place);document.fonts?.ready.then(place);setTimeout(place,600);let next='',busy=false;tag.textContent=VERSION;tag.setAttribute('aria-label','Version '+VERSION);
+  const look=async()=>{if(document.hidden||!navigator.onLine)return;try{const t=await(await fetch('./version.js?now='+Date.now(),{cache:'no-store'})).text(),v=t.match(/'(v[\d.]+)'/)?.[1];if(v&&v!==VERSION){next=v;tag.textContent=VERSION+' · '+v+' is ready ↻';tag.classList.add('new');place();tag.setAttribute('aria-label',v+' is ready. Tap to update');}}catch{/* offline */}};
+  tag.onclick=async()=>{
+    if(!next){status('You are on '+VERSION+', the newest one I can see.');void look();return;}
+    if(busy)return;if(recorder?.trackInfo?.()?.recording||recorder?.trackInfo?.()?.starting||recorder?.mixing?.()){status('Finish the take first, then tap again.');return;}
+    busy=true;tag.textContent='Getting '+next+'…';place();
+    try{const reg=await navigator.serviceWorker.getRegistration();await reg.update();const w=reg.installing||reg.waiting;
+      if(w){if(w.state!=='installed'&&w.state!=='activated')await new Promise((ok,no)=>{w.addEventListener('statechange',()=>{if(w.state==='installed'||w.state==='activated')ok();if(w.state==='redundant')no();});setTimeout(no,45000);});
+        await new Promise(r=>{navigator.serviceWorker.addEventListener('controllerchange',r,{once:true});w.postMessage('go');setTimeout(r,4000);});}
+      location.reload();
+    }catch{busy=false;tag.textContent=VERSION+' · '+next+' is ready ↻';status('That didn’t come through. Close the app and open it twice instead.');}
+  };
+  setTimeout(look,2500);document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(look,1500);});
+}

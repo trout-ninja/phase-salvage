@@ -1,3 +1,5 @@
+import { writeDown } from './work.js';
+let noted=false;addEventListener('phase-rec-end',()=>{noted=false;});
 import {numberField} from './adjustment.js';
 import {signatureOptions,signatureOf,parseSignature,quarterTempo,accentsOf} from './meter.js';
 import {silentFile,cutParts,nameParts,tidyRun} from './songmaker.js';
@@ -557,6 +559,7 @@ export function setupRecorder(root,api){
     if(api.getExtrasCapture&&(upTo-run.from>=2.5||t.done&&duration-run.from>.05)&&api.extrasSounding?.(run.start+run.from)){const to=t.done?duration:upTo;piece(run.from,to);run.from=to;}
     else if(upTo-run.from>=2.5)run.from=upTo;
     const take=clone({id:t.id,name:t.name,patch:t.patch,events:t.events,duration,start:t.start,sourceKey:t.sourceKey,...(t.lead?{lead:t.lead,leadEvents:t.leadEvents}:{})});
+    if(!noted){noted=true;setTimeout(writeDown,0);}   // recording is worth one note of the setup, in case the phone closes the app
     saverDo(async()=>{if(saver===run)await store('put','rescue',{folderId:song.folderId,when:Date.now(),take,list:run.list.slice()});});
   }
   function saverTick(now){
@@ -2763,6 +2766,11 @@ export function setupRecorder(root,api){
   const recipeCards=(recipes,heardIt)=>recipes.length?'<p class="heard-song">'+safe(tellSong(heardIt))+'</p><p>Bass ideas for this song · tap one and your sound switches to it right away. '+btn('more-bass','🎲 Show me others')+' '+btn('my-sound','↺ My original sound')+'</p>'+
       '<div class="tape-recipes">'+recipes.map((c,i)=>'<div>'+btn('rec-preset',safe(c.role+' · '+c.voice),'data-recipe="'+i+'" aria-pressed="false"')+
       '<small>'+safe(c.why)+'</small>'+(c.legend?'<small class="tape-legend"><b>Legend: '+safe(c.legend.who)+'.</b> '+safe(c.legend.text)+' Listen for '+safe(c.legend.listen)+'.</small>':'')+'<small>'+c.settings.cutoff+' Hz cutoff · '+Math.round(c.settings.subMix*100)+'% sub · '+Math.round(c.settings.release*1000)+' ms release</small></div>').join('')+'</div>':'<p>No audible signal to fit in this section.</p>';
+  // The bass ideas, one after another on the bar at the bottom.
+  function auditionBass(){
+    const f=fit;if(!f?.recipes?.length)return;const tap=op=>root.querySelector('[data-r="'+op+'"]')?.click();
+    api.audition?.({items:f.recipes.map(c=>({name:c.voice,why:c.role+' · '+c.why})),wear(i){root.querySelector('[data-recipe="'+i+'"]')?.click();setTimeout(()=>api.playPhrase?.(),60);},back(){tap('my-sound');},keep(i){status(f.recipes[i].voice+' is on. 💾 saves it for good.');}});
+  }
   async function analysis(whole){
     await ready();const run=++analysisRun,buffer=inputBuffer;
     const a=whole?0:song.a,b=whole?trackLength:song.b,meter=song.note===8?Math.max(2,Math.round(song.meter/2)):song.meter;
@@ -2786,7 +2794,7 @@ export function setupRecorder(root,api){
     q('[data-results]').innerHTML='<strong>'+(whole?'Track':'Loop')+' · '+fmt(a)+'–'+fmt(b)+' s</strong><p>'+rhythm+'</p>'+keys+'<div data-keymap></div>'+(whole?'<div data-structure></div>':'')+choices;
     if(!whole)renderKeyMap();
     q('[data-fit-tools]').hidden=!recipes.length;
-    if(recipes.length)fitPanel(false);
+    if(recipes.length){fitPanel(false);auditionBass();}
     status('Analysis complete. The current grid and sound stay active until you choose a change.');
     if(whole){q('[data-keymap]').innerHTML='<p>Looking for key changes…</p>';const map=await findKeyChanges(buffer,run,r?.bpm);
       if(map&&run===analysisRun){song.keyMap=map;scheduleSave();renderKeyMap();if(map.length>1)status('Analysis complete: '+map.length+' key areas found. Tap one to switch the pads, or turn on Follow key changes.');}
@@ -3040,7 +3048,7 @@ export function setupRecorder(root,api){
         case 'key':api.key?.(+el.dataset.key,el.dataset.scale);root.querySelectorAll('[data-r="key"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));status('Pads now in '+el.textContent+'.');break;
         case 'keyseg':{const r=song.keyMap?.[+el.dataset.i];if(!r)break;api.key?.(r.root,r.scale);followed=r.root+r.scale;root.querySelectorAll('[data-r="keyseg"]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)));status('Pads now in '+keyName(r)+' ('+clock(r.a)+'–'+clock(r.b)+').');break;}
         case 'keyloop':{const r=song.keyMap?.[+el.dataset.i];if(!r)break;api.key?.(r.root,r.scale);followed=r.root+r.scale;await setPlayRegion(r.a,r.b);status('Looping the '+keyName(r)+' part, pads in '+keyName(r)+'.');break;}
-        case 'more-bass':{if(!fit?.heard)break;fit.recipes=bassIdeas(fit.heard,true);fit.recipe=null;const box=q('[data-choices]');if(box)box.innerHTML=recipeCards(fit.recipes,fit.heard);break;}
+        case 'more-bass':{if(!fit?.heard)break;fit.recipes=bassIdeas(fit.heard,true);fit.recipe=null;const box=q('[data-choices]');if(box)box.innerHTML=recipeCards(fit.recipes,fit.heard);auditionBass();break;}
         case 'rec-preset':{fitPanel(false,+el.dataset.recipe);const p=applyFit();stopAudition();api.setPatch(p);status('Your sound is now '+p.name+'. Tap another to switch, ↺ My original sound to go back, or Hear original / Hear fitted to compare over the loop.');break;}
         case 'my-sound':{if(!fit)break;stopAudition();api.setPatch(clone(fit.original));root.querySelectorAll('[data-recipe]').forEach(b=>b.setAttribute('aria-pressed','false'));status('Back to your original sound ('+(fit.original.name||'Custom')+').');break;}
         case 'fit':case 'explore':{fitPanel(op==='explore');const p=applyFit();if(p){api.setPatch(p);status('Your sound is now '+p.name+'. Untick any change you don’t want.');}break;}
