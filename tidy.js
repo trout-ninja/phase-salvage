@@ -17,13 +17,16 @@ export const useOf = (kind, ref) => read(USED, {})[kind]?.[ref] || { n: 0, days:
 export const lately = (kind, n = 5) => Object.entries(read(USED, {})[kind] || {}).sort((a, b) => b[1].at - a[1].at).slice(0, n).map(x => x[0]);
 export const touched = (kind, v) => Math.max(useOf(kind, 's:' + v.name).at, +v.when || 0);
 
-// What you played without saving it. Every sound you stay on for a moment is kept here by itself.
-const RECENT = 'phase:recent', sigOf = x => { const { name, when, saved, voiceOrigin, bpm, tuning, on, latch, ...rest } = x || {}; return JSON.stringify(rest); };
-export const recents = kind => read(RECENT, []).filter(x => x.kind === kind && x.item);
+// What you played without saving it, until you close the app. It lives in memory and is never written down.
+const RECENT = 'phase:recent', session = [], sigOf = x => { const { name, when, saved, voiceOrigin, bpm, tuning, on, latch, ...rest } = x || {}; return JSON.stringify(rest); };
+export const recents = kind => session.filter(x => x.kind === kind);
+// Older versions did write them down. Those stay until you clear them.
+export const older = kind => read(RECENT, []).filter(x => x.item && (!kind || x.kind === kind));
+export const dropOlder = () => localStorage.removeItem(RECENT);
 export function remember(kind, item) {
-  if (!item) return; const s = sigOf(item), all = read(RECENT, []).filter(x => !(x.kind === kind && sigOf(x.item) === s)), top = all.find(x => x.kind === kind), t = Date.now();
-  if (top && top.item.name === item.name && t - top.when < 12000) all.splice(all.indexOf(top), 1);   // still turning the same knob
-  let next = [{ kind, item, when: t }, ...all].slice(0, 60); while (next.length && !write(RECENT, next)) next = next.slice(0, next.length >> 1);   // a full phone keeps fewer
+  if (!item) return; const s = sigOf(item), t = Date.now(), at = session.findIndex(x => x.kind === kind && sigOf(x.item) === s); if (at >= 0) session.splice(at, 1);
+  const top = session.findIndex(x => x.kind === kind); if (top >= 0 && session[top].item.name === item.name && t - session[top].when < 12000) session.splice(top, 1);   // still turning the same knob
+  session.unshift({ kind, item: structuredClone(item), when: t }); if (session.length > 30) session.pop();
 }
 export const sameSound = (a, b) => sigOf(a) === sigOf(b);
 

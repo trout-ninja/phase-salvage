@@ -3,7 +3,7 @@ import { presets, voiceFamilies, voiceFamily, isRetired, onShelf, voiceTags, MAR
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { picksOf, setPicks, refName } from './picks.js';
 import { stamp, whenText } from './dates.js';
-import { byTime, safe, setLock, useOf, recents, sameSound } from './tidy.js';
+import { byTime, safe, setLock, useOf, recents, older, dropOlder, sameSound } from './tidy.js';
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 const LIKE = { teeth: 'Teeth', light: 'Light', pulse: 'Pulsing' };
@@ -11,7 +11,7 @@ const TRASH = 'phase:trash', KEEP = 400, clampTo = (v, n) => Math.min(n - 1, Mat
 
 export function setupSounds({ api, extras }) {
   const box = el('dialog', 'sounds'); box.setAttribute('aria-label', 'Sounds'); document.body.append(box); let tag = '', kind = 'synth', view = 'all', playing = '', timer = 0, undo = null, find = '';
-  const KINDS = { synth: 'Synth', drone: 'Drones', arp: 'Arps' }, NOUN = { synth: 'synth sound', drone: 'drone', arp: 'arp' }, VIEWS = { all: 'All', kept: '🕘 Kept for you', picks: '⭐ Favorites', mine: 'Yours', trash: '🗑' };
+  const KINDS = { synth: 'Synth', drone: 'Drones', arp: 'Arps' }, NOUN = { synth: 'synth sound', drone: 'drone', arp: 'arp' }, VIEWS = { all: 'All', kept: '🕘 Not saved', picks: '⭐ Favorites', mine: 'Yours', trash: '🗑' };
   const mine = { synth: { get: () => savedVoices('preset'), put: v => replaceVoices(v) }, drone: { get: () => read('phase:drone-presets', []), put: v => write('phase:drone-presets', v) }, arp: { get: () => read('phase:arp-presets', []), put: v => write('phase:arp-presets', v) } };
   const factory = k => k === 'synth' ? [...voiceFamilies, awayShelf].map(f => [f === awayShelf ? 'Put away · another voice does the same job' : f, onShelf(f).map(v => ({ ref: 'f:' + v.name, name: v.name, tags: voiceTags(v.name), about: voiceTags(v.name).map(t => MARKS[t] + ' ' + LIKE[t].toLowerCase()).join(' · ') }))]).filter(([, l]) => l.length) : k === 'drone' ? extras.readyDrones() : [['Ready-made arps', extras.readyArps()]];
   const aboutOwn = (k, v) => { const u = useOf(k, 's:' + v.name), why = safe(k, v.name); return (u.at ? 'played ' + whenText(u.at) : 'saved ' + stamp(v)) + (why && why !== 'locked' ? ' · safe: ' + why : ''); };
@@ -64,8 +64,8 @@ export function setupSounds({ api, extras }) {
       list.append(trash.length ? ul : el('p', 'sd-none', 'The trash is empty. Tossed sounds wait here until you empty it.')); if (trash.length) list.append(btn('Empty the trash', () => { if (!confirm('Delete ' + trash.length + ' tossed sound' + (trash.length > 1 ? 's' : '') + ' for good? This can’t be undone.')) return; write(TRASH, []); undo = null; draw(); }, 'danger'));
     } else if (view === 'kept') {
       const saved = mine[kind].get(), part = (t, items) => { if (!items.length) return; const ul = el('ul'); for (const [name, about, item] of items) { const li = el('li'), b = el('button', 'sd-name'), done = saved.some(v => sameSound(v, item)); b.type = 'button'; b.append(el('i', '', '▶'), el('b', '', name), el('small', '', about)); b.setAttribute('aria-label', 'Put on ' + name); b.onclick = () => { stop(); extras.wearItem(kind, item); for (const x of list.querySelectorAll('li')) x.classList.toggle('on', x === li); api.status('“' + name + '” is back on.'); if (kind === 'synth') void api.playPhrase?.(); }; const k = btn(done ? '✓' : '💾', () => keepOne(item), 'sd-star'); k.disabled = done; k.setAttribute('aria-label', done ? name + ' is saved' : 'Save ' + name); li.append(b, k); ul.append(li); } list.append(el('h3', '', t), ul); };
-      const kept = recents(kind), takes = kind === 'synth' ? api.takeSounds?.() || [] : []; part('Played but never saved', kept.map(x => [x.item.name || 'No name', 'played ' + whenText(x.when), x.item])); part('Sounds inside your takes', takes.map(x => [x.patch.name || 'No name', x.take + (x.when ? ' · ' + whenText(x.when) : ''), { ...x.patch, voiceOrigin: 'saved' }]));
-      if (!kept.length && !takes.length) list.append(el('p', 'sd-none', 'Whatever you play without saving shows up here by itself: the last 60, each with its sound.'));
+      const kept = recents(kind), takes = kind === 'synth' ? api.takeSounds?.() || [] : []; const old = older(kind); part('Since you opened the app', kept.map(x => [x.item.name || 'No name', 'played ' + whenText(x.when), x.item])); part('Kept by an earlier version', old.map(x => [x.item.name || 'No name', 'played ' + whenText(x.when), x.item])); if (old.length) { let sure = false; const c = btn('✕ Clear these', () => { if (!sure) { sure = true; c.textContent = 'Clear all ' + older().length + ', synths, drones and arps? Tap again'; return; } dropOlder(); api.status('Cleared.'); draw(); }); list.append(c); } part('Sounds inside your takes', takes.map(x => [x.patch.name || 'No name', x.take + (x.when ? ' · ' + whenText(x.when) : ''), { ...x.patch, voiceOrigin: 'saved' }]));
+      if (!kept.length && !old.length && !takes.length) list.append(el('p', 'sd-none', 'What you play without saving shows up here until you close the app. 💾 keeps one for good.'));
       else list.append(btn('▶ Go play', goPlay, 'primary'));
     } else {
       const gs = groups(); for (const [t, items] of gs) if (items.length) { const ul = el('ul'); ul.append(...items.map(row)); list.append(el('h3', '', t), ul); }

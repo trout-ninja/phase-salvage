@@ -20,7 +20,7 @@ export function setupLibrary({ api, extras, status }) {
       load: e => extras().loadSet(clone(e)), saved: () => {} },
     arp: { tab: 'Arp', noun: 'arp', list: () => read('phase:arp-presets', []), put: v => write('phase:arp-presets', v), now: () => extras()?.currentArp(), origin: () => extras()?.currentArp()?.name || '', title: () => extras()?.currentArp()?.name || 'My arp',
       load: e => extras().loadArp(clone(e)), saved: e => extras().nameArp(e.name) },
-    setup: { tab: 'Everything', noun: 'setup', about: 'Your synth, drones, arp, chords, beat, key and levels together.', list: () => read('phase:setups', []), put: v => write('phase:setups', v), now: () => snapshot(), origin: () => read('phase:setup-name', ''), title: () => read('phase:setup-name', '') || 'My setup',
+    setup: { tab: 'Session', noun: 'session', about: 'Your synth, drones, arp, chords, beat, key and levels together.', list: () => read('phase:setups', []), put: v => write('phase:setups', v), now: () => snapshot(), origin: () => read('phase:setup-name', ''), title: () => read('phase:setup-name', '') || 'My session',
       load: e => { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); write('phase:setup-name', e.name); }, saved: e => write('phase:setup-name', e.name) }
   };
   const snapshot = () => ({ patch: api.getPatch(), play: extras().getSetup(), settings: api.getSettings(), levels: { bass: api.bassVolume(), drone: api.droneVolume() } });
