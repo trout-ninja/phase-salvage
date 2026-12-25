@@ -1,4 +1,5 @@
 // Phase Salvage · stereo Web Audio instrument. Times in seconds; tuning in MIDI notes.
+import { makeSpace } from './space.js';
 import { WAVES } from './waves.js';
 import { isTexture, textureFor, warmTexture, lapFor, PULSES, HOPS } from './textures.js';
 const baseVoice = {
@@ -307,7 +308,7 @@ const PLAIN_PARTS=parts({waveform:'sine'});
 const filterKind=v=>['bandpass','highpass'].includes(v)?v:'lowpass';
 const dbCache=new WeakMap();
 function cache(ctx) {
-  if(!dbCache.has(ctx)) dbCache.set(ctx,{impulses:new Map(),drives:new Map(),noise:null,waves:new Map()});
+  if(!dbCache.has(ctx)) dbCache.set(ctx,{drives:new Map(),noise:null,waves:new Map()});
   return dbCache.get(ctx);
 }
 function noise(ctx) {
@@ -317,24 +318,6 @@ function noise(ctx) {
   let seed=83173;
   for(let i=0;i<data.length;i++){seed=(Math.imul(seed,1664525)+1013904223)>>>0;data[i]=seed/2147483648-1;}
   return c.noise=buffer;
-}
-function reverbImpulse(ctx,sec,room) {
-  const c=cache(ctx).impulses, key=sec.toFixed(2)+'/'+room;
-  if(c.has(key)) return c.get(key);
-  const samples=Math.ceil(sec*ctx.sampleRate),buffer=ctx.createBuffer(2,samples,ctx.sampleRate);
-  for(let channel=0;channel<2;channel++){
-    const array=buffer.getChannelData(channel);
-    let seed=1851+channel*3171, smooth=0;
-    for(let i=0;i<samples;i++){
-      seed=(Math.imul(seed,1664525)+1013904223)>>>0;
-      const white=seed/2147483648-1;
-      smooth+= (room?.36:.62)*(white-smooth);
-      array[i]=smooth*Math.exp(-6.91*i/samples);
-    }
-  }
-  if(c.size>9)c.delete(c.keys().next().value);
-  c.set(key,buffer);
-  return buffer;
 }
 function distortion(ctx,amt,fuzz) {
   const c=cache(ctx).drives, drive=Math.round(amt*100), key=drive+'/'+fuzz;
@@ -350,6 +333,8 @@ function gain(ctx,value=1){
   const g=ctx.createGain();g.gain.value=value;return g;
 }
 function put(p,value,t){p.setValueAtTime(value,t);}
+// Slow movement only needs working out once per block of sound, not for every sample.
+function calm(p){try{p.automationRate='k-rate';}catch{/* an older phone does it the long way */}}
 function soft(p,value,t,k=.008){p.setTargetAtTime(value,t,k);}
 // Only sends a level that is new, so turning one knob leaves everything else alone.
 const sent=new WeakMap();
@@ -466,20 +451,10 @@ function buildPedal(ctx,kind,start,retire){
       soft(regenerate.gain,p.feedback,t);soft(echoMix.gain,p.mix,t);
     };
   }else if(kind==='reverb'){
-    const pred=node(ctx.createDelay(.3)),wet=vol();input.connect(pred);
-    const setMix=mix(wet);let signature='',currentImpulse=null;
+    const pred=node(ctx.createDelay(.3)),wet=vol(),space=makeSpace(ctx),out=vol();input.connect(pred);pred.connect(space.input);space.output.connect(out).connect(wet);owned.push({disconnect:()=>space.dispose()});
+    const setMix=mix(wet);let fresh=true;
     update=(p,t)=>{
-      const id=p.room+'/'+p.decay;
-      if(id!==signature){
-        const old=currentImpulse,feed=gain(ctx,0),verb=ctx.createConvolver(),out=gain(ctx,0);
-        verb.buffer=reverbImpulse(ctx,p.decay,p.room);
-        pred.connect(feed).connect(verb).connect(out).connect(wet);
-        put(feed.gain,1,t);soft(out.gain,1,t,.005);currentImpulse={feed,verb,out};signature=id;
-        if(old){put(old.feed.gain,0,t);soft(old.out.gain,0,t,.005);retire(()=>{
-          try{pred.disconnect(old.feed);}catch{}
-          [old.feed,old.verb,old.out].forEach(disconnect);
-        },t+.06);}
-      }
+      space.set({decay:p.decay,big:p.room?1:.6},fresh);const loud=p.room?.315:.22*Math.sqrt(p.decay);if(fresh)put(out.gain,loud,t);else soft(out.gain,loud,t,.03);fresh=false;
       soft(pred.delayTime,p.predelay,t);setMix(p.mix,t);
     };
   }
@@ -580,9 +555,10 @@ function makePatchEngine(ctx,destination){
     const ghost=!!opts.ghost,accent=opts.accent?1.18:.72,token=++serial;
     const owned=[],sources=[],tuned=[],partials=[];
     const node=x=>{owned.push(x);return x;};
-    const source=()=>{const o=node(ctx.createOscillator());sources.push(o);return o;};
+    const source=()=>{const o=node(ctx.createOscillator());calm(o.detune);sources.push(o);return o;};
     const vol=(value=1)=>node(gain(ctx,value));
     const mix=vol(.48*clamp(n(v.trim,1),.05,12)), filter=node(ctx.createBiquadFilter()),amp=vol(0),panner=node(ctx.createStereoPanner()),raw=vol(0);
+    if(!some(v.snarl))calm(filter.detune);
     let currentMidi=midi,voice=v,actualFreq=0,ended=false;
     const rich=parts(v)!==PLAIN_PARTS,far={},soon=[];
     filter.type=filterKind(v.filterType);

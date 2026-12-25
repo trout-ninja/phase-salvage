@@ -5,7 +5,7 @@ import { isString } from './textures.js';
 import { used, remember } from './tidy.js';
 import { stamp, dated, whenText } from './dates.js';
 import { accentsOf, barQuarters, signatureOf, signatureOptions } from './meter.js';
-import { warmRoom, makeDrone, droneFreq, DRONE_WAVES, ARP_SOUNDS } from './drone-engine.js';
+import { makeDrone, droneFreq, DRONE_WAVES, ARP_SOUNDS } from './drone-engine.js';
 import { makePedal, makeEngine, setThin, makeFactoryPatch, presets, tailDuration, voiceFamilies, voiceFamily, isRetired, onShelf, markedName } from './engine.js';
 import { picksOf, setPicks } from './picks.js';
 import { savedVoices, copyName, replaceVoices } from './voice-storage.js';
@@ -344,11 +344,11 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   // Movement that follows the beat: its wave starts on a bar line and lasts a set number of beats or bars.
   const MOTION = { 0: 'Free (Hz)', 1: '1 beat', 2: '2 beats', bar: '1 bar', bar2: '2 bars', bar4: '4 bars', bar8: '8 bars' };
   const motionLen = s => typeof s === 'string' && s.startsWith('bar') ? barLen() * (+s.slice(3) || 1) : 60 / bpm() * (+s || 1);
-  // Light mode: same notes, fewer oscillators and no drone reverb, for when the phone falls behind.
+  // Light mode: same notes, fewer oscillators, for when the phone falls behind.
   let light = read('phase:light', false); const lite = () => light;
   setThin(light);
   function setLight(v) { light = !!v; setThin(light); write('phase:light', light); live.forEach((r, i) => { if (r) droneRefresh(i, .1); }); }
-  const voiced = d => light ? { ...voiced0(d), space: 0, unison: 1 } : voiced0(d), voiced0 = d => d.osc.sync && d.osc.sync !== '0' ? { ...d, osc: { ...d.osc, rate: 1 / motionLen(d.osc.sync) } } : d;
+  const voiced = d => light ? { ...voiced0(d), unison: 1 } : voiced0(d), voiced0 = d => d.osc.sync && d.osc.sync !== '0' ? { ...d, osc: { ...d.osc, rate: 1 / motionLen(d.osc.sync) } } : d;
   function syncMotion(i, t) { const d = drones[i], run = live[i]; if (!run || !d?.osc.sync || d.osc.sync === '0') return; keepBar(t); run.eng.set(voiced(d), ordered(run.notes, run.root), .05); setLayers(run, d, run.root); const s = gridAt >= 0 ? barStart(t) : t; run.eng.align(s < t - .01 ? s + gridBar : Math.max(s, t)); }
 
   /* ---------- moves: controls that change by themselves at set moments of the song ---------- */
@@ -892,8 +892,6 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       else if (seq.on) line = seq.next > t + .05 ? seq.next : seq.next + 60 / bpm() * (chords[activeChord]?.seq.beats || 4);
     }
     if (line == null || line <= t + .02) { void playScene(i, null); return; }
-    // Build what the scene needs before its bar line, so nothing holds it up.
-    if (core) scenes[i].drones.forEach((d, k) => { if (d && scenes[i].live[k] != null) setTimeout(() => warmRoom(core.ctx, d), 0); });
     waiting = { i, at: line }; renderRow(); if (at == null) api.status?.('“' + scenes[i].name + '” comes in on the ' + (+sceneOpt.wait > 1 && beatKeeps() ? 'next ' + sceneOpt.wait + '-bar line.' : beatKeeps() ? 'next bar.' : 'next chord.'));
   }
   let sceneAt = null;   // where the song was, for scenes that come in by themselves
@@ -1868,7 +1866,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     chordDown, chordUp, chordHeld: id => chordHeld.has(id),
     arpActive: () => keyArp.on, arpDown: keyArpDown, arpUp: keyArpUp,
     // The drone steps back under each synth note, by its own Duck amount.
-    playPhrase: phrase, quickSaveArp, clock: () => core?.ctx, nudge, lite, setLight, loads: () => ({ drones: live.map((r, i) => r && { name: drones[i]?.name, layers: (r.layers || []).filter(Boolean).length, arp: !!drones[i]?.arp.on, wet: !light && drones[i]?.space > 0 }).filter(Boolean), fading: fading.flat().length, arp: keyArp.on && arpRuns(), second: !!secondOn() }), voicePicked, arpSound, soundSwitch, droneInUse: () => drones.map(droneRefOf).filter(Boolean), listed: () => Object.values(lists).filter(Array.isArray).flat(), hear, hearStop, arpMenu, arpQuick, saveArpBox, readyDrones: () => DRONE_KINDS.map(([t, names]) => [t, names.map(n => ({ ref: 'f:' + n, name: n, about: DRONE_PRESETS[n].about }))]), readyArps: () => Object.entries(ARP_THEMES).map(([n, a]) => ({ ref: 'f:' + n, name: n, about: a.about })),
+    playPhrase: phrase, quickSaveArp, clock: () => core?.ctx, nudge, lite, setLight, loads: () => ({ drones: live.map((r, i) => r && { name: drones[i]?.name, layers: (r.layers || []).filter(Boolean).length, arp: !!drones[i]?.arp.on, wet: drones[i]?.space > 0 }).filter(Boolean), fading: fading.flat().length, arp: keyArp.on && arpRuns(), second: !!secondOn() }), voicePicked, arpSound, soundSwitch, droneInUse: () => drones.map(droneRefOf).filter(Boolean), listed: () => Object.values(lists).filter(Array.isArray).flat(), hear, hearStop, arpMenu, arpQuick, saveArpBox, readyDrones: () => DRONE_KINDS.map(([t, names]) => [t, names.map(n => ({ ref: 'f:' + n, name: n, about: DRONE_PRESETS[n].about }))]), readyArps: () => Object.entries(ARP_THEMES).map(([n, a]) => ({ ref: 'f:' + n, name: n, about: a.about })),
     soundsChanged() { forget(); renderRow(); renderLab(); renderScreen(); },
     useSoundRef(kind, ref) { if (kind === 'synth') api.pickVoice(ref); else if (kind === 'arp') { const a = arpRef(ref); if (a) loadArp(a); if (!keyArp.on) setKeyArp(true); api.redrawSynth?.(); } else { const d = droneRef(ref); if (!d) return; const i = slotFor(); useSound(i, d); if (!split.on) setSplit(true); api.status?.('Drone ' + (i + 1) + ' is now ' + d.name + '.'); } },
     // A drone that is already sounding changes under your ears, so it needs no preview.

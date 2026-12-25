@@ -1,13 +1,13 @@
 // Phase Salvage · is the phone keeping up? What is running, how much room your sounds take, and a lighter mode.
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
 const LEVELS = ['Easy', 'Busy', 'Heavy', 'Too much'], size = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
-const VERSION = 'v0.29.0';
+const VERSION = 'v0.30.0';
 export function setupLoad({ api, extras }) {
   const chip = btn('', open, 'load-chip'), box = el('dialog', 'approve-dialog load-box'); chip.hidden = true; box.setAttribute('aria-label', 'Load and space'); document.body.append(box); box.onclick = e => { if (e.target === box) box.close(); };
   let offs = [], recent = [], skip = 0, told = false, space = '', due = 0, slow = 0; const log = [];
   // Weights come from measuring each part: a plain drone, its reverb, one built-in synth, an arp.
   function parts() { const r = extras()?.loads?.(); if (!r) return []; const light = extras().lite(), out = []; if (api.heldCount?.()) { const p = api.getPatch(), on = p.layers.filter(l => l.enabled !== false); out.push(['Synth' + (on.length > 1 ? ' · voices A + B' : ''), on.reduce((a, l) => a + 2 + Math.min(light ? 3 : 7, l.unison || 1) * 1.4, 0)]); }
-    out.push(...r.drones.map(d => [d.name + (d.layers ? ' · ' + d.layers + ' synth' + (d.layers > 1 ? 's' : '') : '') + (d.arp ? ' · arp' : ''), (light ? 4 : 6) + (d.wet ? 4 : 0) + d.layers * (light ? 2.5 : 4) + (d.arp ? 3 : 0)])); if (r.arp) out.push(['Arp', 9]); if (r.second) out.push(['Second arp', 9]); if (r.fading) out.push(['Notes fading out', r.fading * 6]); return out; }
+    out.push(...r.drones.map(d => [d.name + (d.layers ? ' · ' + d.layers + ' synth' + (d.layers > 1 ? 's' : '') : '') + (d.arp ? ' · arp' : ''), (light ? 2.5 : 3.5) + (d.wet ? 1.5 : 0) + d.layers * (light ? 2 : 3) + (d.arp ? 2 : 0)])); if (r.arp) out.push(['Arp', 7]); if (r.second) out.push(['Second arp', 7]); if (r.fading) out.push(['Notes fading out', r.fading * 4]); return out; }
   const behind = () => recent.length >= 2, level = () => { if (behind()) return 3; const n = parts().reduce((a, x) => a + x[1], 4); return n < 30 ? 0 : n < 55 ? 1 : n < 80 ? 2 : 3; };
   // The audio clock stops when the phone can't make sound fast enough. Comparing it with the real clock shows every stumble.
   setInterval(() => {
@@ -22,7 +22,7 @@ export function setupLoad({ api, extras }) {
   function draw() {
     const l = level(), list = parts(), h = el('h2', 'free-title', '📊 Load and space'), ul = el('ul', 'load-list'), light = extras().lite(), bar = el('p', 'load-bar'); h.tabIndex = -1; bar.dataset.l = l; bar.append(el('b', '', '▮'.repeat(l + 1) + '▯'.repeat(3 - l)), ' ' + LEVELS[l] + (behind() ? ' · the phone is falling behind right now' : ''));
     for (const [n, w] of list.sort((a, b) => b[1] - a[1])) { const li = el('li'), i = el('i'); i.style.width = Math.min(100, w * 3) + '%'; li.append(el('span', '', n), i); ul.append(li); } if (!list.length) ul.append(el('li', '', 'Nothing is running.'));
-    const b = btn(light ? '☑ Light mode is on' : '☐ Light mode', () => { extras().setLight(!light); draw(); }, light ? 'on' : ''); b.setAttribute('aria-pressed', String(light)); b.append(el('small', '', 'Fewer oscillators in the synth, no reverb on the drones.'));
+    const b = btn(light ? '☑ Light mode is on' : '☐ Light mode', () => { extras().setLight(!light); draw(); }, light ? 'on' : ''); b.setAttribute('aria-pressed', String(light)); b.append(el('small', '', 'Fewer oscillators in the synth and the drones, for a thinner but steadier sound.'));
     const had = document.activeElement && box.contains(document.activeElement) ? [...box.querySelectorAll('button')].indexOf(document.activeElement) : -1;
     const notes = el('p', 'load-log', log.length ? 'Stumbles since opening: ' + log.length + '. Last one: ' + log.at(-1)[2] : 'No stumbles since you opened the app.');
     box.replaceChildren(h, bar, ul, notes, b, btn('📋 Copy a report', copy), el('p', 'tidy-small', (space ? 'On this phone: ' + space + ' ' : '') + 'Saved sounds take space, but they don’t slow the sound down. Only what is playing does.'), btn('🧹 Clean out saved sounds', () => { box.close(); api.cleanOut?.(); }), btn('Done', () => box.close())); if (had >= 0) box.querySelectorAll('button')[had]?.focus({ preventScroll: true });
