@@ -351,6 +351,9 @@ function gain(ctx,value=1){
 }
 function put(p,value,t){p.setValueAtTime(value,t);}
 function soft(p,value,t,k=.008){p.setTargetAtTime(value,t,k);}
+// Only sends a level that is new, so turning one knob leaves everything else alone.
+const sent=new WeakMap();
+function settle(p,value,t){if(sent.get(p)===value)return;sent.set(p,value);soft(p,value,t);}
 function disconnect(node){try{node.disconnect();}catch{}}
 function stop(node,t){try{node.stop(t);}catch{}}
 function normPedal(p){
@@ -560,15 +563,15 @@ function makePatchEngine(ctx,destination){
     const solo=p.layers.some(v=>v.solo&&v.enabled!==false);
     const linked=p.linkedDelay?p.layers[0].pedals.filter(x=>x.type==='delay'):null;
     layers.forEach((l,i)=>{
-      const v=p.layers[i];soft(l.level.gain,v.enabled!==false&&(!solo||v.solo)?clamp(v.level,0,2):0,t);
-      soft(l.pan.pan,clamp(v.pan,-1,1),t);let d=0;
+      const v=p.layers[i];settle(l.level.gain,v.enabled!==false&&(!solo||v.solo)?clamp(v.level,0,2):0,t);
+      settle(l.pan.pan,clamp(v.pan,-1,1),t);let d=0;
       const pedals=v.pedals.map(x=>{
         if(i===1&&x.type==='delay'&&linked&&linked[d]){const {mode,sync,feedback,time}=linked[d++];return {...x,mode,sync,feedback,time};}
         return x;
       });
       l.rack.set(pedals,t,p.bpm,reset);
     });
-    finalRack.set(p.pedals,t,p.bpm,reset);soft(main.gain,p.volume,t);
+    finalRack.set(p.pedals,t,p.bpm,reset);settle(main.gain,p.volume,t);
   }
   // Rates that follow the tempo.
   const beats=v=>n(current.bpm,100)/60/v,talkRate=v=>clamp(beats(n(v.talkSync,1)),.02,30),morphRate=v=>clamp(beats(n(v.morphSync,1)),.02,30),lapRate=(v,lap)=>lap.buffer.length/ctx.sampleRate/Math.max(.02,lap.steps*clamp(n(v.pulseStep,.25),.04,4)/beats(1));
@@ -636,7 +639,7 @@ function makePatchEngine(ctx,destination){
       else soft(f,base,t);
     }
     envFilter(v,t);
-    const count=clamp(Math.round(n(v.unison,1)),1,7);
+    const count=clamp(Math.round(n(v.unison,1)),1,thin&&typeof ctx.startRendering!=='function'?3:7);
     const vib=source(),vibDepth=vol(clamp(n(v.vibrato),0,200));
     vib.frequency.value=clamp(n(v.vibratoRate,5),.1,20);vib.connect(vibDepth);
     // The filter swings up and back in time, starting low on every note.
@@ -779,8 +782,8 @@ function makePatchEngine(ctx,destination){
         if(next.filterType!==old.filterType)filter.type=filterKind(next.filterType);
         if(lfo||n(next.wobble))wobble(next,t);
         if(next.fmRatio!==old.fmRatio){fmTarget.ratio=clamp(n(next.fmRatio,2.01),.1,16);soft(fmTarget.param,actualFreq*fmTarget.ratio,t);}
-        soft(subGain.gain,clamp(n(next.subMix),0,1),t);
-        soft(vib.frequency,clamp(n(next.vibratoRate,5),.1,20),t);soft(vibDepth.gain,clamp(n(next.vibrato),0,200),t);
+        settle(subGain.gain,clamp(n(next.subMix),0,1),t);
+        settle(vib.frequency,clamp(n(next.vibratoRate,5),.1,20),t);settle(vibDepth.gain,clamp(n(next.vibrato),0,200),t);
         subTarget.ratio=2**clamp(n(next.subOctave,-1),-2,-1);
         if(next.offset!==old.offset||next.subOctave!==old.subOctave||current.tuning!==patch.tuning)pitch(currentMidi,t,.005);
         if(next.fm!==old.fm||next.fmHold!==old.fmHold)fmEnv(actualFreq,t,false);
@@ -872,10 +875,12 @@ function makePatchEngine(ctx,destination){
     layers.forEach((l,i)=>{
       const previous=patch.layers[i],v=next.layers[i];
       if(previous.mono!==v.mono||previous.enabled!==v.enabled||parts(previous)!==parts(v)){
-        l.mono?.voice.release(t,true);l.mono=null;l.poly.forEach(x=>x.release(t,true));l.poly.clear();
+        // The held note is rebuilt with the new parts. The old one fades under it, so there is no gap and no click.
+        l.mono?.voice.release(t,false,.09);l.mono=null;l.poly.forEach(x=>x.release(t,false,.09));l.poly.clear();
         if(v.enabled!==false){
-          if(v.mono)refreshMono(l,v,t);
-          else for(const {id,m,opts} of held.values())l.poly.set(id,playVoice(l,v,m,opts,t));
+          const joined={...v,attack:.03,pitchEnv:0};
+          if(v.mono)refreshMono(l,joined,t);
+          else for(const {id,m,opts} of held.values())l.poly.set(id,playVoice(l,joined,m,opts,t));
         }
       }else{
         l.mono?.voice.change(v,previous,t);l.poly.forEach(x=>x.change(v,previous,t));
@@ -913,23 +918,34 @@ export function tailDuration(p) {
 
 // A recalled instrument gets its own signal path. Held notes, releases and echoes
 // stay attached to their original instrument until their natural end or a hard mute.
+// Light mode: live notes use at most three oscillators a voice. Anything rendered from notes keeps them all.
+let thin=false;
+export const setThin=v=>{thin=!!v;};
 export function makeEngine(ctx, destination=ctx.destination) {
   const generations=new Set(), owner=new Map(), offline=typeof ctx.startRendering==='function';
   const mixed=ctx.createAnalyser();
   mixed.fftSize=4096;
   mixed.connect(destination);
   function create() {
-    const generation={engine:makePatchEngine(ctx,mixed), patch:defaultPatch(), held:new Set(),
+    const out=gain(ctx);out.connect(mixed);
+    const generation={engine:makePatchEngine(ctx,out), out, patch:defaultPatch(), held:new Set(),
       used:false, timer:0};
     generations.add(generation);
     return generation;
   }
   let active=create(), disposed=false, warmed='';
   function discard(g) {
-    clearTimeout(g.timer);g.engine.dispose();generations.delete(g);
+    clearTimeout(g.timer);g.engine.dispose();disconnect(g.out);generations.delete(g);
+  }
+  // Only the sound you just left rings out in full. Older ones fade in a moment, so quick changes never pile up.
+  const leaving=[];
+  function clearOut(newest) {
+    const k=leaving.indexOf(newest);if(k>=0)leaving.splice(k,1);leaving.push(newest);
+    for(const g of leaving.slice(0,-1)){if(g.held.size)continue;leaving.splice(leaving.indexOf(g),1);if(!generations.has(g))continue;clearTimeout(g.timer);g.out.gain.setTargetAtTime(0,ctx.currentTime,.05);g.timer=setTimeout(()=>discard(g),320);}
   }
   function retire(g,t,hard=false) {
     if(g===active||g.held.size||offline)return;
+    if(!hard)clearOut(g);
     clearTimeout(g.timer);
     const end=t+(hard?.03:tailDuration(g.patch)+(g.fade||0));
     function check() {

@@ -509,7 +509,7 @@ export function setupRecorder(root,api){
   }
   function backingDestination(){
     if(!backingBus){
-      backingBus=ctx.createGain();backingBus.gain.value=guitarLevel();backingBus.connect(ctx.destination);
+      backingBus=ctx.createGain();backingBus.gain.value=guitarLevel();backingBus.connect(api.masterOut?.()||ctx.destination);
     }
     return backingBus;
   }
@@ -518,7 +518,7 @@ export function setupRecorder(root,api){
   function tellGrid(when,offset,loop=0){window.dispatchEvent(new CustomEvent('phase-grid',{detail:{time:when,at:offset,loop,rec:forPass&&!!session?.record,into:offset-song.downbeat,bar:60/song.bpm*song.meter}}));}
   function source(buffer,when,offset,length,gain=1,repeat=false,backing=buffer===inputBuffer){
     if(buffer===inputBuffer&&backing)tellGrid(when,offset,repeat?length:0);
-    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?ctx.destination:backing==='drone'?droneDestination():backing==='stem'?partLevels(when,offset,length,repeat):backing?backingDestination():takeDestination());s.level=v.gain;
+    const s=ctx.createBufferSource(),v=ctx.createGain();s.buffer=buffer;v.gain.value=gain;s.connect(v).connect(backing==='direct'?(api.masterOut?.()||ctx.destination):backing==='drone'?droneDestination():backing==='stem'?partLevels(when,offset,length,repeat):backing?backingDestination():takeDestination());s.level=v.gain;
     if(backing===true&&buffer===inputBuffer&&bassBuffer&&offset<bassBuffer.duration){
       // Accepted bass runs in step with the song, through the Bass slider.
       const mate=source(bassBuffer,when,Math.max(0,offset),Math.min(length,bassBuffer.duration-Math.max(0,offset)),gain,repeat,'stem'),halt=s.stop.bind(s);

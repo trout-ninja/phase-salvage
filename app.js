@@ -78,17 +78,24 @@ function status(message) {
 
 // Listening level for the bass: the live synth and takes playing back both pass through it.
 // Recording, saved takes and exports are taken before this point, so it never changes them.
+// Everything meets here on its way to the speaker. Below 85% it passes untouched. Above that it bends instead of being chopped off.
+let masterIn=null;
+function masterOut(){
+  if(!masterIn){const N=8193,R=4,k=.85,curve=new Float32Array(N);for(let i=0;i<N;i++){const x=(i/(N-1)*2-1)*R,a=Math.abs(x);curve[i]=a<=k?x:Math.sign(x)*(k+(.99-k)*Math.tanh((a-k)/(.99-k)));}
+    masterIn=ctx.createGain();masterIn.gain.value=1/R;const guard=ctx.createWaveShaper();guard.curve=curve;masterIn.connect(guard).connect(ctx.destination);}
+  return masterIn;
+}
 let bassBus=null,bassLevel=Math.max(0,Math.min(1.5,Number(read('phase:bass-volume',1))));
 if(!Number.isFinite(bassLevel))bassLevel=1;
 function bassOut(){
-  if(!bassBus){bassBus=ctx.createGain();bassBus.gain.value=bassLevel;bassBus.connect(ctx.destination);}
+  if(!bassBus){bassBus=ctx.createGain();bassBus.gain.value=bassLevel;bassBus.connect(masterOut());}
   return bassBus;
 }
 // Drones, chords and the beat have their own level, live and in the finished mix.
 let droneBus=null,droneLevel=Math.max(0,Math.min(1.5,Number(read('phase:drone-volume',1))));
 if(!Number.isFinite(droneLevel))droneLevel=1;
 function droneOut(){
-  if(!droneBus){droneBus=ctx.createGain();droneBus.gain.value=droneLevel;droneBus.connect(ctx.destination);}
+  if(!droneBus){droneBus=ctx.createGain();droneBus.gain.value=droneLevel;droneBus.connect(masterOut());}
   return droneBus;
 }
 function setDroneVolume(value){
@@ -153,13 +160,16 @@ function stepHistory(direction){
   window.dispatchEvent(new CustomEvent('phase-history'));
   return true;
 }
+// While a knob is moving, the sound gets one update every 25 ms. The last one always lands.
+let pushTimer=0,pushedAt=0,pushedAs='';
+function sendPatch(){clearTimeout(pushTimer);pushTimer=0;pushedAt=performance.now();if(movingPatch)return;engine?.setPatch(patch);recordEvent({type:'patch',patch:clone(patch)});}
+function pushPatch(){const as=patch.name+patch.layers.map(l=>l.name+l.enabled+l.waveform).join(),wait=25-(performance.now()-pushedAt);if(as!==pushedAs||wait<=0){pushedAs=as;sendPatch();}else if(!pushTimer)pushTimer=setTimeout(sendPatch,wait);}
 function setPatch(next){
   if(!next || !Array.isArray(next.layers) || next.layers.length!==2) return;
   noteHistory(next);
   patch=clone(next);patch.tuning=songTuning;
   // While moves run they add their own values on top a moment later.
-  if(!movingPatch){engine?.setPatch(patch);
-  recordEvent({type:'patch',patch:clone(patch)});}
+  if(!movingPatch)pushPatch();
   clearTimeout(persistTimer);persistTimer=setTimeout(()=>store('phase:current-patch',patch),250);
   updateVoicePicker();
   for(const fn of patchSubs) fn(clone(patch));
@@ -179,7 +189,7 @@ const api = {
   movePatch,soundPatch:()=>clone(movingPatch||patch),
   isMuted:()=>strikes.active('mute'),
   endSinglePass:()=>{extras?.arpCut('pass');releaseNotes();engine?.mute();},
-  audio, captureWarm:()=>captureIsWarm, ctx:()=>ctx, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
+  audio, captureWarm:()=>captureIsWarm, ctx:()=>ctx, masterOut, heldCount:()=>held.size, bassOut, bassVolume:()=>bassLevel, setBassVolume, droneOut, droneVolume:()=>droneLevel, setDroneVolume, getPatch:()=>clone(patch), setPatch,status,showCount,
   key:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   useKey:(root,scale)=>setKey(typeof root==='object'?root:{root,scale}),
   getKey:()=>({...selection}),
@@ -297,7 +307,7 @@ function chordPad(midi){
 function startNote(id,midi){
   if(recorder?.inputLocked?.())return;
   if(strikes.active('mute'))return;
-  takeNextVoice();used('synth',refNow());extras?.keepPlayed();api.adjustments?.stop();
+  if(pushTimer)sendPatch();takeNextVoice();used('synth',refNow());extras?.keepPlayed();api.adjustments?.stop();
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(chordPad(midi)){
     const begin=()=>{chordPads.set(id,midi);light(id,midi);extras.chordDown(id,midi);};

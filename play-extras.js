@@ -6,7 +6,7 @@ import { used, remember } from './tidy.js';
 import { stamp, dated, whenText } from './dates.js';
 import { accentsOf, barQuarters, signatureOf, signatureOptions } from './meter.js';
 import { warmRoom, makeDrone, droneFreq, DRONE_WAVES, ARP_SOUNDS } from './drone-engine.js';
-import { makePedal, makeEngine, makeFactoryPatch, presets, tailDuration, voiceFamilies, voiceFamily, isRetired, onShelf, markedName } from './engine.js';
+import { makePedal, makeEngine, setThin, makeFactoryPatch, presets, tailDuration, voiceFamilies, voiceFamily, isRetired, onShelf, markedName } from './engine.js';
 import { picksOf, setPicks } from './picks.js';
 import { savedVoices, copyName, replaceVoices } from './voice-storage.js';
 import { ARP_THEMES, READY, cleanPattern, newPattern, copyPattern, playStep, patternGrid } from './arp-maker.js';
@@ -346,7 +346,8 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const motionLen = s => typeof s === 'string' && s.startsWith('bar') ? barLen() * (+s.slice(3) || 1) : 60 / bpm() * (+s || 1);
   // Light mode: same notes, fewer oscillators and no drone reverb, for when the phone falls behind.
   let light = read('phase:light', false); const lite = () => light;
-  function setLight(v) { light = !!v; write('phase:light', light); live.forEach((r, i) => { if (r) droneRefresh(i, .1); }); }
+  setThin(light);
+  function setLight(v) { light = !!v; setThin(light); write('phase:light', light); live.forEach((r, i) => { if (r) droneRefresh(i, .1); }); }
   const voiced = d => light ? { ...voiced0(d), space: 0, unison: 1 } : voiced0(d), voiced0 = d => d.osc.sync && d.osc.sync !== '0' ? { ...d, osc: { ...d.osc, rate: 1 / motionLen(d.osc.sync) } } : d;
   function syncMotion(i, t) { const d = drones[i], run = live[i]; if (!run || !d?.osc.sync || d.osc.sync === '0') return; keepBar(t); run.eng.set(voiced(d), ordered(run.notes, run.root), .05); setLayers(run, d, run.root); const s = gridAt >= 0 ? barStart(t) : t; run.eng.align(s < t - .01 ? s + gridBar : Math.max(s, t)); }
 
@@ -1153,7 +1154,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   /* quick adjustments: one menu, one control, and you choose what is in the menu */
   const pc100 = v => Math.round(v * 100) + '%', two = v => +(+v).toFixed(2), DIVS_PICK = DIVS.map(([t, v]) => [v, t]);
   const QUICK = {
-    intensity: ['Intensity', { lo: 0, hi: 1 }], level: ['Volume', { lo: 0, hi: 1 }], cutoff: ['Brightness', { lo: 0, hi: 1, step: .001, get: d => Math.log(d.cutoff / 80) / Math.log(100), set: (d, v) => { d.cutoff = Math.round(80 * 100 ** v); }, fmt: v => Math.round(80 * 100 ** v) + ' Hz' }], q: ['Resonance', { lo: .5, hi: 14, step: .1, fmt: two }], sub: ['Sub', { lo: 0, hi: 1 }], grit: ['Grit', { lo: 0, hi: 1 }], air: ['Air', { lo: 0, hi: 1 }],
+    intensity: ['Intensity', { lo: 0, hi: 1 }], level: ['Volume', { lo: 0, hi: 1, get: d => d.level ** (1 / .6), set: (d, v) => { d.level = v ** .6; } }], cutoff: ['Brightness', { lo: 0, hi: 1, step: .001, get: d => Math.log(d.cutoff / 80) / Math.log(100), set: (d, v) => { d.cutoff = Math.round(80 * 100 ** v); }, fmt: v => Math.round(80 * 100 ** v) + ' Hz' }], q: ['Resonance', { lo: .5, hi: 14, step: .1, fmt: two }], sub: ['Sub', { lo: 0, hi: 1, get: d => Math.sqrt(d.sub), set: (d, v) => { d.sub = v * v; } }], grit: ['Grit', { lo: 0, hi: 1 }], air: ['Air', { lo: 0, hi: 1 }],
     wave: ['Wave', { options: Object.entries(DRONE_WAVES).map(([k, [n]]) => [k, n]) }], voicing: ['Voicing', { options: Object.entries(DRONE_VOICINGS).map(([k, [n]]) => [k, n]) }], unison: ['Thickness', { options: [[1, '1'], [2, '2'], [3, '3']], num: 1 }], width: ['Width', { lo: 0, hi: 1 }], beat: ['Beating', { lo: 0, hi: 4, fmt: v => two(v) + ' Hz' }], wander: ['Wander', { lo: 0, hi: 1 }],
     osc: ['Oscillation', { options: [['none', 'Still'], ['filter', 'Filter sweep'], ['vibrato', 'Vibrato'], ['tremolo', 'Tremolo'], ['pan', 'Pan left-right']], get: d => d.osc.type, set: (d, v) => { d.osc.type = v; if (v !== 'none' && !d.osc.depth) d.osc.depth = .5; } }], oscDepth: ['Oscillation depth', { lo: 0, hi: 1, get: d => d.osc.depth, set: (d, v) => { d.osc.depth = v; } }],
     pulse: ['Pulse', { options: [['0', 'Off'], ...DIVS_PICK], get: d => d.pulse.on ? d.pulse.div : '0', set: (d, v) => { d.pulse.on = v !== '0'; if (d.pulse.on) d.pulse.div = +v; } }], gate: ['Pulse length', { lo: .05, hi: 1, get: d => d.pulse.gate, set: (d, v) => { d.pulse.gate = v; } }], arp: ['Arp', { options: [['0', 'Off'], ...DIVS_PICK], get: d => d.arp.on ? d.arp.div : '0', set: (d, v) => { d.arp.on = v !== '0'; if (d.arp.on) d.arp.div = +v; } }],
