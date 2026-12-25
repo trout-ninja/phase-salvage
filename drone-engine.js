@@ -45,9 +45,12 @@ function room(ctx, seconds) {
 function makeRoom(ctx, dest) {
   const G = v => { const g = ctx.createGain(); g.gain.value = v; return g; }, F = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
   const low = F('highpass', 140, .5), verb = ctx.createConvolver(), echo = ctx.createDelay(4), back = G(.48), tone = F('lowpass', 2600, .4), wet = G(0), nodes = [low, verb, echo, back, tone, wet], heading = new Map(); let timer = 0;
-  verb.normalize = false; low.connect(verb).connect(dest); echo.connect(tone).connect(back).connect(echo); tone.connect(dest); tone.connect(wet).connect(low);
+  verb.normalize = false; low.connect(verb); echo.connect(tone).connect(back).connect(echo); tone.connect(wet).connect(low);
+  // A reverb or an echo that is turned all the way down comes off the line, so it costs nothing.
+  const plug = (node, tail) => { let on = false, off = 0; return want => { clearTimeout(off); if (want === on) return; if (want) { node.connect(dest); on = true; } else off = setTimeout(() => { on = false; if (!x.dead) node.disconnect(dest); }, tail() * 1000); }; };
   const x = { low, verb, echo, wet, users: 0, size: 0, dead: false, to(p, v, tc = .04) { if (heading.get(p) === v) return; heading.set(p, v); p.setTargetAtTime(v, ctx.currentTime, tc); },
-    join() { clearTimeout(timer); x.users++; }, leave(wait = 0) { if (--x.users > 0 || x.dead) return; const end = () => { if (x.users > 0) return; x.dead = true; for (const n of nodes) n.disconnect(); }; if (wait > 0) timer = setTimeout(end, wait * 1000); else end(); } };
+    verbOn: null, echoOn: null, join() { clearTimeout(timer); x.users++; }, leave(wait = 0) { if (--x.users > 0 || x.dead) return; const end = () => { if (x.users > 0) return; x.dead = true; for (const n of nodes) n.disconnect(); }; if (wait > 0) timer = setTimeout(end, wait * 1000); else end(); } };
+  x.verbOn = plug(verb, () => (x.size || 3) + .5); x.echoOn = plug(tone, () => 6);
   return x;
 }
 export function makeDrone(ctx, dest, setWave, tempo, share = null) {
@@ -115,7 +118,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
     const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);
     to(level.gain, d.level * d.level * 1.15 * (1 - .12 * x)); to(body.gain, d.arp?.on && d.arp.only ? 0 : 1, .08); to(plucks.gain, d.arp?.level ?? .6);
     const size = Math.round(d.size * 2) / 2; room0 = size; if (size !== fx.size) { fx.size = size; fx.verb.buffer = room(ctx, size); }
-    const wetness = d.space * (1 + .3 * x) * .75; to(verbSend.gain, wetness); fx.to(fx.wet.gain, wetness); to(echoSend.gain, d.echo * .8); fx.to(fx.echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
+    const wetness = d.space * (1 + .3 * x) * .75; to(verbSend.gain, wetness); fx.to(fx.wet.gain, wetness); fx.verbOn(wetness > 0); fx.echoOn(d.echo > 0); to(echoSend.gain, d.echo * .8); fx.to(fx.echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
   }
   const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };
   function on(swell = spec.swell) { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, swell / 3.2)); }
