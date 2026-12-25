@@ -27,6 +27,15 @@ export function playStep(p, notes, i) {
 
 // Whole arps to start from: a voice, a pattern, a feel and a shape.
 export const ARP_THEMES = {
+  // v0.27
+  'Chainsaw gallop': { about: 'Teeth, galloping. One key is enough.', voice: 'f:Chainsaw', div: 0.25, pattern: 'r:gallop', oct: 1, gate: 0.5, chord: 'power' },
+  'Monk procession': { about: 'Low voices walking through the chord.', voice: 'f:Low Monks', div: 1, pattern: 'updown', oct: 1, gate: 0.95, chord: 'triad', fade: 2.5, shape: { verb: .35 } },
+  'Sitar rain': { about: 'Quick random sitar strings.', voice: 'f:Real Sitar', div: 0.16666666666666666, pattern: 'random', oct: 2, gate: 0.8, chord: 'sus4', shape: { verb: .25, echo: .2 } },
+  'Glass stairs': { about: 'Up and up, two octaves of ice.', voice: 'f:Ice Field', div: 0.25, pattern: 'up', oct: 2, gate: 0.6, chord: 'ninth', fade: 2.5, shape: { echo: .35 } },
+  'Growl and answer': { about: 'A talking growl with holes in it.', voice: 'f:Talking Growl', div: 0.25, pattern: 'r:holes', oct: 1, gate: 0.7, chord: 'seventh' },
+  'Banjo roll': { about: 'Three over four, picked fast.', voice: 'f:Banjo', div: 0.25, pattern: 'r:roll', oct: 1, gate: 0.8, chord: 'triad' },
+  'Choir stabs': { about: 'Whole chords, then a run.', voice: 'f:Stutter Choir', div: 0.25, pattern: 'r:stabs', oct: 1, gate: 0.6, chord: 'triad', shape: { verb: .3 } },
+  'Rubber crawl': { about: 'Slow, low and up to something.', voice: 'f:Rubber Bass', div: 0.25, pattern: 'r:crawl', oct: 1, gate: 0.75, chord: 'seventh' },
   'Glass rain': { about: 'Bells that climb and fall in an echo.', voice: 'f:Glass Bell', pattern: 'updown', div: .25, oct: 2, gate: .5, chord: 'seventh', fade: 3, shape: { echo: .4, verb: .35 } },
   'Acid crawl': { about: 'A squelchy little line that never sits still.', voice: 'f:Acid Slide', pattern: 'r:holes', div: .25, oct: 1, gate: .45, chord: 'triad', fade: .6, shape: { res: .25, echo: .15 } },
   'Moroder motor': { about: 'Straight octave eighths. Pure drive.', voice: 'f:Moroder · Offbeat Echo', pattern: 'r:bounce', div: .25, oct: 1, gate: .4, chord: 'power', fade: .5 },

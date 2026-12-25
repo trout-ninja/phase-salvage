@@ -60,6 +60,7 @@ function cloud(kind, midi, sr) {
   for (let g = 0; g < o.many; g++) { const from = Math.floor((g + rnd()) / o.many * n), len = Math.round(sr * (o.short + rnd() * (o.long - o.short))), h = o.tones[Math.floor(rnd() * o.tones.length)], f = hz * h * 2 ** ((rnd() - .5) * 14 / 1200), pan = rnd(), a = (.4 + .6 * rnd()) / h ** .55, w = TAU * f / sr; if (f > sr * .4) continue; for (let i = 0; i < len; i++) { const e = kind === 'sparks' ? Math.min(1, i / 60) * (1 - i / len) ** 2 : .5 - .5 * Math.cos(TAU * i / len), v = a * e * (Math.sin(w * i) + .28 * Math.sin(w * o.edge * i)), k = (from + i) % n; L[k] += v * Math.cos(pan * Math.PI / 2); R[k] += v * Math.sin(pan * Math.PI / 2); } }
   return { data: [L, R], hz, loop: true };
 }
+export const isString = k => !!STRINGS[k];
 export const isTexture = k => !!(STRINGS[k] || SPREAD[k] || CLOUDS[k]);
 const store = new Map(), LIMIT = 30;
 const zoneOf = (kind, midi) => { const gap = STRINGS[kind] ? 2 : 8, m = Math.min(100, Math.max(16, midi)); return Math.round(m / gap) * gap; };
