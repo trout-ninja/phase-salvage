@@ -9,7 +9,7 @@ function read(text) {
   for (const x of m) { const r = [...x.replace(/[^1-5]/g, '')].map(c => +c - 1); s.push(step(r, { o: x.includes('^') ? 1 : x.includes('v') ? -1 : 0, a: +x.includes('!'), t: +x.includes('-') })); } return s;
 }
 export const READY = [
-  ['alberti', 'Broken chord', '1!323 1!323'], ['gallop', 'Gallop', '1!.11 3!.11 1!.11 4!.33'], ['bounce', 'Octave bounce', '1!1^11^ 3!3^33^'], ['tresillo', 'Tresillo', '1!..3 ..4. 1!..3 ..4.'],
+  ['clockwork', 'Clockwork', '1!3 1^3 2!3 1^3'],   ['alberti', 'Broken chord', '1!323 1!323'], ['gallop', 'Gallop', '1!.11 3!.11 1!.11 4!.33'], ['bounce', 'Octave bounce', '1!1^11^ 3!3^33^'], ['tresillo', 'Tresillo', '1!..3 ..4. 1!..3 ..4.'],
   ['stabs', 'Stab and run', '(123)!-. 1234 (123)!. 4321 ....'], ['holes', 'Holes in it', '1!.34 .3.1 4!.31 ..34'], ['climb', 'Climb and drop', '1!234 1^2^3^4^! 4321 1v...'], ['five', 'Five against', '1!3241'],
   ['falls', 'Falls', '5!.43 2.1. 4!.32 1...'], ['strut', 'Off-beat strut', '.1!.1 ..3. .1!.4 .3.1^'], ['crawl', 'Crawl', '1!-... ..1. ...3 1v!...'], ['roll', 'Three over four', '1!35 2!43'], ['skank', 'Skank', '.(123)!.(123)'], ['heart', 'Heartbeat', '1!.1. .... ....'], ['toy', 'Tumble', '1!43 2!54 3!5 1^4']
 ].map(([id, name, t]) => { const s = read(t).slice(0, MAX_STEPS); return { id: 'r:' + id, name, n: s.length, s }; });

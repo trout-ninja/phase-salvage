@@ -1,5 +1,4 @@
 import { picksOf } from './picks.js';
-import { lately } from './tidy.js';
 import { dated } from './dates.js';
 import { presets, voiceFamilies, onShelf, markedName } from './engine.js';
 
@@ -20,11 +19,11 @@ export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', saved
       const option = new Option(dated(voice), savedPrefix + index);
       option.dataset.savedName = voice.name; group.append(option);
     });
-    options.unshift(group);
+    options.push(group);
   }
-  // Your picks lead, in your order. After them, what you played last.
+  // Your picks lead, in your order. Ready-made sounds follow, then your own.
   const row = refs => refs.map(ref => { const name = ref.slice(2), i = ref[0] === 's' ? saved.findIndex(v => v.name === name) : presets.findIndex(v => v.name === name); if (i < 0) return null; const o = new Option(name, (ref[0] === 's' ? savedPrefix : factoryPrefix) + i); if (ref[0] === 's') o.dataset.savedName = name; return o; }).filter(Boolean);
-  const picks = row(picksOf('synth')), recent = row(lately('synth').filter(r => !picksOf('synth').includes(r))); if (recent.length) { const group = document.createElement('optgroup'); group.label = '🕘 Played lately'; group.append(...recent); options.unshift(group); }
+  const picks = row(picksOf('synth'));
   if (picks.length) { const group = document.createElement('optgroup'); group.label = '⭐ Favorites'; group.append(...picks); options.unshift(group); }
   return options;
 }

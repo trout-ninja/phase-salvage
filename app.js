@@ -1,4 +1,5 @@
-import { setupTidy, used, lately } from './tidy.js';
+import { setupLoad } from './load.js';
+import { setupTidy, used } from './tidy.js';
 import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
@@ -223,10 +224,10 @@ api.adjustments = editPreviews(api, () => {
   return !held.size && !tape?.recording && !tape?.auditioning && !api.isMuted?.();
 });
 function updateVoicePicker(){
-  const picker=$('#voice'), saved=savedVoices();
-  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth'),lately('synth')]);
+  const picker=$('#voice'), saved=savedVoices();picker.querySelector('[data-now]')?.remove();
+  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth')]);
   if(picker.dataset.signature!==signature){
-    picker.replaceChildren(new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'),...voiceOptions('f',saved));picker.dataset.signature=signature;
+    picker.replaceChildren(...voiceOptions('f',saved),new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'));picker.dataset.signature=signature;
   }
   const userIndex=saved.findIndex(v=>v.name===patch.name);
   const factoryIndex=isRetired(patch.name)?-1:presets.findIndex(v=>v.name===patch.name);
@@ -243,6 +244,8 @@ function updateVoicePicker(){
     if(!temp){temp=new Option('','current');picker.add(temp);}
     temp.textContent=patch.name||'Custom voice';picker.value='current';
   }
+  // The sound you have on also sits first, so the menu opens at the top with your favorites in view.
+  const on=picker.selectedOptions[0];if(on&&picker.selectedIndex>0){const top=new Option(on.textContent,on.value);top.dataset.now='1';if(on.dataset.savedName)top.dataset.savedName=on.dataset.savedName;picker.prepend(top);picker.selectedIndex=0;}
 }
 // A note you are holding finishes in its own sound. The next one uses the new sound.
 let nextVoice=null;
@@ -463,7 +466,7 @@ function show(name){
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-Object.assign(api,{refNow,takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),comboMenu:()=>extras.comboMenu(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
+Object.assign(api,{refNow,takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
 setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
@@ -551,7 +554,7 @@ extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.la
 api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
-const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;
+const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;api.loadChip=load.chip;
 {const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
  const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
  const show2=()=>{const t=recorder.trackInfo(),on=t.playing||t.auditioning||t.recording||recorder.mixing?.();b('stop').disabled=!on;b('play').disabled=t.recording;b('play').classList.toggle('on',t.playing&&!t.songPlaying&&!t.recording);b('all').classList.toggle('on',!!t.songPlaying);b('all').disabled=t.recording;b('rec').classList.toggle('on',!!t.recording);b('rec').textContent=t.recording?'■ Rec':'● Rec';out.textContent=t.playhead!=null?time(Math.max(0,t.playhead))+' / '+time(t.duration):time(t.a)+'–'+time(t.b);};

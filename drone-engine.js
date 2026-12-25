@@ -41,7 +41,16 @@ function room(ctx, seconds) {
   if (rooms.size > 5) rooms.delete(rooms.keys().next().value); rooms.set(key, buf); return buf;
 }
 
-export function makeDrone(ctx, dest, setWave, tempo) {
+// The reverb and echo of one drone. When its note hands over, the next note moves into the same room, so rooms never pile up.
+function makeRoom(ctx, dest) {
+  const G = v => { const g = ctx.createGain(); g.gain.value = v; return g; }, F = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+  const low = F('highpass', 140, .5), verb = ctx.createConvolver(), echo = ctx.createDelay(4), back = G(.48), tone = F('lowpass', 2600, .4), wet = G(0), nodes = [low, verb, echo, back, tone, wet], heading = new Map(); let timer = 0;
+  verb.normalize = false; low.connect(verb).connect(dest); echo.connect(tone).connect(back).connect(echo); tone.connect(dest); tone.connect(wet).connect(low);
+  const x = { low, verb, echo, wet, users: 0, size: 0, dead: false, to(p, v, tc = .04) { if (heading.get(p) === v) return; heading.set(p, v); p.setTargetAtTime(v, ctx.currentTime, tc); },
+    join() { clearTimeout(timer); x.users++; }, leave(wait = 0) { if (--x.users > 0 || x.dead) return; const end = () => { if (x.users > 0) return; x.dead = true; for (const n of nodes) n.disconnect(); }; if (wait > 0) timer = setTimeout(end, wait * 1000); else end(); } };
+  return x;
+}
+export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   const G = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
   const F = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
   const O = (type, f) => { const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; return o; };
@@ -57,9 +66,8 @@ export function makeDrone(ctx, dest, setWave, tempo) {
   const air = ctx.createBufferSource(); air.buffer = noiseBuffer(ctx); air.loop = true;
   const airF = keep(F('bandpass', 1500, .6)), airG = keep(G(0)); air.connect(airF).connect(airG).connect(body); sources.push(air);
   // Echo and reverb of its own.
-  const verbSend = keep(G(0)), verb = keep(ctx.createConvolver()), echoSend = keep(G(0)), echo = keep(ctx.createDelay(4)), back = keep(G(.48)), tone = keep(F('lowpass', 2600, .4)), low = keep(F('highpass', 140, .5));
-  verb.normalize = false; level.connect(verbSend).connect(low).connect(verb).connect(dest);
-  level.connect(echoSend).connect(echo).connect(tone).connect(back).connect(echo); tone.connect(dest); tone.connect(verbSend);
+  const verbSend = keep(G(0)), echoSend = keep(G(0)), fx = share && !share.dead ? share : makeRoom(ctx, dest); fx.join();
+  level.connect(verbSend).connect(fx.low); level.connect(echoSend).connect(fx.echo);
   // Movement: one chosen oscillation, plus two slow drifts that never line up.
   let lfo = O('sine', .1); const w1 = O('sine', .071), w2 = O('sine', .113); sources.push(lfo, w1, w2);
   const lCut = keep(G(0)), lPitch = keep(G(0)), lAmp = keep(G(0)), lPan = keep(G(0)), wCut = keep(G(0)), wA = keep(G(0)), wB = keep(G(0));
@@ -106,8 +114,8 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     to(lCut.gain, o.type === 'filter' ? depth * 2400 : 0); to(lPitch.gain, o.type === 'vibrato' ? depth * 60 : 0); to(lAmp.gain, o.type === 'tremolo' ? depth / 2 : 0); to(trem.gain, o.type === 'tremolo' ? 1 - depth / 2 : 1); to(lPan.gain, o.type === 'pan' ? depth : 0);
     const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);
     to(level.gain, d.level * d.level * 1.15 * (1 - .12 * x)); to(body.gain, d.arp?.on && d.arp.only ? 0 : 1, .08); to(plucks.gain, d.arp?.level ?? .6);
-    const size = Math.round(d.size * 2) / 2; if (size !== room0) { room0 = size; verb.buffer = room(ctx, size); }
-    to(verbSend.gain, d.space * (1 + .3 * x) * .75); to(echoSend.gain, d.echo * .8); to(echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
+    const size = Math.round(d.size * 2) / 2; room0 = size; if (size !== fx.size) { fx.size = size; fx.verb.buffer = room(ctx, size); }
+    const wetness = d.space * (1 + .3 * x) * .75; to(verbSend.gain, wetness); fx.to(fx.wet.gain, wetness); to(echoSend.gain, d.echo * .8); fx.to(fx.echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
   }
   const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };
   function on(swell = spec.swell) { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, swell / 3.2)); }
@@ -143,11 +151,12 @@ export function makeDrone(ctx, dest, setWave, tempo) {
     next.start(Math.max(t, at())); try { old.stop(Math.max(t, at())); } catch { /* stopped */ } old.onended = () => old.disconnect(); sources[sources.indexOf(old)] = next; lfo = next;
   }
   function dip(amount) { if (!(amount > 0)) return; const t = at(), g = duck.gain; hold(g, t); g.setTargetAtTime(1 - .92 * amount, t, .008); g.setTargetAtTime(1, t + .09, .16); }
-  function dispose() { if (dead) return; dead = true; for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
+  // linger: how long the room rings on after the drone itself is gone.
+  function dispose(linger = 0) { if (dead) return; dead = true; fx.leave(linger); for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
   // voiceIn: where an arpeggio that plays a synth voice joins, so it shares this drone's arp volume, duck, echo and reverb.
   // tap: this drone by itself, before echo and reverb, for the spectrum.
-  return { voiceIn: sweep, layersIn, tap: level, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
+  return { fx, voiceIn: sweep, layersIn, tap: level, set, on, off, ring, speaking, open, pulse, steady, pluck, dip, align, dispose, tail: () => (spec?.release || 1) * 1.6 + (spec?.space ? room0 * .8 : 0) + (spec?.echo ? 3 : 0) + .4 };
 }
 
 // Reverbs take a moment to make the first time. This makes one early.
