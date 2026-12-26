@@ -28,8 +28,8 @@ export function setupPadRange({read,store,noteName,onRemap,status}) {
   function refresh(){
     const options=available(), matches=options.filter(b=>same(b,range));
     const choice=(matches.find(b=>b.id===preferred)||matches[0])?.id;
-    const all=options.map(b=>[b.name,b.id]);
-    if(!choice)all.push(['Custom','custom']);
+    const all=options.map(b=>[b.name+' · '+extent(b.base,b.rows),b.id]);
+    if(!choice)all.push([extent(range.base,range.rows),'custom']);
     all.push(['Edit ranges…','edit']);
     selectOptions(picker,all);picker.value=choice||'custom';
     rowsField.value=String(range.rows);
@@ -85,7 +85,7 @@ export function setupPadRange({read,store,noteName,onRemap,status}) {
       const label=extent(base,range.rows);
       $('oct-range').textContent=label;
       picker.title=range.rows+' octave '+(range.rows===1?'row':'rows')+' · '+label;
-      $('range-readout').textContent=label;
+      $('range-readout').textContent=label;dispatchEvent(new CustomEvent('phase-range',{detail:label}));
     },
     snapshot,
     restore(settings){

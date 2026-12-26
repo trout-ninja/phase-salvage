@@ -5,6 +5,7 @@ import { setupSession } from './session.js';
 import { setupBuild } from './build.js';
 import { setupGentle } from './gentle.js';
 import { setupMix } from './mix.js';
+import { setupLive } from './live.js';
 import { setupLoad } from './load.js';
 import { setupTidy, used } from './tidy.js';
 import {signatureOptions} from './meter.js';
@@ -108,7 +109,7 @@ function lowStage(){
   }
   return lowIn;
 }
-function setSpeaker(on){onSpeaker=!!on;store('phase:speaker',onSpeaker);lowSet?.();}
+function setSpeaker(on){onSpeaker=!!on;store('phase:speaker',onSpeaker);api.drawLive?.();lowSet?.();}
 let bassBus=null,bassLevel=Math.max(0,Math.min(1.5,Number(read('phase:bass-volume',1))));
 if(!Number.isFinite(bassLevel))bassLevel=1;
 function bassOut(){
@@ -134,7 +135,7 @@ function setBassVolume(value){
   store('phase:bass-volume',bassLevel);
   window.dispatchEvent(new CustomEvent('phase-bass-volume',{detail:bassLevel}));
 }
-async function audio(){
+async function audio(soft=false){
   if(!ctx){
     const Context = window.AudioContext || window.webkitAudioContext;
     if(!Context) throw Error('Web Audio is unavailable. Open this page in Safari or Chrome.');
@@ -145,7 +146,8 @@ async function audio(){
   // Request resumption inside the initiating gesture on iOS.
   const ready=ctx.state!=='running'?ctx.resume():null;
   if(!engine) {engine=makeEngine(ctx,bassOut());engine.setPatch(patch);}
-  if(ready){
+  if(ready&&soft)ready.catch(()=>{});
+  if(ready&&!soft){
     // A phone can hold the sound back (a call, Siri, another app). Never wait on it forever.
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
     await Promise.race([ready.catch(()=>{}),wait(1200)]);
@@ -342,7 +344,7 @@ function startNote(id,midi){
     if(engine&&ctx.state==='running')begin();else audio().then(begin).catch(err=>status(err.message));
     if(!extras.chordWithBass())return;
   }
-  if(extras?.arpActive()&&document.body.dataset.view!=='synth'){
+  if(extras?.arpActive()&&!['synth','live'].includes(document.body.dataset.view)){
     if(arpPads.has(id)){arpPads.delete(id);clearPad(id);}
     arpPads.add(id);light(id,midi);
     const begin=()=>{if(arpPads.has(id))extras.arpDown(id,midi);};
@@ -496,7 +498,7 @@ for(const [target,type] of [[document,'visibilitychange'],[window,'pagehide']])t
 window.addEventListener('blur',releaseInputs);
 
 function show(name){
-  if(!['play','song','synth','arp','drones','lab','takes','learn','manual'].includes(name))return;
+  if(!['play','live','song','synth','arp','drones','lab','takes','learn','manual'].includes(name))return;
   releaseInputs();if(currentView==='lab')lab?.stopAudition?.();
   currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
   document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
@@ -586,12 +588,12 @@ api.swapHeld=change=>{const down=[...new Set([...held.keys(),...arpPads])].map(i
 api.cleanSlate=(name,from)=>{
   const kept=extras.isBlank()&&!library.edited()&&patch.name==='Round Bass'?null:from?library.snapshot():library.stash('Before '+String(name||'new song').replace(/\.[^.]+$/,'').slice(0,40));
   if(kept===false){status('This phone has no room to save your sounds, so nothing was reset.');return false;}
-  releaseNotes();api.setJam(null);extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);
+  releaseNotes();api.setJam(null);extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);api.askVoices?.();
   extras.nudge(kept?from?'Clean slate. “'+from+'” keeps the sounds you had.':'Clean slate. What you had is saved as “'+kept.name+'”.':'Clean slate, ready for this song.',kept?[['↶ Bring it back',()=>library.wear(kept)]]:[]);return true;
 };
 // 🧹 An empty bench, with one tap to get everything back.
 api.clearBench=()=>{
-  const had=library.snapshot(),name=read('phase:setup-name',''),left=extras.leftNow(),voices=leftVoices;releaseNotes();api.setJam(null);extras.blank();extras.setLeft({});leftVoices={};store('phase:left-synth',{});setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);store('phase:setup-name','');
+  const had=library.snapshot(),name=read('phase:setup-name',''),left=extras.leftNow(),voices=leftVoices;releaseNotes();api.setJam(null);extras.blank();extras.setLeft({});leftVoices={};store('phase:left-synth',{});setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);store('phase:setup-name','');api.askVoices?.();
   extras.nudge('The bench is clear.',[['↶ Bring it all back',()=>{library.wear(had);extras.setLeft(left);leftVoices=voices;store('phase:left-synth',voices);store('phase:setup-name',name);}]],20000);
 };
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
@@ -601,7 +603,8 @@ const takePlayback=setupTakePlayback(recorder,status);
 const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.audition=aud.open;api.auditionMark=aud.mark;api.loadChip=load.chip;
 {const session=setupSession({api,extras,clear:api.clearBench,blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>{extras.blank();library.wear(clone(s));store('phase:setup-name',s.name);status('“'+s.name+'” is on.');}});
   const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);
-  const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();api.startFresh=()=>{api.clearBench();build.go('song');};}
+  const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();
+  const stage=setupLive({host:$('#live'),api,kit:extras.stage,scales,noteName,read,store});api.drawLive=stage.draw;api.liveLights=stage.lights;api.startFresh=()=>{api.clearBench();build.go('song');};}
 {const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
  const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
  const show2=()=>{const t=recorder.trackInfo(),on=t.playing||t.auditioning||t.recording||recorder.mixing?.();b('stop').disabled=!on;b('play').disabled=t.recording;b('play').classList.toggle('on',t.playing&&!t.songPlaying&&!t.recording);b('all').classList.toggle('on',!!t.songPlaying);b('all').disabled=t.recording;b('rec').classList.toggle('on',!!t.recording);b('rec').textContent=t.recording?'■ Rec':'● Rec';out.textContent=t.playhead!=null?time(Math.max(0,t.playhead))+' / '+time(t.duration):time(t.a)+'–'+time(t.b);};
@@ -643,13 +646,16 @@ songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0
 const bassRail=document.createElement('label');bassRail.className='song-rail bass-rail';
 bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0" max="150" step="1" aria-label="Bass listening volume"><output></output>';
 const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
+api.onSpeaker=()=>onSpeaker;
+// On the Home Screen iOS makes the page shorter than the screen but still asks for room under it. That room is already there.
+{const fitScreen=()=>document.documentElement.classList.toggle('short-view',!!navigator.standalone&&innerHeight>innerWidth&&screen.height-innerHeight>20);fitScreen();addEventListener('resize',fitScreen);}
 setupGentle();const outBtn=document.createElement('button');outBtn.type='button';outBtn.id='speaker';const reflectOut=()=>{outBtn.textContent=onSpeaker?'📱':'🎧';outBtn.setAttribute('aria-label',onSpeaker?'Bass is shaped for the phone speaker. Tap for headphones':'Full bass for headphones. Tap for the phone speaker');};
 outBtn.onclick=()=>{setSpeaker(!onSpeaker);reflectOut();status(onSpeaker?'📱 Phone speaker: lows it can’t play are turned into overtones you can hear.':'🎧 Full bass, for headphones or a big speaker.');};reflectOut();levels.append(outBtn);
 const droneRail=document.createElement('label');droneRail.className='song-rail drone-rail';
 droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="150" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
 const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
 droneRail.querySelector('input').oninput=e=>setDroneVolume(+e.target.value/100);window.addEventListener('phase-drone-volume',reflectDroneVolume);reflectDroneVolume();
-const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);const mix=setupMix({api,extras,recorder,range:padRange.oct});levels.prepend(mix.button);{const go=document.createElement('button');go.type='button';go.id='to-build';go.textContent='🎛 Build ›';go.onclick=()=>api.openBuild();levels.append(go);}api.drawMix=mix.draw;api.padOct=padRange.oct;document.body.classList.toggle('lab-all',read('phase:lab-all',false)===true);
+const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);const mix=setupMix({api,extras,recorder,range:padRange.oct});levels.prepend(mix.button);{const go=document.createElement('button');go.type='button';go.id='to-build';go.textContent='🎛 Build ›';go.onclick=()=>api.openBuild();levels.append(go);}api.drawMix=mix.draw;api.mixOpen=()=>mix.toggle();api.patchOf=ref=>extras.patchOf(ref);api.padOct=padRange.oct;document.body.classList.toggle('lab-all',read('phase:lab-all',false)===true);
 const bassSlider=bassRail.querySelector('input'),bassReadout=bassRail.querySelector('output');
 function reflectBassVolume(){const v=Math.round(bassLevel*100);if(+bassSlider.value!==v)bassSlider.value=v;bassReadout.textContent=v+'%';}
 bassSlider.oninput=()=>setBassVolume(+bassSlider.value/100);
@@ -678,7 +684,7 @@ const playLoop=setupPlayLoop({trigger:$('#track-open'),host:$('#play'),recorder,
 setupLearn($('#learn-content'),api);
 try{setupSalvage();}catch(error){console.warn('Glass effects are off:',error);}
 // Reopen on the screen you left.
-const lastView=read('phase:view','play');show(['play','song','synth','arp','drones','lab','takes','learn'].includes(lastView)?lastView:'play');
+const lastView=read('phase:view','play');show(['play','live','song','synth','arp','drones','lab','takes','learn'].includes(lastView)?lastView:'play');
 function transportDisplay(){
   const t=recorder?.trackInfo?.();if(currentView!=='play'||!t)return;
   takePlayback.refresh();

@@ -185,10 +185,12 @@ export function setupLab(root, api) {
       button(audition==='Pulse'?'Stop pulse':'Pulse',()=>engage('Pulse'),audition==='Pulse'),
       node('span','vl-caption',noteName(69+12*Math.log2(store.hz/440))+' · '+store.hz+' Hz'));
   }
+  function addB(){const p=copy(api.getPatch()),a=p.layers[0];p.layers[1]={...copy(a),pedals:[],subMix:0,noise:0,level:(a.level??.75)*.6,enabled:true,solo:false,offset:(a.offset||0)+12};store.layer=1;apply(p);if(!api.hear?.playing())preview();announce('Voice B is on: a copy of A, an octave up. Swap it for anything you like.');}
   function voicePage() {
+    if(store.layer&&api.getPatch().layers[1].enabled===false)store.layer=0;
     const page=node('div','vl-page'), heading=node('div','vl-row');
     const layer=api.getPatch().layers[store.layer];
-    const AB=store.layer?'B':'A';heading.append(node('span','vl-caption','You are changing'),...[0,1].map(i=>button('Voice '+(i?'B':'A'),()=>{store.layer=i;render();},store.layer===i)));heading.classList.add('vl-which');
+    const AB=store.layer?'B':'A';heading.append(node('span','vl-caption','You are changing'),...[0,1].map(i=>button('Voice '+(i?'B':'A'),()=>{if(i&&api.getPatch().layers[1].enabled===false){addB();return;}store.layer=i;render();},store.layer===i)));heading.classList.add('vl-which');
     const layers=savedVoices('layer');
     const source=select('Swap voice '+AB+' for',[['','Choose one']],'',id=>{
       if(id==='')return;
@@ -211,12 +213,12 @@ export function setupLab(root, api) {
         }});
     });
     // The two voices and the whole, side by side.
-    const mixer=node('section','vl-mixer'),fader=(name,value,max,set,label)=>{const l=node('label','vl-fader'),r=node('input'),o=node('output'),say=v=>Math.round(v/(max>1?.85:1)*100)+'%';r.type='range';r.min=0;r.max=max;r.step=.005;r.value=value;o.textContent=say(value);r.setAttribute('aria-label',label);r.oninput=()=>{set(+r.value);o.textContent=say(+r.value);};onRangeCommit(r,()=>{if(!api.hear?.playing())preview('level');});l.append(node('b','',name),r,o);return l;};
+    const mixer=node('section','vl-mixer'),fader=(name,value,max,set,label,words)=>{const l=node('label','vl-fader'),r=node('input'),o=node('output'),say=words||(v=>Math.round(v*100)+'%');r.type='range';r.min=0;r.max=max;r.step=.005;r.value=value;o.textContent=say(value);r.setAttribute('aria-label',label);r.oninput=()=>{set(+r.value);o.textContent=say(+r.value);};onRangeCommit(r,()=>{if(!api.hear?.playing())preview('level');});l.append(node('b','',name),r,o);return l;};
     const both=api.getPatch().layers;
-    mixer.append(node('h3','','Volume'),fader('This sound',Math.min(1.3,api.getPatch().volume??.85),1.3,v=>{const p=copy(api.getPatch());p.volume=v;apply(p,false);},'Overall level'),fader('Voice A · '+both[0].name,Math.min(1,both[0].level??.75),1,v=>{const p=copy(api.getPatch());p.layers[0].level=v;apply(p,false);},'Voice A level'));
-    if(both[1].enabled!==false)mixer.append(fader('Voice B · '+both[1].name,Math.min(1,both[1].level??.75),1,v=>{const p=copy(api.getPatch());p.layers[1].level=v;apply(p,false);},'Voice B level'));
+    mixer.append(node('h3','','Volume'),fader(both[1].enabled===false?'Synth':'Both voices',Math.sqrt(api.bassVolume?.()??1),1.22,v=>api.setBassVolume(v*v),'Overall level'));
+    if(both[1].enabled!==false)mixer.append(fader('Balance',Math.atan2(both[1].level??.75,both[0].level??.75)/(Math.PI/2),1,v=>{const p=copy(api.getPatch()),s=Math.hypot(p.layers[0].level??.75,p.layers[1].level??.75);p.layers[0].level=s*Math.cos(v*Math.PI/2);p.layers[1].level=s*Math.sin(v*Math.PI/2);apply(p,false);},'Balance of the two voices',v=>Math.abs(v-.5)<.015?'even':v<.5?'A louder':'B louder'));
     const ab=node('div','vl-row'),solo=both.findIndex(v=>v.solo);
-    if(both[1].enabled===false)ab.append(button('＋ Add a second voice',()=>{const p=copy(api.getPatch()),a=p.layers[0];p.layers[1]={...copy(a),pedals:[],subMix:0,noise:0,level:(a.level??.75)*.6,enabled:true,solo:false,offset:(a.offset||0)+12};store.layer=1;apply(p);if(!api.hear?.playing())preview();announce('Voice B is a copy of A, an octave up. Swap it for anything you like.');}));
+    if(both[1].enabled===false)ab.append(button('＋ Add a second voice',addB));
     else ab.append(...[[-1,'Hear both'],[0,'Only A'],[1,'Only B']].map(([k,t])=>button(t,()=>{const p=copy(api.getPatch());p.layers.forEach((v,i)=>{v.solo=i===k;v.enabled=true;});apply(p);if(!api.hear?.playing())preview();},solo===k)),button('✕ Remove B',()=>{const p=copy(api.getPatch());p.layers[1].enabled=false;p.layers.forEach(v=>v.solo=false);store.layer=0;apply(p);}));
     mixer.append(ab,node('p','vl-say',both[1].enabled===false?'This sound is one voice. Most are. A second voice is a whole other sound on the same keys.':'Two voices play on every key you press. Balance them here, then change each one below.'));
     const pins=node('div','vl-row');pins.append(source,saveLayer);
