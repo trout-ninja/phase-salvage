@@ -216,8 +216,8 @@ dialog::backdrop, [popover]::backdrop { background:#050a0bb8;}
 @media(min-width:1450px) {#play {padding:20px;} }
 @media(max-width:980px) { main.console {--rim:clamp(13px,2vw,22px);} .chrome {gap:8px;} .chrome nav button {padding-inline:10px;} .transport {min-height:50px;}.mini-transport button {min-width:40px;padding:5px 8px;} }
 @media(orientation:landscape) and (max-height:590px) {
-  body {padding:max(2px,env(safe-area-inset-top)) max(2px,env(safe-area-inset-right)) max(2px,env(safe-area-inset-bottom)) max(2px,env(safe-area-inset-left));}
-  main.console {--rim:clamp(10px,2.75vh,16px);height:calc(100svh - max(2px,env(safe-area-inset-top)) - max(2px,env(safe-area-inset-bottom)));border-radius:9px;}
+  body {padding:max(2px,env(safe-area-inset-top)) max(2px,env(safe-area-inset-right)) var(--foot,max(2px,env(safe-area-inset-bottom))) max(2px,env(safe-area-inset-left));}
+  main.console {--rim:clamp(10px,2.75vh,16px);height:calc(100svh - max(2px,env(safe-area-inset-top)) - var(--foot,max(2px,env(safe-area-inset-bottom))));border-radius:9px;}
   .chrome {padding:3px 6px 4px; gap:7px;} .chrome nav {padding:2px;}.chrome nav button,.chrome #help {min-height:28px;font-size:11px; padding:2px 9px;}
   .chrome .brand {font-size:clamp(14px,2.45vw,22px);} .chrome .brand::before {height:24px;}
   #play {padding:6px;gap:6px;}
@@ -233,8 +233,8 @@ dialog::backdrop, [popover]::backdrop { background:#050a0bb8;}
   .performance-bar #status {font-size:10px;}
 }
 @media(orientation:portrait) and (max-width:740px) {
-  body {padding:max(2px,env(safe-area-inset-top)) max(2px,env(safe-area-inset-right)) max(2px,env(safe-area-inset-bottom)) max(2px,env(safe-area-inset-left)); }
-  main.console {--rim:clamp(9px,2.5vw,16px); height:calc(100svh - max(2px,env(safe-area-inset-top)) - max(2px,env(safe-area-inset-bottom)));border-radius:10px;}
+  body {padding:max(2px,env(safe-area-inset-top)) max(2px,env(safe-area-inset-right)) var(--foot,max(2px,env(safe-area-inset-bottom))) max(2px,env(safe-area-inset-left)); }
+  main.console {--rim:clamp(9px,2.5vw,16px); height:calc(100svh - max(2px,env(safe-area-inset-top)) - var(--foot,max(2px,env(safe-area-inset-bottom))));border-radius:10px;}
   .chrome {flex-wrap:wrap;gap:4px; padding:7px 5px;} .chrome .brand {flex-basis:100%;font-size:19px;} .chrome .brand::before {height:24px;}
   .chrome nav { flex:1; } .chrome nav button {flex:1; font-size:11px;padding:5px 6px;}
   #play {padding:8px;gap:8px;} .transport {min-height:72px;max-height:96px; flex-wrap:wrap;gap:4px;}

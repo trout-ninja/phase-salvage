@@ -262,9 +262,10 @@ export function setupRecorder(root,api){
     recentStored=new Set(recent.map(t=>t.id));recentSaved='';recentReady=true;
   }
   let askedPersist=false;
-  async function openAudio(){
+  // soft: reading a song file needs no running sound, and an iPhone often pauses it while you choose the file.
+  async function openAudio(soft=false){
     if(!askedPersist){askedPersist=true;try{void navigator.storage?.persist?.().catch(()=>{});}catch{}}
-    const activation=api.audio();await restored;liveEngine=await activation;ctx=api.ctx();
+    const activation=api.audio(soft);await restored;liveEngine=await activation;ctx=api.ctx();
     if(!ctx)throw Error('Tap to enable sound first.');
   }
   // A song made here has a silent backing track, so its waveform is your bass.
@@ -335,9 +336,9 @@ export function setupRecorder(root,api){
     return bass;
   }
   let decoding=null;
-  async function ready(){await readySong();await loadDrones();}
-  async function readySong(){
-    await openAudio();if(inputBuffer)return;
+  async function ready(soft=false){await readySong(soft);await loadDrones();}
+  async function readySong(soft=false){
+    await openAudio(soft);if(inputBuffer)return;
     if(!backingBlob&&originalKey(song)!=='demo')throw Error('The saved backing audio is unavailable here. Import the file or restore a project backup.');
     const key=song.sourceKey;
     if(decoding?.key!==key){
@@ -1362,7 +1363,7 @@ export function setupRecorder(root,api){
     zoomStart=0;zoomEnd=trackLength;focused=song.lastSaved||song.takes.at(-1)?.id||'';
     if(sounds)try{api.wearSounds?.(sounds);}catch{/* an older copy */}
     followed='';syncFolderIndex();refreshInputs();renderTakes();renderFolders();renderKeyMap();renderStructure();draw();api.setTempo?.(quarterTempo(song));usePadKey();
-    try{await ready();refreshInputs();draw();}catch(error){status(error.message);}
+    try{await ready(true);refreshInputs();draw();}catch(error){status(error.message);}
     return {kept,sounds:!!sounds};
   }
   function renderFolders(){
@@ -1386,9 +1387,16 @@ export function setupRecorder(root,api){
     if(r&&song.gridSource!=='hand'){adoptGrid(r);api.setTempo?.(quarterTempo(song));refreshInputs();draw();}
     if(k)api.key?.(k.root,k.scale);scheduleSave();status(r&&k?'Song ready: tempo and key are set.':'Song ready.');return {beat:!!r||song.gridSource==='hand',key:!!k};
   }
+  let opened=null;
   async function importSong(file,say=()=>{}){
     if(session?.record)throw Error('Stop recording first.');
-    const kept=await newFolder(file,{name:file.name.replace(/\.[^.]+$/,''),quiet:true});api.cleanSlate?.(folderName(),kept);say('Listening for the tempo, key and chords…');return learnSong();
+    // Read it before anything on the desk changes, so a file that doesn't open costs you nothing.
+    let bytes;try{bytes=await file.arrayBuffer();}catch{throw Error('Your phone didn’t hand over “'+file.name+'”. If it is in iCloud, open it once in Files so it downloads, then try again.');}
+    if(!bytes.byteLength)throw Error('“'+file.name+'” is empty.');file=new File([bytes],file.name,{type:file.type});say('Reading '+file.name+'…');await openAudio(true);
+    let buffer;try{buffer=await ctx.decodeAudioData(bytes);}catch{throw Error('“'+file.name+'” isn’t a sound file this phone can open. Try an MP3, M4A or WAV.');}
+    opened={file,buffer};
+    const kept=await newFolder(file,{name:file.name.replace(/\.[^.]+$/,''),quiet:true});api.cleanSlate?.(folderName(),kept);if(song.name!==file.name)throw Error('The song didn’t load. Please try once more.');say('Listening for the tempo, key and chords…');
+    try{return await learnSong();}catch(e){return {beat:false,key:false,why:e?.message};}
   }
   const songList=()=>folders.list.map(f=>({id:f.id,name:f.name,now:f.id===song.folderId}));
   async function switchFolder(id){
@@ -2644,8 +2652,8 @@ export function setupRecorder(root,api){
     if(data.voice)api.setPatch(data.voice);api.restoreSettings?.(data.settings);api.setTempo?.(quarterTempo(song));recentReady=true;renderTakes();refreshInputs();draw();scheduleSave();renderFolders();status('Project restored as the folder "'+folderName()+'".');
   }
   async function loadTrack(file,quiet=false,kept=''){
-    const token=++gen;await openAudio();status('Decoding '+file.name+'…');
-    const b=await ctx.decodeAudioData(await file.arrayBuffer());if(token!==gen)return;
+    const token=++gen;await openAudio(true);status('Decoding '+file.name+'…');
+    const b=opened?.file===file?opened.buffer:await ctx.decodeAudioData(await file.arrayBuffer());opened=null;if(token!==gen)return;
     clearDecision();stop();stopAudition();cycle=null;delete song.rollMark;if(song.rollFrom==='mark')delete song.rollFrom;inputBuffer=b;bassBuffer=null;delete song.origKey;delete song.under;delete song.mixTrim;trackLength=b.duration;overview=peaks(b);backingBlob=file;
     song.name=file.name;song.sourceKey=UID();song.duration=trackLength;song.regions=[];song.downbeat=0;delete song.keyMap;delete song.lineage;delete song.bounceHistory;delete song.baseName;delete song.structureFound;delete song.structure;delete song.gridSource;song.bounces=0;zoomStart=0;zoomEnd=trackLength;resetAnalysis();renderKeyMap();
     setRegion(0,trackLength);
@@ -2785,7 +2793,7 @@ export function setupRecorder(root,api){
     api.audition?.({items:f.recipes.map(c=>({name:c.voice,why:c.role+' · '+c.why})),wear(i){root.querySelector('[data-recipe="'+i+'"]')?.click();setTimeout(()=>api.playPhrase?.(),60);},back(){tap('my-sound');},keep(i){status(f.recipes[i].voice+' is on. 💾 saves it for good.');}});
   }
   async function analysis(whole){
-    await ready();const run=++analysisRun,buffer=inputBuffer;
+    await ready(true);const run=++analysisRun,buffer=inputBuffer;
     const a=whole?0:song.a,b=whole?trackLength:song.b,meter=song.note===8?Math.max(2,Math.round(song.meter/2)):song.meter;
     status('Analyzing the rhythm, notes and tone…');await slp(25);
     if(run!==analysisRun||buffer!==inputBuffer)return;
