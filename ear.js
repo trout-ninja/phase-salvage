@@ -154,3 +154,14 @@ export function why(notes, { duration, beat, meter, key, scale, chroma, offset =
   const ghosts = N.filter(n => n.ghost).length; if (ghosts > 1) add(.5, 'The ghost notes carry the groove.', ghosts + ' notes are more click than pitch. They keep the rhythm going without crowding the harmony.', 'Put a ghost just before beat 2 or 4.');
   if (!out.length) add(.2, 'It keeps it simple.', N.length + ' notes over ' + Math.max(1, bars) + (bars > 1 ? ' bars' : ' bar') + '. Few notes means each one is heard.', 'Record it again and add just one.'); return out.sort((a, b) => b.w - a.w);
 }
+
+// The chord in each bar, from the notes that ring there. '' where it isn't clear.
+export function barChords(buffers, a, b, bar, { key = 0, scale = [], most = 16 } = {}) {
+  const out = []; if (!(bar > .3)) return out;
+  for (let i = 0; i < most && a + i * bar + bar * .6 <= b; i++) {
+    const heard = listen(buffers, a + i * bar + bar * .04, Math.min(b, a + (i + 1) * bar), 5); if (!heard) { out.push(''); continue; } const c = heard.chroma, all = c.reduce((s, v) => s + v, 0) || 1; let best = null, next = 0;
+    for (let r = 0; r < 12; r++) for (const [third, tail] of [[4, ''], [3, 'm']]) { const tones = [r, (r + third) % 12, (r + 7) % 12], fits = tones.filter(n => scale.includes((n - key + 12) % 12)).length, v = (c[r] * 1.15 + c[tones[1]] * .95 + c[tones[2]] - (c[(r + (third === 4 ? 3 : 4)) % 12]) * .5) / all + fits * .035; if (!best || v > best.v) { next = best?.v ?? 0; best = { v, name: NAMES[r] + tail }; } else if (v > next) next = v; }
+    out.push(best.v - next > .015 ? best.name : '');
+  }
+  return out;
+}

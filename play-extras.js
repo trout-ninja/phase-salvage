@@ -11,7 +11,10 @@ import { picksOf, setPicks } from './picks.js';
 import { savedVoices, copyName, replaceVoices } from './voice-storage.js';
 import { ARP_THEMES, READY, cleanPattern, newPattern, copyPattern, playStep, patternGrid } from './arp-maker.js';
 import { rollPanel } from './roll.js';
-import { listen } from './ear.js';
+import { barChords, dronePartials, listen } from './ear.js';
+import { makeArps, makeSets } from './sets.js';
+import { setupAsk } from './ask.js';
+import { WAVE_LIST } from './waves.js';
 import { spectrumStrip } from './spectrum.js';
 import { soundLab } from './sound-lab.js';
 import { makeControls, cleanMoves, laneAt, before, getPath, setPath, movesPanel } from './moves.js';
@@ -105,10 +108,12 @@ function pulseAt(p, i, slot = i) {
   if (p.euclid) { const N = Math.max(1, p.n | 0), k = Math.min(p.k | 0, N), s = ((slot + (p.rot | 0)) % N + N) % N; out.plays = Math.floor(s * k / N) !== Math.floor((s - 1) * k / N); }
   if (p.chance < 1 && Math.random() >= p.chance) out.plays = false; return out;
 }
+// The synth sounds that live inside a drone's arp, by their id.
+const owned = new Map(), packSound = p => { const s = JSON.stringify({ ...p, bpm: 0 }); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; const id = h.toString(36); owned.set(id, p); return { sound: 'o:' + id, own: p }; };
 function fullDrone(d) {
   if (!d) return null; const b = droneBase(d.name), old = !d.voicing;
   const out = Object.assign(b, d, { osc: Object.assign(b.osc, d.osc), pulse: Object.assign(b.pulse, d.pulse), arp: Object.assign(b.arp, d.arp) });
-  if (old) { out.voicing = 'own'; out.level = Math.min(1, Math.sqrt(Math.max(0, d.level ?? .45)) * .97); } return out;
+  if (out.arp.own && out.arp.sound?.[0] === 'o') owned.set(out.arp.sound.slice(2), out.arp.own); if (old) { out.voicing = 'own'; out.level = Math.min(1, Math.sqrt(Math.max(0, d.level ?? .45)) * .97); } return out;
 }
 // The drone you last had in the old Drone Lab, as one of these.
 function oldLabDrone() {
@@ -421,7 +426,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   api.subscribePatch(forget); window.addEventListener('phase-library', forget);
   function patchOf(ref, shape = null, poly = false) {
     if (typeof ref !== 'string' || (ref !== 'synth' && ref !== 'copy' && ref !== 'copy2' && ref[1] !== ':')) return null; const id = ref + '|' + Math.round(bpm() * 100) + (shape ? JSON.stringify(shape) : '') + poly; if (patches.has(id)) return patches.get(id);
-    const name = ref.slice(2), p = ref === 'synth' ? api.getPatch() : ref === 'copy' ? clone(keyArp.copy) : ref === 'copy2' ? clone(keyArp.second?.copy || api.getPatch()) : ref[0] === 'f' ? presets.some(v => v.name === name) ? makeFactoryPatch(name, bpm()) : null : clone(savedVoices().find(v => v.name === name) || null);
+    const name = ref.slice(2), p = ref === 'synth' ? api.getPatch() : ref === 'copy' ? clone(keyArp.copy) : ref === 'copy2' ? clone(keyArp.second?.copy || api.getPatch()) : ref[0] === 'o' ? clone(owned.get(name) || null) : ref[0] === 'f' ? presets.some(v => v.name === name) ? makeFactoryPatch(name, bpm()) : null : clone(savedVoices().find(v => v.name === name) || null);
     if (p) { p.bpm = bpm(); if (shape) bend(p, shape); if (poly) p.layers.forEach(l => { l.mono = false; }); } if (patches.size > 60) patches.clear(); patches.set(id, p); return p;
   }
   // Your fine tuning on top of a voice. All zeros leaves it as it was.
@@ -429,19 +434,24 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     for (const l of p.layers) { l.cutoff = clamp((l.cutoff || 2000) * 2 ** (s.bright * 3), 40, 16000); l.resonance = clamp((l.resonance || .7) + s.res * 10, .1, 18); l.attack = (l.attack || .005) + s.attack * .4; l.release = (l.release || .08) + s.release * 1.5; }
     p.pedals = [...(p.pedals || [])]; if (s.echo > 0) p.pedals.push({ ...makePedal('delay'), id: 'arp-echo', sync: .75, feedback: .42, mix: s.echo * .6 }); if (s.verb > 0) p.pedals.push({ ...makePedal('reverb'), id: 'arp-verb', room: 1, decay: 2.6, mix: s.verb * .7 });
   }
+  // A sound with a long release, played fast, would stack dozens of notes and choke the phone. So a note rings for a few steps, not more.
+  function cutTails(p, T) {
+    const on = p.layers.filter(l => l.enabled !== false), weight = on.reduce((n, l) => n + (l.unison || 1) + (l.subMix > 0 ? .5 : 0), 0), most = Math.max(.12, T * (lite() ? 2.5 : weight > 3 ? 3 : weight > 1.6 ? 5 : 8)); if (on.every(l => (l.release || 0) <= most)) return p;
+    return { ...p, layers: p.layers.map(l => (l.release || 0) > most ? { ...l, release: +most.toFixed(3) } : l) };
+  }
   // One extra synth for an arp. It is only built once an arp needs it.
   function arpSynth(ctx, dest, trim = 1) {
-    const g = ctx.createGain(); g.gain.value = trim; g.connect(dest); const e = makeEngine(ctx, g); let was = null;
-    return { ...e, gain: g.gain, use(p) { if (p !== was) { was = p; e.setPatch(p); } }, tail: () => was ? tailDuration(was) : 0, dispose() { e.dispose(); g.disconnect(); } };
+    const g = ctx.createGain(); g.gain.value = trim; g.connect(dest); const e = makeEngine(ctx, g); let was = null, wasT = 0;
+    return { ...e, gain: g.gain, use(p, T = 0) { T = Math.round(T * 50) / 50; if (p !== was || T !== wasT) { was = p; wasT = T; e.setPatch(T ? cutTails(p, T) : p); } }, tail: () => was ? tailDuration(was) : 0, dispose() { e.dispose(); g.disconnect(); } };
   }
   // Every speed at once.
   function speedMenu(now, pick) { const s = el('select', 'px-rate'); for (const [t, v] of DIVS) s.add(new Option(t, v, false, Math.abs(v - now) < .001)); s.title = 'Speed'; s.onchange = () => pick(+s.value); return s; }
-  const soundName = ref => ref === 'copy' ? 'Copy of my synth' : ref === 'synth' ? 'same as synth' : ARP_SOUNDS[ref] || String(ref).slice(2);
+  const soundName = ref => ref === 'copy' ? 'Copy of my synth' : ref === 'synth' ? 'same as synth' : ref?.[0] === 'o' && ref[1] === ':' ? (owned.get(ref.slice(2))?.name || 'My synth') + ' · its own copy' : ARP_SOUNDS[ref] || String(ref).slice(2);
   // The menu both arps share. Drones also have their own four plucks.
   function soundMenu(value, plucks, onChange, first = null) {
     const s = el('select'), group = (label, list) => { if (!list.length) return; const g = el('optgroup'); g.label = label; for (const [v, t] of list) g.append(new Option(t, v, false, v === value)); s.append(g); };
     const saved = savedVoices().map(v => ['s:' + v.name, dated(v)]);
-    if (first) s.append(new Option(first[1], first[0], false, first[0] === value)); group('Your synth', [['synth', 'Same as synth'], ...(value === 'copy' ? [['copy', 'Copy of my synth']] : [])]); if (plucks) group('Drone plucks', Object.entries(ARP_SOUNDS)); for (const f of voiceFamilies) group(f, onShelf(f).map(v => ['f:' + v.name, markedName(v.name)])); group('Your saved sounds', saved);
+    if (first) s.append(new Option(first[1], first[0], false, first[0] === value)); group('Your synth', [...(plucks ? [['now', 'My synth, as it sounds now'], ...(value?.[0] === 'o' ? [[value, soundName(value)]] : [])] : []), ['synth', plucks ? 'Whatever my synth is set to' : 'Same as synth'], ...(value === 'copy' ? [['copy', 'Copy of my synth']] : [])]); if (plucks) group('Drone plucks', Object.entries(ARP_SOUNDS)); for (const f of voiceFamilies) group(f, onShelf(f).map(v => ['f:' + v.name, markedName(v.name)])); group('Your saved sounds', saved);
     if (![...s.options].some(o => o.selected && o.value === value)) s.prepend(new Option(soundName(value) + (value[0] === 'f' && presets.some(v => v.name === value.slice(2)) ? '' : ' (gone)'), value, false, true));
     s.onchange = () => onChange(s.value); return s;
   }
@@ -449,7 +459,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   // One drone arp note, in a pluck or in a synth voice.
   function sing(run, n, t, len, sound, accent, fade = 0, poly = false) {
     const p = patchOf(sound, null, poly); if (!p) { run.said = null; run.eng.pluck(n, t, len, ARP_SOUNDS[sound] ? sound : 'pluck', accent, fade); return; }
-    run.voice ||= arpSynth(core.ctx, run.eng.voiceIn, DRONE_VOICE); run.voice.use(p); const id = 'da' + (run.count = (run.count || 0) + 1);
+    run.voice ||= arpSynth(core.ctx, run.eng.voiceIn, DRONE_VOICE); run.voice.use(p, run.arpT || 0); const id = 'da' + (run.count = (run.count || 0) + 1);
     run.voice.on(id, n, {}, t); run.voice.off(id, t + len, fade || null); run.said = { id, end: t + len, rung: !!fade };
   }
   /* a drone built from synth voices: each layer is one of them, holding one note */
@@ -462,7 +472,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     if (heldOnes.size > 40) heldOnes.clear(); heldOnes.set(id, out); return out;
   }
   // The third is the one that fits your key.
-  const upOf = (l, root) => l.up === 'third' ? (() => { const k = key(), sc = harmonyOf(k.scale), at = sc.indexOf(((root - k.root) % 12 + 12) % 12); return at < 0 || sc.length < 7 ? 3 : ((sc[(at + 2) % sc.length] - sc[at]) % 12 + 12) % 12; })() : +l.up || 0;
+  const upOf = (l, root) => l.up === 'third' ? (() => { const k = keyAt(root), sc = harmonyOf(k.scale), at = sc.indexOf(((root - k.root) % 12 + 12) % 12); return at < 0 || sc.length < 7 ? 3 : ((sc[(at + 2) % sc.length] - sc[at]) % 12 + 12) % 12; })() : +l.up || 0;
   function strike(x, t) { if (x.id) x.synth.off(x.id, t, x.every ? .5 : Math.max(.25, blend)); x.id = 'ly' + (x.n = (x.n || 0) + 1); x.synth.on(x.id, x.note, {}, t); }
   function dropLayers(run) { for (const x of run.layers || []) if (x) { x.synth.dispose(); x.g.disconnect(); x.pan.disconnect(); } run.layers = []; }
   function setLayers(run, d, root, c = core.ctx, t = c.currentTime + .012) {
@@ -482,15 +492,18 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
 
   /* ---------- drones ---------- */
   const currentView = () => document.body.dataset.view, droneSlot = () => { const i = currentView() === 'lab' ? ui.drone : split.sel; return drones[i] ? i : drones[split.sel] ? split.sel : currentView() === 'lab' ? i : drones.findIndex(Boolean); };
+  // Minor or major at a tap. 'key' leaves it to the song. The root stays; only the notes above it change.
+  let qual = ['min', 'maj'].includes(read('phase:quality', 'key')) ? read('phase:quality', 'key') : 'key';
+  const keyAt = root => qual === 'key' ? key() : { root: ((root % 12) + 12) % 12, scale: qual === 'min' ? 'minor' : 'major' };
   const live = SEATS.map(() => null);   // running drones: {eng, notes, root}
-  const shiftOf = d => d.shift === 'third' ? harmonyOf(key().scale)[2] : +d.shift || 0;
+  const shiftOf = d => d.shift === 'third' ? qual === 'min' ? 3 : qual === 'maj' ? 4 : harmonyOf(key().scale)[2] : +d.shift || 0;
   const homeRoot = d => d.follow ? 12 * (d.octave + 1) + key().root + shiftOf(d) : d.note;
   // In a chord each drone sings one note of it. Its own fifths and thirds would blur the chord, so only its octaves stay.
   const inChord = i => i >= 0 && !!split.sung[i];
   function droneNotes(d, root, minor = null, seatNo = drones.indexOf(d)) {
     let v = DRONE_VOICINGS[d.voicing]?.[1]; if (inChord(seatNo)) return [...new Set([0, ...(Array.isArray(v) ? v : typeof v === 'string' ? [] : d.voices).filter(st => st % 12 === 0)])].sort((a, b) => a - b).map(st => root + st);
     if (typeof v === 'string') return chordIntervals(root, { type: v }).map((x, i) => root + (i && x < 5 && root < 45 ? x + 12 : x)).sort((a, b) => a - b);
-    const sc = harmonyOf(key().scale), minorKey = minor ?? sc[2] === 3;
+    const sc = harmonyOf(key().scale), minorKey = minor ?? (qual === 'key' ? sc[2] === 3 : qual === 'min');
     return (v || d.voices).map(st => root + (!v && d.third && (st === 3 || st === 4) ? (minorKey ? 3 : 4) : st));
   }
   // Root first: it carries the sub and the beating is measured from it.
@@ -555,7 +568,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       else {
         const T0 = 60 / bpm() * cur.arp.div; keepBar(t0); if (run.arpNext < t0 - .2 || run.arpNext > t0 + T0 + .2) run.arpNext = onGrid(T0, t0 + .01, cur.barLock);
         while (run.arpNext < horizon) {
-          const t = run.arpNext, c = moved(i, t), T = 60 / bpm() * c.arp.div, lock = c.barLock; run.step = slotAt(t, T, lock); const hits = c.arp.on ? arpStep(notesOf(c, t), run.step, c.arp) : [];
+          const t = run.arpNext, c = moved(i, t), T = 60 / bpm() * c.arp.div, lock = c.barLock; run.step = slotAt(t, T, lock); run.arpT = T; const hits = c.arp.on ? arpStep(notesOf(c, t), run.step, c.arp) : [];
           for (const x of hits) sing(run, x.n, Math.max(t, t0), Math.max(.04, T * (x.tie ? 1 + c.arp.gate : c.arp.gate)), c.arp.sound, x.accent ?? run.step % 4 === 0, 0, hits.length > 1); run.arpNext = nextStep(i, 'arpDiv', t, after(t, T, lock), lock);
         }
       }
@@ -609,7 +622,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   let arpOwn = null;
   function arpPlay(n, at, len, fade = null, accent = false, poly = false, soft = null) {
     const p = keyArp.voice === 'synth' && !keyArp.latch ? null : patchOf(keyArp.voice, keyArp.voice === 'synth' ? null : keyArp.shape, poly || blend > 0); if (!p) return playArp(n, at, len, fade, null, accent, soft); if (!core) return null;
-    arpOwn ||= arpSynth(core.ctx, core.out, keyArp.level); arpOwn.use(p); const note = playArp(n, at, len, fade, arpOwn, accent, soft); if (note) { lastTouch = Math.max(lastTouch, note.end); droneTouch = Math.max(droneTouch, note.end); } return note;
+    arpOwn ||= arpSynth(core.ctx, core.out, keyArp.level); arpOwn.use(p, 60 / bpm() * keyArp.div); const note = playArp(n, at, len, fade, arpOwn, accent, soft); if (note) { lastTouch = Math.max(lastTouch, note.end); droneTouch = Math.max(droneTouch, note.end); } return note;
   }
   /* ---------- a second arp on the same keys ---------- */
   // It always has a synth of its own, so the two never cut each other off. It is recorded as sound, beside the drones.
@@ -620,7 +633,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     save(); renderRow(); renderLab(); api.redrawSynth?.(); api.status?.(a ? 'Second arp · ' + keyArp.second.name : 'Second arp off');
   }
   function secondNotes(s) { const held = [...new Set(keyArpHeld.values())], up = 12 * (s.octave || 0); if (held.length === 1 && s.fill) { const r = held[0], iv = chordIntervals(r, { type: s.chord }).map(x => r + x); return (iv.includes(r + 12) ? iv : [...iv, r + 12]).map(n => n + up); } return held.map(n => n + up); }
-  function secondHits(s, hits, at, T, fade = null, soft = null) { if (!core) return null; const p = patchOf(s.voice === 'copy' ? 'copy2' : s.voice, s.shape, hits.length > 1 || blend > 0); if (!p) return null; arpOwn2 ||= arpSynth(core.ctx, core.out, s.level); arpOwn2.use(p); const made = hits.map(x => playArp(x.n, at, Math.max(.03, T * (x.tie ? 1 + s.gate : s.gate)), fade, arpOwn2, !!x.accent, soft)).filter(Boolean); if (!made.length) return null; const end = Math.max(...made.map(x => x.end)); lastTouch = Math.max(lastTouch, end); droneTouch = Math.max(droneTouch, end); return { end, ring: f => made.forEach(x => x.ring(f)) }; }
+  function secondHits(s, hits, at, T, fade = null, soft = null) { if (!core) return null; const p = patchOf(s.voice === 'copy' ? 'copy2' : s.voice, s.shape, hits.length > 1 || blend > 0); if (!p) return null; arpOwn2 ||= arpSynth(core.ctx, core.out, s.level); arpOwn2.use(p, T); const made = hits.map(x => playArp(x.n, at, Math.max(.03, T * (x.tie ? 1 + s.gate : s.gate)), fade, arpOwn2, !!x.accent, soft)).filter(Boolean); if (!made.length) return null; const end = Math.max(...made.map(x => x.end)); lastTouch = Math.max(lastTouch, end); droneTouch = Math.max(droneTouch, end); return { end, ring: f => made.forEach(x => x.ring(f)) }; }
   function secondTick(t0, horizon) {
     const s = secondOn(); if (!s) return; const T = 60 / bpm() * s.div; if (next2 < t0 - .2 || next2 > t0 + T + .2) { next2 = -1; next2 = onGrid(T, t0 + .008, s.barLock); }
     while (next2 < horizon) { const t = next2, i = slotAt(t, T, s.barLock), hits = arpStep(secondNotes(s), i, s); if (hits.length) last2 = secondHits(s, hits, Math.max(t, t0) + (i % 2 ? (s.swing || 0) * T * .5 : 0), T) || last2; next2 = after(t, T, s.barLock); }
@@ -689,7 +702,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   /* ---------- chord presets ---------- */
   let activeChord = -1, chordSyn = null, chordGate = null, lastVoicing = null;
   const chordHeld = new Map();   // pad id → {ids, notes}
-  function chordIntervals(rootMidi, d, k = key()) {
+  function chordIntervals(rootMidi, d, k = keyAt(rootMidi)) {
     const sc = harmonyOf(k.scale), pc = ((rootMidi - k.root) % 12 + 12) % 12, deg = sc.indexOf(pc);
     if (d.type === 'power') return [0, 7, 12];
     if (d.type === 'sus4') return [0, 5, 7];
@@ -1069,13 +1082,13 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const made = () => SEATS.filter(i => drones[i]);
   // The notes above the root, most telling first, so two drones still say which chord it is.
   function chordAbove(k, root) {
-    if (CHORDY[k]) return CHORDY[k]; const kk = key(), sc = harmonyOf(kk.scale), at = sc.indexOf((((root - kk.root) % 12) + 12) % 12), up = n => ((sc[(at + n) % sc.length] - sc[at]) % 12 + 12) % 12;
+    if (CHORDY[k]) return CHORDY[k]; const kk = keyAt(root), sc = harmonyOf(kk.scale), at = sc.indexOf((((root - kk.root) % 12) + 12) % 12), up = n => ((sc[(at + n) % sc.length] - sc[at]) % 12 + 12) % 12;
     if (at < 0 || sc.length < 7) { const third = sc.includes((((root + 3 - kk.root) % 12) + 12) % 12) && !sc.includes((((root + 4 - kk.root) % 12) + 12) % 12) ? 3 : 4; return k === 'seventh' ? [third, 10] : [third, 7]; } return k === 'seventh' ? [up(2), up(6)] : [up(2), up(4)];
   }
   // Fit together. How far apart they stand is noted once, so the notes never wander while you play.
   let apart = { who: '', iv: [] };
   function agree(iv, midi) {   // the nearest note of the key that sits well over the lead
-    const k = key(), sc = harmonyOf(k.scale), at = (((midi - k.root) % 12) + 12) % 12, inKey = x => sc.includes((at + x) % 12), good = [0, 7, 5, 4, 3, 9, 8], gap = (a, b) => Math.min((a - b + 12) % 12, (b - a + 12) % 12), list = good.filter(inKey); let best = 0, low = 99;
+    const k = keyAt(midi), sc = harmonyOf(k.scale), at = (((midi - k.root) % 12) + 12) % 12, inKey = x => sc.includes((at + x) % 12), good = [0, 7, 5, 4, 3, 9, 8], gap = (a, b) => Math.min((a - b + 12) % 12, (b - a + 12) % 12), list = good.filter(inKey); let best = 0, low = 99;
     for (const g of list.length ? list : [0, 7]) { const c = gap(g, iv) + good.indexOf(g) * .01; if (c < low) { low = c; best = g; } } return best;
   }
   function fitted(midi, list, from) {
@@ -1095,6 +1108,18 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       if (k === 'same') return [j, 12 * (octave(j) + 1) + ((midi % 12) + 12) % 12]; const m = from(j) + midi - from(lead); return [j, tidy(k === 'key' ? intoKey(m) : m)];
     });
   }
+  function setQuality(q) {
+    if (q === qual) return; qual = q; if (!momentary) write('phase:quality', qual); lastVoicing = null; const list = answering(), linked = list.length > 1 && (isChord(split.link) || split.link === 'fit') && list.some(i => live[i]);
+    live.forEach((x, i) => { if (!x || linked && list.includes(i)) return; const d = drones[i]; if (d.shift === 'third' && d.follow && !d.ride && !d.chase && placedOn(i) == null) x.root = homeRoot(d); droneRefresh(i, .06); });
+    if (linked) sendTo(seat(list[0])); lightKeys(); showQuality();
+  }
+  let momentary = false; const qBtn = button('', null, 'q-switch'); qBtn.id = 'quality';
+  // What a tap brings: first the opposite of what the song's key has, then the other, then back to the key.
+  const songMinor = () => harmonyOf(key().scale)[2] === 3, nextQual = () => { const flip = songMinor() ? 'maj' : 'min'; return qual === 'key' ? flip : qual === flip ? songMinor() ? 'min' : 'maj' : 'key'; }, opposite = () => qual === 'maj' || qual === 'key' && !songMinor() ? 'min' : 'maj';
+  function showQuality() { qBtn.replaceChildren(el('span', '', { key: 'KEY', min: 'MIN', maj: 'MAJ' }[qual]), el('small', '', 'Chord')); qBtn.classList.toggle('forced', qual !== 'key'); qBtn.setAttribute('aria-label', { key: 'Chords fit the key', min: 'Every chord is minor', maj: 'Every chord is major' }[qual] + '. Tap to change, hold to flip for a moment'); }
+  { let from = null, was = 'key', at = 0; const up = e => { if (from !== e.pointerId) return; from = null; qBtn.classList.remove('down'); if (performance.now() - at > 260) { setQuality(was); momentary = false; return; } const q = qual; momentary = false; qual = was; const to = nextQual(); qual = q; if (to !== q) setQuality(to); write('phase:quality', qual); api.status?.({ key: 'Chords fit your key again.', min: 'Every chord is minor now.', maj: 'Every chord is major now.' }[qual]); };
+    qBtn.onpointerdown = e => { if (from != null || e.pointerType === 'mouse' && e.button) return; e.preventDefault(); try { qBtn.setPointerCapture(e.pointerId); } catch { /* already up */ } from = e.pointerId; at = performance.now(); was = qual; momentary = true; qBtn.classList.add('down'); setQuality(opposite()); }; qBtn.onpointerup = qBtn.onpointercancel = up; qBtn.onclick = e => { if (e.detail === 0 && !e.pointerType) setQuality(nextQual()); };
+    document.getElementById('arp-switch').after(qBtn); showQuality(); window.addEventListener('phase-key', showQuality); }
   function setLink(k) { split.link = k; apart.who = ''; fingers.clear(); const list = answering(); if (list.length > 1 && k !== 'exact' && list.some(i => live[i])) sendTo(seat(list[0])); else for (const i of list) { split.sung[i] = false; droneRefresh(i, .2); } save(); renderRow(); drawKeys(); renderScreen(); api.status?.(LINKS[k][1]); }
   // Where each drone is, or will start.
   const seat = i => !drones[i] ? 0 : live[i] ? live[i].turn?.root ?? live[i].root : noteFor(i);
@@ -1195,7 +1220,12 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     pulse: ['Pulse', { options: [['0', 'Off'], ...DIVS_PICK], get: d => d.pulse.on ? d.pulse.div : '0', set: (d, v) => { d.pulse.on = v !== '0'; if (d.pulse.on) d.pulse.div = +v; } }], gate: ['Pulse length', { lo: .05, hi: 1, get: d => d.pulse.gate, set: (d, v) => { d.pulse.gate = v; } }], arp: ['Arp', { options: [['0', 'Off'], ...DIVS_PICK], get: d => d.arp.on ? d.arp.div : '0', set: (d, v) => { d.arp.on = v !== '0'; if (d.arp.on) { d.arp.div = +v; delete d.arp.preset; } } }],
     space: ['Reverb', { lo: 0, hi: 1 }], echo: ['Echo', { lo: 0, hi: 1 }], echoDiv: ['Echo time', { options: DIVS_PICK, num: 1 }], duck: ['Duck under synth', { lo: 0, hi: 1 }], glide: ['Glide', { lo: 0, hi: 3, fmt: v => two(v) + ' s' }], release: ['Fade out', { lo: .05, hi: 8, step: .01, fmt: v => two(v) + ' s' }]
   };
-  QUICK.arpset = ['Arp preset', { options: () => [['off', 'Arp off'], ...picksOf('arp').filter(arpRef).map(r => [r, '⭐ ' + r.slice(2)]), ...savedArps().map(a => ['s:' + a.name, dated(a)]), ...Object.keys(ARP_THEMES).map(n => ['f:' + n, n])], get: d => d.arp.on ? d.arp.preset || 'own' : 'off', set: (d, v) => { if (v === 'off') { d.arp.on = false; return; } const a = arpRef(v); if (!a) return; if (a.drawn) mergePatterns([a.drawn]); d.arp = { ...d.arp, on: true, preset: v, div: a.div, pattern: a.pattern, oct: a.oct, gate: a.gate, sound: a.voice === 'copy' ? 'synth' : a.voice }; api.warmExtras?.(); } }];
+  // Gives a drone's arp a sound. Your synth as it is now is copied in, so changing the synth later leaves the drone alone.
+  function arpWears(a, v, patch = null) { delete a.own; if (v === 'now' || patch) Object.assign(a, packSound(clone(patch || api.getPatch()))); else a.sound = v; void api.warmExtras?.(); }
+  QUICK.arpvoice = ['Arp sound', { options: () => [['off', 'Arp off'], ['now', 'My synth, as it sounds now'], ['synth', 'Whatever my synth is set to'], ...Object.entries(ARP_SOUNDS), ...picksOf('synth').map(r => [r, '⭐ ' + r.slice(2)]), ...savedVoices().filter(v => !picksOf('synth').includes('s:' + v.name)).map(v => ['s:' + v.name, dated(v)])], get: d => d.arp.on ? d.arp.sound : 'off', set: (d, v) => { if (v === 'off') { d.arp.on = false; return; } d.arp.on = true; delete d.arp.preset; arpWears(d.arp, v); } }];
+  // From the synth's page: this sound becomes the arp inside a drone.
+  function droneArpFrom(i) { const d = drones[i]; if (!d) return; d.arp.on = true; delete d.arp.preset; arpWears(d.arp, 'now'); if (d.arp.level < .3) d.arp.level = .6; ui.touched.add(i); droneRefresh(i, .1); save(); renderRow(); renderLab(); renderScreen(); if (!live[i]) { split.hold = true; void droneOn(i, null, true); } nudge('“' + api.getPatch().name + '” is now the arp in drone ' + (i + 1) + ', ' + d.name + '.', [['↶ Undo', undoDrones]]); }
+  QUICK.arpset = ['Arp preset', { options: () => [['off', 'Arp off'], ...picksOf('arp').filter(arpRef).map(r => [r, '⭐ ' + r.slice(2)]), ...savedArps().map(a => ['s:' + a.name, dated(a)]), ...Object.keys(ARP_THEMES).map(n => ['f:' + n, n])], get: d => d.arp.on ? d.arp.preset || 'own' : 'off', set: (d, v) => { if (v === 'off') { d.arp.on = false; return; } const a = arpRef(v); if (!a) return; if (a.drawn) mergePatterns([a.drawn]); d.arp = { ...d.arp, on: true, preset: v, div: a.div, pattern: a.pattern, oct: a.oct, gate: a.gate }; if (a.voice === 'copy' && a.copy) arpWears(d.arp, '', a.copy); else arpWears(d.arp, a.voice === 'synth' ? 'now' : a.voice); } }];
   /* Twist: one knob, wired to whatever you like */
   const twistable = Object.keys(QUICK).filter(k => QUICK[k][1].lo != null), unit = (d, k) => { const c = QUICK[k][1]; return clamp(((c.get || (x => x[k]))(d) - c.lo) / (c.hi - c.lo), 0, 1); };
   const twistMap = d => (Array.isArray(d.twist?.map) ? d.twist.map : unit(d, 'cutoff') > .9 ? [['cutoff', -.5], ['intensity', .5]] : TWISTS['Open up']).filter(x => QUICK[x[0]]);
@@ -1348,7 +1378,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     const r = el('div', 'so-switch'), add = (t, k, f) => { const b = button('', f, 'so-tab' + (k ? ' c' + k : '') + (on === k ? ' on' : '')); b.setAttribute('aria-pressed', String(on === k)); b.append(...t); r.append(b); }; r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Which sound'); add([el('b', '', '♪'), el('span', '', 'Synth')], 0, () => api.view('synth'));
     for (const i of seen()) { const d = drones[i]; add([el('b', '', String(i + 1)), el('span', '', d ? d.name : 'Add')], i + 1, () => openSound(i)); r.lastChild.dataset.i = i; r.lastChild.setAttribute('aria-label', 'Drone ' + (i + 1) + (d ? ', ' + d.name : ', empty')); r.lastChild.classList.toggle('live', !!live[i]); r.lastChild.classList.toggle('none', !d); } return r;
   }
-  const PAGE_KNOBS = ['level', 'cutoff', 'intensity', 'grit', 'space', 'echo', 'pulse', 'arp'], page = Object.assign({ list: PAGE_KNOBS }, read('phase:drone-page', {})); page.list = page.list.filter(k => QUICK[k]); if (!page.list.length) page.list = PAGE_KNOBS;
+  const PAGE_KNOBS = ['level', 'cutoff', 'intensity', 'grit', 'space', 'echo', 'pulse', 'arp', 'arpvoice'], page = Object.assign({ list: PAGE_KNOBS }, read('phase:drone-page', {})); if (!page.v) { page.v = 1; if (page.list.includes('arp') && !page.list.includes('arpvoice')) page.list = [...page.list, 'arpvoice']; } page.list = page.list.filter(k => QUICK[k]); if (!page.list.length) page.list = PAGE_KNOBS;
   const changed = i => { ui.touched.add(i); save(); renderLab(); renderRow(); };
   // One slider in the same clothes as the synth's.
   function knob(name, lo, hi, step, value, fmt, input, done, cls = '') { const l = el('label', cls), t = el('span'), out = el('output', '', fmt(value)), r = el('input'); r.type = 'range'; r.min = lo; r.max = hi; r.step = step; r.value = value; r.setAttribute('aria-label', name); t.append(el('b', '', name), out); r.oninput = () => { input(+r.value); out.textContent = fmt(+r.value); }; r.onchange = done; l.append(t, r); return l; }
@@ -1357,7 +1387,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     for (const k of page.list) { const [name, c] = QUICK[k], get = c.get || (x => x[k]), set = c.set || ((x, v) => { x[k] = v; });
       if (c.options) { const o = el('select'), list = typeof c.options === 'function' ? c.options() : c.options; o.setAttribute('aria-label', name); for (const [v, t] of list) o.add(new Option(name + ': ' + t, v, false, String(v) === String(get(d)))); if (!list.some(([v]) => String(v) === String(get(d)))) o.prepend(new Option(name + ': its own', 'own', false, true)); o.onchange = () => { set(d, c.num ? +o.value : o.value); droneRefresh(i, .2); changed(i); renderScreen(); }; pk.append(o); }
       else sl.append(knob(name, c.lo, c.hi, c.step || .01, +get(d), c.fmt || pc100, v => { set(d, v); droneRefresh(i); }, () => changed(i))); }
-    box.append(sl, pk, button('💡 Suggest drones that fit', () => api.suggest?.(i), 'so-suggest'), button('☰ Choose these knobs', () => chooseQuick(QUICK, page, () => { write('phase:drone-page', { list: page.list }); renderScreen(); }, 'Tick what you want on this page. Everything is in Lab too.'), 'so-choose')); return box;
+    box.append(sl, pk, button('💡 Suggest drones that fit', () => api.suggest?.(i), 'so-suggest'), button('☰ Choose these knobs', () => chooseQuick(QUICK, page, () => { write('phase:drone-page', { list: page.list, v: 1 }); renderScreen(); }, 'Tick what you want on this page. Everything is in Lab too.'), 'so-choose')); return box;
   }
   const UPS = [[0, 'Root'], [12, 'Octave up'], [-12, 'Octave down'], [7, 'Fifth'], [5, 'Fourth'], ['third', 'Third, in key'], [19, 'Fifth, high'], [24, 'Two octaves up']], AGAIN = [[0, 'Holds'], [4, 'Every bar'], [2, 'Every 2 beats'], [1, 'Every beat'], [.5, 'Every ½ beat']];
   function builtTab(i) {
@@ -1386,7 +1416,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const PANES = { knobs: ['Knobs', knobsTab], built: ['Built from', builtTab], twist: ['Twist', twistTab], more: ['More', moreTab] };
   function strip3(i) {
     const d = drones[i], box = el('section', 'ds-strip so-page c' + (i + 1)); box.dataset.i = i;
-    if (!d) { box.classList.add('empty'); box.append(el('p', '', 'No drone in place ' + (i + 1) + ' yet.'), soundPick(i), button('🧱 Build one from my synths', () => { useSound(i, blankBuilt()); openSound(i, 'built'); }, 'primary')); return box; }
+    if (!d) { box.classList.add('empty'); const go = el('div', 'ds-start'); box.append(go); go.append(el('p', '', 'No drone in place ' + (i + 1) + ' yet.'), button('＋ Start with a plain drone', () => { useSound(i, plainDrone()); if (!split.on) setSplit(true); split.hold = true; openSound(i, 'knobs'); void droneOn(i, null, true); }, 'primary'), button('✨ Three sets for this song', () => suggestSets()), soundPick(i), button('🧱 Build one from my synths', () => { useSound(i, blankBuilt()); openSound(i, 'built'); })); return box; }
     const head = el('div', 'ds-head'), pads = el('div', 'ds-pads'), k = key(), sc = harmonyOf(k.scale), on = button('', () => { if (live[i]) droneOff(i); else { split.hold = true; void droneOn(i, null, true); } }, 'ds-on');
     const oct = n => { const b = button(n > 0 ? '+8' : '−8', () => { const was = split.act; split.act = SEATS.map(j => j === i); octaves(n); split.act = was; save(); renderRow(); renderScreen(); }, 'ds-oct'); b.setAttribute('aria-label', d.name + ' octave ' + (n > 0 ? 'up' : 'down')); return b; };
     const ref = droneRefOf(d), mine = ref && picksOf('drone').includes(ref), star = button(mine ? '★' : '☆', () => { if (!ref) { api.status?.('Save it first, then star it.'); return; } flipStar('drone', ref); renderScreen(); }, 'sy-star' + (mine ? ' on' : '')), keep = button('💾', () => { split.sel = i; api.library?.('drone'); }, 'so-save' + (needsSave('drone', d) ? ' new' : '')); star.setAttribute('aria-label', mine ? 'In your favorites. Tap to take it out' : 'Make this drone a favorite'); keep.setAttribute('aria-label', 'Save this drone'); const folder = button('📁', () => { hearFor = i; api.sounds?.('drone'); }, 'so-folder'); folder.setAttribute('aria-label', 'All sounds');
@@ -1568,7 +1598,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     if (kind === 'synth') { g.connect(api.bassOut()); const p = ref[0] === 'f' ? makeFactoryPatch(ref.slice(2), bpm()) : clone(savedVoices().find(v => v.name === ref.slice(2)) || null); if (!p) throw Error('That sound is gone.'); const slow = p.layers[0].attack > .12, u = slow ? 1.5 : 1, line = [[0, 0, .9], [1, sc[4], .4], [1.5, 12, .4], [2, sc[2], .4], [2.5, sc[4], .4], [3, 0, 1.2]]; synth(p, line.map(([at, st, len]) => [at * .5 * u, root + st, len * .5 * u])); secs = 2.2 * u + Math.min(1.2, tailDuration(p)); }
     else if (kind === 'arp') { const a = arpRef(ref); if (!a) throw Error('That arp is gone.'); g.connect(core.out); g.gain.value = a.level ?? 1; if (a.drawn) mergePatterns([a.drawn]); const T = b * a.div, p = patchOf(a.voice, a.shape ? { ...NO_SHAPE, ...a.shape } : null, true) || api.getPatch(), iv = a.fill ? chordIntervals(root, { type: a.chord }).map(x => root + x) : [root], notes = iv.includes(root + 12) ? iv : [...iv, root + 12], n = Math.min(30, Math.max(4, Math.round(Math.min(5, b * 8) / T))), list = []; for (let i = 0; i < n; i++) for (const x of arpStep(notes, i, a)) list.push([i * T + (i % 2 ? (a.swing || 0) * T * .5 : 0), x.n, Math.max(.03, T * a.gate), { accent: !!x.accent }]); synth(p, list); secs = n * T + .8; }
     else { const d = droneRef(ref); if (!d) throw Error('That drone is gone.'); g.connect(core.out); const e = makeDrone(c, g, A.setWave, bpm), r = homeRoot(d), notes = droneNotes(d, r); const lr = { eng: e }; e.set(voiced(d), ordered(notes, r)); setLayers(lr, d, r, c, t); done.push(() => dropLayers(lr)); e.on(); secs = Math.max(3.6, Math.min(6, d.swell * 1.5 + 2.6)); if (d.pulse.on) for (let k = 0, at = .02; at < secs && k < 60; k++) { const q = pulseAt(d.pulse, k), T = b * d.pulse.div / q.speed; if (q.plays) e.pulse(t + at, T * q.gate, q); at += T; }
-      if (d.arp.on) { const T = b * d.arp.div, voice = patchOf(d.arp.sound, null, true), y = voice && makeEngine(c, e.voiceIn); if (y) { y.setPatch(voice); done.push(() => y.dispose()); } for (let i = 0; i * T < secs - .3 && i < 40; i++) for (const x of arpStep(notes, i, d.arp)) y ? (y.on('d' + i + x.n, x.n, {}, t + i * T), y.off('d' + i + x.n, t + i * T + T * d.arp.gate)) : e.pluck(x.n, t + i * T, T * d.arp.gate, ARP_SOUNDS[d.arp.sound] ? d.arp.sound : 'pluck', !!x.accent); } done.push(() => e.dispose()); }
+      if (d.arp.on) { const T = b * d.arp.div, voice = patchOf(d.arp.sound, null, true), y = voice && makeEngine(c, e.voiceIn); if (y) { y.setPatch(cutTails(voice, T)); done.push(() => y.dispose()); } for (let i = 0; i * T < secs - .3 && i < 40; i++) for (const x of arpStep(notes, i, d.arp)) y ? (y.on('d' + i + x.n, x.n, {}, t + i * T), y.off('d' + i + x.n, t + i * T + T * d.arp.gate)) : e.pluck(x.n, t + i * T, T * d.arp.gate, ARP_SOUNDS[d.arp.sound] ? d.arp.sound : 'pluck', !!x.accent); } done.push(() => e.dispose()); }
     const me = hearing = { stop: end }; setTimeout(() => { if (hearing === me) hearStop(); }, secs * 1000 + 300); return secs;
   }
   const dateChip = (x, f, cls) => { const b = button(x.name, f, cls + ' dated'); b.append(el('small', '', stamp(x))); return b; };
@@ -1578,14 +1608,15 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     f.onsubmit = e => { e.preventDefault(); const n = copyName((input.value.trim() || name || 'My ' + what).slice(0, 40), list().map(x => x.name)); save(n); api.status?.('Saved “' + n + '”.'); renderLab(); }; return f;
   }
   // Numbered steps with Back and Next, one short page at a time.
-  function stepper(kind, steps) {
-    const at = clamp(ui.step[kind], 0, steps.length - 1), go = n => { ui.step[kind] = n; renderLab(); labBox.querySelector('details[data-px="' + (kind === 'drone' ? 'drones' : kind) + '"] .px-steps')?.scrollIntoView({ block: 'nearest' }); };
+  // The presets page is written first but shown last, so a tab opens on the controls.
+  function stepper(kind, all) {
+    const steps = [...all.slice(1), all[0]]; const at = clamp(ui.step[kind], 0, steps.length - 1), go = n => { ui.step[kind] = n; renderLab(); labBox.querySelector('details[data-px="' + (kind === 'drone' ? 'drones' : kind) + '"] .px-steps')?.scrollIntoView({ block: 'nearest' }); };
     const nav = el('div', 'px-steps'); steps.forEach(([t], n) => { const b = button('', () => go(n), n === at ? 'on' : ''); b.append(el('b', '', n + 1), el('span', '', t)); b.setAttribute('aria-current', n === at ? 'step' : 'false'); nav.append(b); });
     const foot = el('div', 'px-line px-foot'); if (at > 0) foot.append(button('‹ ' + steps[at - 1][0], () => go(at - 1))); if (at < steps.length - 1) foot.append(button('Next: ' + steps[at + 1][0] + ' ›', () => go(at + 1), 'primary'));
     const page = el('div', 'px-editor px-page'); page.append(...steps[at][1]); return [nav, page, foot];
   }
   function loadSet(list, name) {
-    SEATS.forEach(stash); const old = clone(drones), was = splitState(); live.forEach((_, i) => droneOff(i, true)); drones = SEATS.map(i => fullDrone(list[i])); Object.assign(split, { act: SEATS.map(i => !!list[i]), sung: [], link: 'exact', hold: true, sel: 0 }); split.roots = SEATS.map(() => null); ui.drone = 0; ui.step.drone = 1; ui.sets = false; save(); renderRow(); renderLab(); drawKeys();
+    SEATS.forEach(stash); const old = clone(drones), was = splitState(); live.forEach((_, i) => droneOff(i, true)); drones = SEATS.map(i => fullDrone(list[i])); Object.assign(split, { act: SEATS.map(i => !!list[i]), sung: [], link: 'exact', hold: true, sel: 0 }); split.roots = SEATS.map(() => null); ui.drone = 0; ui.step.drone = 0; ui.sets = false; save(); renderRow(); renderLab(); drawKeys();
     drones.forEach((d, i) => { if (d) void droneOn(i, null, true).then(() => { if (i === 0) renderLab(); }); });
     if (old.some(d => d && needsSave('drone', d))) nudge('Loaded “' + name + '” over drones you hadn’t saved.', [['↶ Undo', () => { live.forEach((_, i) => droneOff(i, true)); drones = old.map(fullDrone); Object.assign(split, was); save(); renderRow(); renderLab(); drawKeys(); }]]); else api.status?.('Drone set · ' + name);
   }
@@ -1597,6 +1628,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   async function loudness(build, seconds = 1.3) { const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext, oc = new Offline(1, Math.round(22050 * seconds), 22050); build(oc); const d = (await oc.startRendering()).getChannelData(0); let s = 0, n = 0; for (let i = Math.round(22050 * .15); i < d.length; i++) { s += d[i] * d[i]; n++; } return Math.sqrt(s / n); }
   async function levelled(kind, x) {
     try {
+      if (kind === 'arp') { const p = clone(rollHooks.arpPatch(x)), r = await loudness(oc => { const e = makeEngine(oc, oc.destination); e.setPatch(p, 0); for (let i = 0; i < 4; i++) { e.on('a' + i, 48 + key().root + [0, 7, 12, 7][i], {}, .02 + i * .2); e.off('a' + i, .16 + i * .2); } }, .85); if (r > 1e-4) x.level = clamp(.055 / r, .45, 1.5); }
       if (kind === 'drone' && !(x.arp.on && x.arp.only)) { const r = await loudness(oc => { const e = makeDrone(oc, oc.destination, A.setWave, bpm), d = clone(x); Object.assign(d, { swell: .02, space: 0, echo: 0, size: 1, level: .6 }); d.pulse.on = d.arp.on = false; d.osc.type = 'none'; e.set(d, ordered(droneNotes(d, homeRoot(d)), homeRoot(d))); e.on(); }); if (r > 1e-4) x.level = clamp(.6 * Math.sqrt(.085 / r) * (1 - .3 * x.space), .2, .9); }
       if (kind === 'synth') { const r = await loudness(oc => { const e = makeEngine(oc, oc.destination), p = clone(x); p.pedals = []; p.volume = .85; e.setPatch(p, 0); e.on('a', 36 + key().root, {}, .02); e.off('a', .6); }, .8); if (r > 1e-4) x.volume = clamp(.85 * .13 / r, .35, 1.3); }
     } catch { /* keep the level it came with */ } if (x.level) x.level = +x.level.toFixed(2); return x;
@@ -1626,25 +1658,69 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     },
     audition: x => { ui.arpName = undefined; api.audition?.(x); }, mark: i => api.auditionMark?.(i), remember: () => write('phase:roll', { tense: ui.roll.tense, speed: ui.roll.speed, wild: ui.roll.wild }), redraw: () => renderLab(), say: x => api.status?.(x)
   };
+  let setsUsed = [], setsBusy = false;
+  // what: 'sets' for an arp and drones, 'arps' for new synths to arp over the drones you have, or a list that came from Claude.
+  async function suggestSets(what = 'sets') {
+    if (setsBusy) return; setsBusy = true; const given = Array.isArray(what), arps = what === 'arps'; api.status?.(given ? 'Building the sets…' : arps ? 'Making three synths to arp for this song…' : 'Listening to your song and putting three sets together…'); const awake = sound();
+    try {
+      await new Promise(r => setTimeout(r, 40)); await awake; const low = DRONE_KINDS.slice(1).flatMap(([, n]) => n), h = { ...rollHooks, ready: n => !!ARP_THEMES[n], height: n => low.includes(n) ? low.indexOf(n) / (low.length - 1) : .5, arps: () => [...savedArps().map(a => ({ ...clone(ARP_BLANK), ...clone(a), when: undefined })), ...rollHooks.presets('arp')] };
+      const parts = drones.map((d, i) => { if (!d || !(live[i] || split.act[i])) return null; const n = droneNotes(d, seat(i)); return { name: d.name, partials: dronePartials(d, n, DRONE_WAVES), pcs: [...new Set(n.map(x => x % 12))], weight: .8 }; }).filter(Boolean);
+      const list = given ? what : arps ? await makeArps(h, setsUsed, parts) : await makeSets(h, setsUsed, lite() ? 2 : 3); setsUsed = [...setsUsed, ...list.flatMap(s => [s.feel, ...(s.drones || []).map(d => d.name)])].slice(arps ? -20 : -60);
+      if (!setBefore) { SEATS.forEach(stash); setBefore = { scene: takeScene('Before'), now: sceneNow, on: split.on, group: split.group, hold: split.hold, second: clone(keyArp.second || null) }; }
+      api.audition?.({ items: list.map(s => ({ name: s.name, why: s.why })), auto: true, song: true, ...(given ? {} : { more: () => suggestSets(what) }), wear: i => wearSet(list[i]), back: setBack, keep: i => { setBefore = null; const name = list[i].name; if (arps) { nudge('“' + name + '” is your arp now.', [['💾 Save it', () => { const n = storeArp(list[i].arp.name); renderRow(); api.redrawSynth?.(); api.status?.('Saved “' + n + '” with your arps.'); }]], 20000); return; } nudge('“' + name + '” is on. Tap any key and it all moves together.', [['💾 Save it', () => { const e = api.saveSession?.(name); api.status?.(e ? 'Saved as session “' + e.name + '”. Find it under 🗂.' : 'This phone has no room to save it.'); }]], 20000); } });
+    } finally { setsBusy = false; }
+  }
+  let setBefore = null;
+  // What the song is like, in words, for asking Claude.
+  function songFacts() {
+    const t = songInfo(), src = takes?.()?.earSong?.(), k = key(), sc = harmonyOf(k.scale), heard = rollHooks.song(), pcName = n => NAMES[n], time = v => Math.floor(v / 60) + ':' + String(Math.floor(v % 60)).padStart(2, '0'), low = DRONE_KINDS.slice(1).flatMap(([, n]) => n).filter(n => !DRONE_PRESETS[n].layers && !DRONE_PRESETS[n].arp?.on), stars = [...picksOf('arp'), ...picksOf('drone'), ...picksOf('synth')].map(r => r.slice(2));
+    const chroma = heard ? heard.chroma.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]) : [], bands = heard?.bands, hz = i => Math.round(35 * (9000 / 35) ** (i / 26) / 10) * 10; let top = 0, gap = 8, least = 9; if (bands) for (let i = 0; i < 26; i++) { if (bands[i] > bands[top]) top = i; if (i > 6 && i < 19) { const v = bands[i] + bands[i + 1] + bands[i + 2]; if (v < least) { least = v; gap = i; } } }
+    return { name: t.name || 'untitled', key: pcName(k.root) + ' ' + k.scale, bpm: +bpm().toFixed(1), signature: t.signature || '4/4', sections: (t.sections || []).map(s => s.name + ' ' + time(s.a) + '–' + time(s.b)), part: time(t.a || 0) + '–' + time(t.b || 0) + (t.sectionName ? ' (' + t.sectionName + ')' : ''), chords: src ? barChords(src.buffers, src.a, src.b, barLen(), { key: k.root, scale: sc }).map(x => x || '?') : [],
+      whole: src ? (() => { const B = barLen(), first = src.buffers.filter(Boolean)[0], from = src.a - Math.floor(src.a / B) * B; return first && first.duration > (src.b - src.a) * 1.5 ? barChords(src.buffers, from, first.duration, B, { key: k.root, scale: sc, most: 48 }).map(x => x || '?') : []; })() : [],
+      notes: chroma.filter(x => x[0] > .2).slice(0, 7).map(x => pcName(x[1])).join(' ') || 'not clear', unused: heard ? sc.map(s => (k.root + s) % 12).filter(n => heard.chroma[n] < .25).map(pcName).join(' ') : '', busy: bands ? hz(top) + '–' + hz(top + 1) + ' Hz' : 'unknown', gap: bands ? hz(gap) + '–' + hz(gap + 3) + ' Hz' : 'unknown', likes: stars.slice(0, 12).join(', '), feels: Object.keys(ARP_THEMES).filter(n => n !== 'Your own synth' && n !== 'Heartbeat' && n !== '808 crawl'), drones: low, waves: WAVE_LIST.map(w => w[0]) };
+  }
+  // An answer from Claude, as sets this app can play.
+  async function fromClaude(list) {
+    const out = []; for (const s of list) {
+      const p = makeFactoryPatch('Chainsaw', bpm()), l = p.layers[0]; Object.assign(l, { mono: false, glide: 0, subMix: 0, dirt: 0, unison: 1, detune: 8, spread: .3, sustain: .3, attack: .004, decay: .3, release: .25, cutoff: 2000, resonance: 1, envAmount: .8, fm: 0, slope: 12 }, s.synth); p.layers[1].enabled = false; p.pedals = []; p.name = s.name; await levelled('synth', p); let div = s.div; while (div * 60 / bpm() < .1) div *= 2;
+      const arp = await levelled('arp', { ...themeArp(s.feel), name: s.name, div, chord: s.chord, oct: s.oct, voice: 'copy', copy: p }), ds = []; for (const [n, name] of s.drones.slice(0, lite() ? 2 : 3).entries()) { const d = madeFrom(name), [lo, hi, level] = [[1, 2, 1], [2, 3, .78], [3, 4, .6]][n]; d.octave = clamp(d.octave, lo, hi); if (n) { d.voicing = 'root'; d.shift = 7 * (n % 2); } d.arp.on = false; if (n) d.pulse.on = false; await levelled('drone', d); d.level = +(d.level * level).toFixed(2); d.space = Math.min(d.space, .45); d.chase = true; d.follow = true; ds.push(d); }
+      out.push({ name: s.name, feel: s.feel, arp, ...(ds.length ? { drones: ds } : {}), why: s.why || s.feel }); } return out;
+  }
+  const ask = setupAsk({ facts: async () => songFacts(), status: x => api.status?.(x), play: async list => { void sound(); try { await suggestSets(await fromClaude(list)); } catch (e) { api.status?.(e.message); } } });
+  async function wearSet(s) {
+    const b = setBefore; if (!b) return; if (keyArp.second) setSecond(null); const root = 48 + key().root - (key().root > 6 ? 12 : 0);
+    if (!s.drones) { const { drawn, when, second, ...arp } = clone(s.arp); await playScene(-1, null, { ...clone(b.scene), name: s.name, keyArp: { ...clone(ARP_BLANK), ...arp, on: true, latch: true }, latched: b.scene.latched.length ? b.scene.latched : [root], patterns: drawn ? [drawn] : [] }); api.warmExtras?.(); api.redrawSynth?.(); return; }
+    if (!split.on) setSplit(true); const ds = SEATS.map(i => s.drones[i] ? fullDrone(clone(s.drones[i])) : null), { drawn, when, second, ...arp } = clone(s.arp), n = s.drones.length;
+    split.group = n; split.hold = true; apart.who = '';
+    await playScene(-1, null, { ...clone(b.scene), name: s.name, drones: ds, live: ds.map(d => d ? 12 * (d.octave + 1) + key().root + shiftOf(d) : null), roots: SEATS.map(() => null), octs: SEATS.map(() => null), act: SEATS.map(i => i < n), sung: [], link: 'fit', chord: -1, keyArp: { ...clone(ARP_BLANK), ...arp, on: true, latch: true }, latched: [root], patterns: drawn ? [drawn] : [] });
+    api.warmExtras?.(); renderScreen();
+  }
+  async function setBack() {
+    const b = setBefore; if (!b) return; setBefore = null; if (!split.on && b.on) setSplit(true); await playScene(b.now, null, b.scene); split.group = b.group; split.hold = b.hold; if (b.second) { keyArp.second = b.second; if (arpOwn2) arpOwn2.gain.value = b.second.level; } if (!b.on) setSplit(false); apart.who = ''; save(); renderRow(); drawKeys(); renderScreen();
+  }
   function rollEditor() { if (typeof ui.roll.who === 'number' && !seen().includes(ui.roll.who)) ui.roll.who = 0; return rollPanel(rollHooks, ui.roll); }
+  // A folded group of preset cards. It remembers whether you had it open.
+  const foldsOpen = {}; function foldUp(host, what, label, here = false) { const k = what + label, box = el('details', 'px-fold'), inside = el('div', 'px-recipes'); box.open = foldsOpen[k] ?? here; box.ontoggle = () => { if (box.isConnected) foldsOpen[k] = box.open; }; box.append(el('summary', '', label), inside); host.append(box); return inside; }
+  const plainDrone = () => fullDrone(Object.assign(droneBase('My drone'), { voicing: 'root', wave: 'sawtooth', unison: 1, cutoff: 1200, q: .8, sub: .2, grit: 0, air: 0, beat: 0, swell: .4, space: .15, osc: { type: 'none', rate: .1, depth: 0 } }));
   function setPicker() {
-    const box = el('details', 'dk-again px-sets'), mine = read('phase:drone-sets', []); box.open = ui.sets ?? !drones.some(Boolean); box.ontoggle = () => { if (box.isConnected) ui.sets = box.open; };
+    const box = el('details', 'dk-again px-sets'), mine = read('phase:drone-sets', []); box.open = !!ui.sets; box.ontoggle = () => { if (box.isConnected) ui.sets = box.open; };
     box.append(el('summary', '', 'Sets of three drones'));
     const group = (label, items) => { if (!items.length) return; const w = el('div', 'px-recipes'); for (const [n, about, load] of items) { const b = button('', load); b.append(el('b', '', n), el('small', '', about)); w.append(b); } box.append(el('p', 'px-label', label), w); };
     group('Your sets', mine.map(x => [x.name, x.drones.filter(Boolean).map(d => d.name).join(' · '), () => loadSet(x.drones, x.name)]));
     for (const [kind, label] of [['good', 'Go well together'], ['rub', 'Fight each other, on purpose']]) group(label, Object.entries(DRONE_SETS).filter(([, x]) => x.kind === kind).map(([n, x]) => [n, x.about, () => loadSet(setFrom(n), n)]));
-    const line = el('div', 'px-line'); if (drones.filter(Boolean).length > 1) line.append(togetherB = button(allOn() ? '■ Stop all' : '▶ Hear all together', togetherNow, 'primary')); box.append(line); return box;
+    return box;
   }
   // One spectrum, kept from page to page of the editor so it never blinks.
   const strip = spectrumStrip({ drones: () => live.map((r, i) => r && drones[i] ? { i, name: drones[i].name, notes: r.notes, tap: r.eng.tap } : null).filter(Boolean), editing: () => ui.drone, synth: () => api.synthTap?.(), song: () => api.songTap?.(), guide: () => api.guide?.('look') });
   function droneEditor() {
     if (!seen().includes(ui.drone)) ui.drone = 0; const box = el('div', 'px-editor'), i = ui.drone, d = drones[i];
-    box.append(setPicker(), slotTabs(seen().map(k => drones[k]), i, 'Drone', j => { ui.drone = j; ui.step.drone = drones[j] ? Math.max(1, ui.step.drone) : 0; renderLab(); }));
-    const recipes = (label, use) => { const wrap = el('div', 'px-recipes'); for (const [kind, names] of [...(oldLabDrone() ? [['From before', ['My old drone']]] : []), ...DRONE_KINDS]) { wrap.append(el('h5', 'px-kind', kind)); for (const n of names) { const r = DRONE_PRESETS[n] || { about: 'The sound you left in the old Drone Lab.' }; const b = button('', () => use(n), d?.name === n ? 'on' : ''); b.append(el('b', '', n), el('small', '', r.about)); wrap.append(b); } } const h = el('div', 'px-line'); h.append(el('span', 'px-label', label)); return [h, wrap]; };
-    const start = (made, name) => { stash(i); const old = d && clone(d), root = null; if (live[i]) droneOff(i, true); drones[i] = made; ui.step.drone = 1; save(); renderRow(); drawKeys(); void droneOn(i, root, true).then(renderLab); renderLab();
+    if (made().length > 1) { const line = el('div', 'px-line'); line.append(togetherB = button(allOn() ? '■ Stop all' : '▶ Hear all together', togetherNow, 'primary')); box.append(line); }
+    box.append(slotTabs(seen().map(k => drones[k]), i, 'Drone', j => { ui.drone = j; if (!drones[j]) ui.step.drone = 0; renderLab(); }));
+    const recipes = (label, use) => { const wrap = el('div', 'px-recipes'); for (const [kind, names] of [...(oldLabDrone() ? [['From before', ['My old drone']]] : []), ...DRONE_KINDS]) { const into = foldUp(wrap, 'drone', kind, names.includes(d?.name)); for (const n of names) { const r = DRONE_PRESETS[n] || { about: 'The sound you left in the old Drone Lab.' }; const b = button('', () => use(n), d?.name === n ? 'on' : ''); b.append(el('b', '', n), el('small', '', r.about)); into.append(b); } } const h = el('div', 'px-line'); h.append(el('span', 'px-label', label)); return [h, wrap]; };
+    const start = (made, name) => { stash(i); const old = d && clone(d), root = null; if (live[i]) droneOff(i, true); drones[i] = made; ui.step.drone = 0; save(); renderRow(); drawKeys(); void droneOn(i, root, true).then(renderLab); renderLab();
       if (old && needsSave('drone', old)) nudge('Replaced “' + old.name + '”, which wasn’t saved.', [['↶ Undo', () => { const on = live[i]; if (on) droneOff(i, true); drones[i] = fullDrone(old); save(); renderRow(); renderLab(); drawKeys(); if (on) void droneOn(i, null, true); }]]); };
     const mineList = () => { const list = read('phase:drone-presets', []); if (!list.length) return []; const w = el('div', 'px-chips'); w.append(el('span', 'px-label', 'Drones you saved'), ...list.map(x => dateChip(x, () => { const { when, ...rest } = clone(x); start(Object.assign(fullDrone(rest), { name: x.name.slice(0, 18), saved: x.name })); }, 'chip'))); return [w]; };
-    if (!d) { box.append(button('🎲 Roll one that fits what’s playing', () => openRoll(i)), ...mineList(), ...recipes('Pick a sound to start drone ' + (i + 1) + ' from', n => start(madeFrom(n)))); return box; }
+    if (!d) { const line = el('div', 'px-line'); line.append(button('＋ Start with a plain drone', () => start(plainDrone()), 'primary'), button('🎲 Roll one that fits', () => openRoll(i))); box.append(line, ...mineList(), ...recipes('Or start from a preset', n => start(madeFrom(n))), setPicker()); return box; }
     const upd = (fn, glide) => { if (drones[i] !== d) { renderLab(); return; } fn(d); ui.touched.add(i); save(); droneRefresh(i, glide); renderRow(); sayBeat(); tell(); }, show = () => setTimeout(renderLab, 0);
     // Touching a pulse, movement or arp control always does something: it switches its section on. The page redraws after the finger lifts.
     let late = false; const lateShow = () => { if (late) return; late = true; addEventListener('pointerup', () => { late = false; show(); }, { once: true }); };
@@ -1660,7 +1736,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     const only = d.arp.on && d.arp.only, ownWave = d.arp.sound === 'wave', voice = !ARP_SOUNDS[d.arp.sound], heldOff = 'Silent while Arpeggio only is on', useWave = heldOff, many = droneNotes(d, homeRoot(d)).length > 1;
     const onlyNote = () => { const line = el('div', 'px-line px-only'); line.append(el('p', 'px-hint', 'Arpeggio only is on, so you hear just this drone’s arp. The grey controls shape the held note underneath.'), button('Hear the held note too', () => { upd(x => x.arp.only = false); show(); }), ...(ownWave ? [] : [button('Use these on the arp', () => { upd(x => x.arp.sound = 'wave'); show(); })])); return line; };
     // Beating and Pure tuning need two notes, and those are chosen on another step.
-    const oneNote = () => { const line = el('div', 'px-line px-only'); line.append(el('p', 'px-hint', 'This drone plays one note, so there is nothing for it to beat against.'), button('Choose a voicing', () => { ui.step.drone = 1; renderLab(); requestAnimationFrame(() => { const x = [...document.querySelectorAll('details[data-px=drones] .px-choice')].find(n => /^Voicing/.test(n.textContent)); x?.scrollIntoView({ block: 'center' }); x?.classList.add('px-here'); setTimeout(() => x?.classList.remove('px-here'), 2600); }); }, 'primary')); return line; };
+    const oneNote = () => { const line = el('div', 'px-line px-only'); line.append(el('p', 'px-hint', 'This drone plays one note, so there is nothing for it to beat against.'), button('Choose a voicing', () => { ui.step.drone = 0; renderLab(); requestAnimationFrame(() => { const x = [...document.querySelectorAll('details[data-px=drones] .px-choice')].find(n => /^Voicing/.test(n.textContent)); x?.scrollIntoView({ block: 'center' }); x?.classList.add('px-here'); setTimeout(() => x?.classList.remove('px-here'), 2600); }); }, 'primary')); return line; };
     // Sliders that wake up others redraw the page when they leave or reach zero.
     const wakes = (label, k, ...rest) => { const was = d[k] > 0, n = sl(label, k, ...rest), input = n.querySelector('input'); input.addEventListener('input', () => { if ((d[k] > 0) !== was) lateShow(); }); return n; };
     const aud = button(live[i] ? '■ Stop drone' : '▶ Hear drone', () => { live[i] ? droneOff(i) : void droneOn(i); setTimeout(renderLab, 120); }, 'primary');
@@ -1687,8 +1763,8 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     if (nextEmpty != null) after.append(button('Next: make drone ' + (nextEmpty + 1), () => { ui.drone = nextEmpty; ui.step.drone = 0; renderLab(); }, 'primary'));
     if (drones.filter(Boolean).length > 1) after.append(button('💾 Save them as a set', () => api.library?.('dset')));
     after.append(button('Play it on the keys', () => { split.sel = i; api.view('play'); setSplit(true); }), button('Go to Play', () => api.view('play')));
-    const S = [['Start', []], ['Notes', []], ['Sound', []], ['Movement', []], ['Pulse', []], ['Space', []], ['Save', []]], add = (n, ...nodes) => S[n][1].push(...nodes);
-    add(0, button('🎲 Roll one that fits what’s playing', () => openRoll(i)), ...mineList(), ...recipes('Swap this drone for', n => start(madeFrom(n))));
+    const S = [['Presets', []], ['Notes', []], ['Sound', []], ['Movement', []], ['Pulse', []], ['Space', []], ['Save', []]], add = (n, ...nodes) => S[n][1].push(...nodes);
+    add(0, button('🎲 Roll one that fits what’s playing', () => openRoll(i)), ...mineList(), ...recipes('Swap this drone for', n => start(madeFrom(n))), setPicker());
     add(2, 
       sl('Intensity · opens everything at once', 'intensity', 0, 1, .01, pct), slider('Volume', 0, 1, .01, QUICK.level[1].get(d), v => upd(x => QUICK.level[1].set(x, v)), pct)
 ); add(1, ...(split.roots[i] != null && !d.ride ? [(() => { const l = el('div', 'px-line px-only'); l.append(el('p', 'px-hint', 'It stays on ' + noteName(placedOn(i)) + ', the note you gave it.'), button('Let it follow ' + (d.follow ? 'the key' : 'its own setting') + ' again', () => { split.roots[i] = null; save(); if (live[i]) void droneOn(i, null, true); renderRow(); show(); })); return l; })()] : []), choice('Voicing', Object.entries(DRONE_VOICINGS).map(([k, [n]]) => [k, n]), d.voicing, v => { upd(x => x.voicing = v, .25); show(); }),
@@ -1708,7 +1784,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
 ); add(4, toggle('Pulse and arp start again on every bar', d.barLock, v => upd(x => x.barLock = v)), toggle('Pulse in time with the song', d.pulse.on, v => { upd(x => x.pulse.on = v); }), choice('Pulse every', DIVS.map(([t, v]) => [v, t]), d.pulse.div, v => { pulse(q => q.div = +v); show(); }),
       slider('Gate · lower = bigger gap', .05, 1, .01, d.pulse.gate, v => pulse(q => q.gate = v), pct), slider('Pulse attack (s)', .001, .6, .001, d.pulse.attack, v => pulse(q => q.attack = v)), slider('Pulse decay (s)', .005, 1.5, .005, d.pulse.decay, v => pulse(q => q.decay = v)), slider('Pulse depth', 0, 1, .01, d.pulse.depth, v => pulse(q => q.depth = v), pct), morePulse(),
       sect('An arp inside this drone', 'separate from your main arp'), toggle('Arpeggiate the drone’s notes', d.arp.on, v => { upd(x => x.arp.on = v); show(); }), toggle('Arpeggio only (no held drone)', d.arp.only, v => { arp(a => a.only = v); show(); }),
-      choice('Arp rate', ARP_DIVS.map(([t, v]) => [v, t]), d.arp.div, v => { arp(a => a.div = +v); show(); }), choice('Arp pattern', ARP_PATTERNS, d.arp.pattern, v => { arp(a => a.pattern = v); show(); }), choice('Arp octaves', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], d.arp.oct, v => { arp(a => a.oct = +v); show(); }), soundChoice('Arp voice', d.arp.sound, true, v => { arp(a => a.sound = v); show(); }),
+      choice('Arp rate', ARP_DIVS.map(([t, v]) => [v, t]), d.arp.div, v => { arp(a => a.div = +v); show(); }), choice('Arp pattern', ARP_PATTERNS, d.arp.pattern, v => { arp(a => a.pattern = v); show(); }), choice('Arp octaves', [[1, '1'], [2, '2'], [3, '3'], [4, '4']], d.arp.oct, v => { arp(a => a.oct = +v); show(); }), soundChoice('Arp voice', d.arp.sound, true, v => { arp(a => arpWears(a, v)); show(); }),
       slider('Arp note length', .1, 1, .01, d.arp.gate, v => arp(a => a.gate = v), pct), slider('Arp volume', 0, 1, .01, d.arp.level, v => arp(a => a.level = v), pct),
 ); add(5, wakes('Reverb', 'space', 0, 1, .01, pct), dim(sl('Room size (s)', 'size', 1, 9, .5), !(d.space > 0), 'Turn Reverb up first'), wakes('Echo', 'echo', 0, 1, .01, pct), dim(choice('Echo time', DIVS.map(([t, v]) => [v, t]), d.echoDiv, v => upd(x => x.echoDiv = +v)), !(d.echo > 0), 'Turn Echo up first'),
       sl('Duck · dips under your synth notes', 'duck', 0, 1, .01, pct), ...(only ? [onlyNote()] : []), dim(sl('Swell in (s) · heard when it starts', 'swell', .01, 8, .01), only, heldOff), sl('Fade out (s) · the last note, arp note or pulse dies away when it stops', 'release', .05, 8, .01),
@@ -1723,7 +1799,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   function arpEditor() {
     const box = el('div', 'px-editor'), pct = v => Math.round(v * 100) + '%', told = el('span', 'px-told'), tell = () => { const open = needsSave('arp'); told.textContent = open ? '● not saved yet' : '✓ ' + (keyArp.name || 'plain arp'); told.classList.toggle('open', open); }, touch = () => { ui.touched.add('arp'); save(); tell(); }, upd = fn => { fn(); arpNext = -1; touch(); renderRow(); }, show = () => setTimeout(renderLab, 0), own = keyArp.voice !== 'synth', drawn = patterns.find(p => p.id === keyArp.pattern);
     const bar = el('div', 'px-line dk-bar'); bar.append(button(demoId != null ? '■ Stop' : '▶ Hear arp', () => { arpDemo(demoId == null); show(); }, 'primary'), told); tell();
-    const cards = el('div', 'px-recipes'); for (const [n, t] of Object.entries(ARP_THEMES)) { const b = button('', () => { loadArp(themeArp(n)); ui.step.arp = 1; if (demoId == null) arpDemo(true); show(); }, keyArp.name === n ? 'on' : ''); b.append(el('b', '', n), el('small', '', t.about)); cards.append(b); }
+    const cards = el('div', 'px-recipes'), kinds = {}; for (const [n, t] of Object.entries(ARP_THEMES)) { const kind = t.div >= .5 ? 'Slow and wide' : n === 'Your own synth' || t.div < .2 || (t.fade ?? 1.5) < 1 ? 'Driving' : 'Rolling'; kinds[kind] ||= foldUp(cards, 'arp', kind, Object.entries(ARP_THEMES).some(([m, x]) => m === keyArp.name && x === t)); const b = button('', () => { loadArp(themeArp(n)); if (demoId == null) arpDemo(true); show(); }, keyArp.name === n ? 'on' : ''); b.append(el('b', '', n), el('small', '', t.about)); kinds[kind].append(b); if (keyArp.name === n) kinds[kind].parentNode.open = true; }
     const mine = savedArps(), chips = el('div', 'px-chips'); if (mine.length) chips.append(el('span', 'px-label', 'Arps you saved'), ...mine.map(a => dateChip(a, () => { loadArp(a); if (demoId == null) arpDemo(true); show(); }, 'chip' + (a.name === keyArp.name ? ' on' : ''))));
     const sh = (label, k, lo, hint) => slider(label, lo, 1, .01, keyArp.shape[k], v => { keyArp.shape[k] = v; touch(); }, pct);
     const voice = [soundChoice('Voice', keyArp.voice, false, v => { setArpVoice(v); ui.touched.add('arp'); show(); }), ...(own ? [slider('Volume', 0, 1.5, .01, keyArp.level, v => { keyArp.level = v; arpOwn?.gain.setTargetAtTime(v, now(), .02); touch(); }, pct),
@@ -1745,7 +1821,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       slider('Last note fades out (s) · 0 is off', 0, 6, .05, keyArp.fade, v => { keyArp.fade = v; touch(); }), toggle('Start again on every bar', keyArp.barLock, v => upd(() => keyArp.barLock = v))];
     const s2 = keyArp.second, two = [el('p', 'px-hint', 'A second arp plays on the same keys, with its own sound and rhythm. Pick one that moves at a different speed, or in another octave.'), arpMenu(true), ...(s2 ? secondControls(s2, show) : [])];
     const after = el('div', 'px-line'); after.append(button('Play it now', () => { if (!keyArp.on) setKeyArp(true); api.view('play'); }, 'primary'), button('Reset to a plain arp', () => { const old = savableArp(); loadArp(ARP_BLANK); nudge('Arp reset.', [['↶ Undo', () => loadArp(old)]]); }));
-    box.append(bar, ...stepper('arp', [['Start', [button('🎲 Roll one that fits what’s playing', () => openRoll('arp')), chips, el('p', 'px-label', 'Ready-made arps'), cards]], ['Voice', voice], ['Pattern', [picks, make, ...maker]], ['Feel', feel], ['2nd arp', two], ['Save', [savePanel({ what: 'arp', name: keyArp.name || 'My arp', done: !needsSave('arp'), save: storeArp, list: () => [...savedArps(), ...Object.keys(ARP_THEMES).map(name => ({ name }))] }), after]]])); return box;
+    box.append(bar, ...stepper('arp', [['Presets', [button('🎲 Roll one that fits what’s playing', () => openRoll('arp')), chips, el('p', 'px-label', 'Ready-made arps'), cards]], ['Voice', voice], ['Pattern', [picks, make, ...maker]], ['Feel', feel], ['2nd arp', two], ['Save', [savePanel({ what: 'arp', name: keyArp.name || 'My arp', done: !needsSave('arp'), save: storeArp, list: () => [...savedArps(), ...Object.keys(ARP_THEMES).map(name => ({ name }))] }), after]]])); return box;
   }
   function chordEditor() {
     const box = el('div', 'px-editor'), i = ui.chord, d = chords[i];
@@ -1916,7 +1992,9 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       if (!h || live.some(Boolean) || arpRuns()) return false; const list = h.drones.map((m, i) => m != null && drones[i] ? i : -1).filter(i => i >= 0); if (!list.length && !h.notes.length) return false;
       split.hold = h.hold; for (const i of list) void droneOn(i, h.drones[i], true); if (h.notes.length) { keyArp.latch = true; h.notes.forEach((m, k) => keyArpDown('again' + k, m)); h.notes.forEach((m, k) => keyArpUp('again' + k)); showLatched(); } save(); renderRow(); lightKeys(); renderScreen(); return true;
     },
+    suggestSets, askClaude: () => ask.open().catch(e => api.status?.(e.message)), droneArpFrom, seats: () => seen().map(i => drones[i] && [i, drones[i].name]).filter(Boolean), quality: q => { if (q) setQuality(q); return qual; },
     letGo(when) {
+      if (when === 'play' && setBefore) return;   // hearing a set over the song
       const mode = read('phase:let-go', 'play'); if (mode === 'never' || (when === 'rec' && mode !== 'both')) return; const had = live.some(Boolean) || arpRuns() || split.hold;
       if (live.some(Boolean)) live.forEach((_, i) => droneOff(i)); if (keyArp.latch) setLatch(false); if (arpRuns()) arpCut(); if (!had) return; split.hold = false; save(); renderRow(); lightKeys(); renderScreen(); api.status?.('Held keys let go and Hold is off. Touch a key to play along.');
     },
@@ -1944,6 +2022,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     isBlank: () => !drones.some(Boolean) && !chords.some(Boolean) && !pedalSlots.some(Boolean) && !scenes.length && sig(keyArp) === sig(ARP_BLANK),
     // An empty instrument: nothing sounding, no drones, no chords, a plain arp switched off. Saved sounds and patterns stay.
     blank() {
+      setBefore = null; qual = 'key'; write('phase:quality', 'key'); showQuality(); api.audition?.(null);
       wantBack = null;       scenes = []; sceneNow = -1; waiting = null; saveScenes(); arpCut(); live.forEach((_, i) => droneOff(i, true)); chordDeactivate(); beatRun.click = beatRun.beat = false; drones = SEATS.map(() => null); chords = [null, null, null, null]; pedalSlots = [null, null, null, null]; slotActive = -1; slotBefore = null;
       beats = Object.assign(clone(BEAT_PRESETS.Rock), { name: 'Rock', swing: 0, level: .75, click: .6 }); Object.assign(split, { on: false, sel: 0, hold: false, act: SEATS.map(i => !i), sung: [], link: 'exact', roots: SEATS.map(() => null) }); Object.assign(keyArp, clone(ARP_BLANK)); if (arpOwn) arpOwn.gain.value = 1;
       ui.drone = ui.chord = 0; ui.step = { drone: 0, arp: 0 }; ui.touched.clear(); forget(); save(); showFlip(); renderRow(); renderSlots(); renderLab(); drawKeys();
