@@ -1376,8 +1376,21 @@ export function setupRecorder(root,api){
     await flushSave();resetSessionState();
     const s=blankSong();s.folderId=UID();s.folderName=(typed||(file?file.name.replace(/\.[^.]+$/,''):'Song '+(folders.list.length+1))).slice(0,80);
     const {kept}=await openSong(s);if(file)await loadTrack(file,quiet,kept);await flushSave();renderFolders();q('[data-folder-name]').value='';
-    status('Folder "'+folderName()+'" is ready'+(file?' with '+file.name:' with the practice loop. Import your song below')+'.');
+    status('Folder "'+folderName()+'" is ready'+(file?' with '+file.name:' with the practice loop. Import your song below')+'.');return kept;
   }
+  // Build's first step: open a song file, start clean, listen to it, and set the tempo, bars and key from what it hears.
+  let quietIdeas=false;
+  async function learnSong(){
+    if(session?.record)throw Error('Stop recording first.');quietIdeas=true;try{await analysis(true);}finally{quietIdeas=false;}
+    const r=fit?.analysis.rhythm,k=fit?.analysis.keys[0];
+    if(r&&song.gridSource!=='hand'){adoptGrid(r);api.setTempo?.(quarterTempo(song));refreshInputs();draw();}
+    if(k)api.key?.(k.root,k.scale);scheduleSave();status(r&&k?'Song ready: tempo and key are set.':'Song ready.');return {beat:!!r||song.gridSource==='hand',key:!!k};
+  }
+  async function importSong(file,say=()=>{}){
+    if(session?.record)throw Error('Stop recording first.');
+    const kept=await newFolder(file,{name:file.name.replace(/\.[^.]+$/,''),quiet:true});api.cleanSlate?.(folderName(),kept);say('Listening for the tempo, key and chords…');return learnSong();
+  }
+  const songList=()=>folders.list.map(f=>({id:f.id,name:f.name,now:f.id===song.folderId}));
   async function switchFolder(id){
     if(id===song.folderId)return;
     await flushSave();const s=await store('get','song:'+id);if(!s){renderFolders();throw Error('That folder could not be read on this device.');}
@@ -2794,7 +2807,7 @@ export function setupRecorder(root,api){
     q('[data-results]').innerHTML='<strong>'+(whole?'Track':'Loop')+' · '+fmt(a)+'–'+fmt(b)+' s</strong><p>'+rhythm+'</p>'+keys+'<div data-keymap></div>'+(whole?'<div data-structure></div>':'')+choices;
     if(!whole)renderKeyMap();
     q('[data-fit-tools]').hidden=!recipes.length;
-    if(recipes.length){fitPanel(false);auditionBass();}
+    if(recipes.length){fitPanel(false);if(!quietIdeas)auditionBass();}
     status('Analysis complete. The current grid and sound stay active until you choose a change.');
     if(whole){q('[data-keymap]').innerHTML='<p>Looking for key changes…</p>';const map=await findKeyChanges(buffer,run,r?.bpm);
       if(map&&run===analysisRun){song.keyMap=map;scheduleSave();renderKeyMap();if(map.length>1)status('Analysis complete: '+map.length+' key areas found. Tap one to switch the pads, or turn on Follow key changes.');}
@@ -3146,6 +3159,6 @@ export function setupRecorder(root,api){
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},
     songTap:()=>ctx?backingDestination():null,setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),justPlay,quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},
-    setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength}),
+    setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength,demo:song.sourceKey==='demo'}),importSong,learnSong,songList,openSongId:switchFolder,
     undoLoop:()=>stepRegion(-1),redoLoop:()=>stepRegion(1),undoTake,canUndoLoop:()=>regionHistory.undo.some(s=>s.key===song.sourceKey)};
 }
