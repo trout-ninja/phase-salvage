@@ -32,7 +32,7 @@ export function rollPanel(h, ui) {
       const best = choose(score(list, ctx, fresh ? want : { ...want, wild: .5 }, h.taste())); ui.cards = []; ui.heard = hears(ctx); const used = new Set();
       for (const c of best) { const x = await h.level(kind, c.x); let name = fresh ? nameFor(rand, c) : x.name; for (let t = 0; t < 9 && used.has(name); t++) name = nameFor(rand, c); used.add(name); x.name = name; ui.cards.push({ x, name, why: reasons(c, ctx), smooth: 1 - c.tension, room: clamp(c.room, 0, 1), pace: c.pace, tags: c.tags, fresh: c.fresh.length }); }
       if (!fresh) ui.seen[kind].push(...best.map(c => c.x.name)); if (!ui.cards.length) note.textContent = 'Nothing fit. Unlock a part or move a slider, then roll again.';
-    } finally { ui.busy = false; } again(); h.audition(ui.cards.length ? { items: ui.cards.map(c => ({ name: c.name, why: c.why })), wear: i => tryIt(i), back: () => putBack(), keep: i => leaveOn(i) } : null); if (!ui.cards.length) h.say('Nothing fit this time. Try again.');
+    } finally { ui.busy = false; } again(); h.audition(ui.cards.length ? { items: ui.cards.map(c => ({ name: c.name, why: c.why })), auto: true, wear: i => tryIt(i), back: () => putBack(), keep: i => leaveOn(i) } : null); if (!ui.cards.length) h.say('Nothing fit this time. Try again.');
   }
   // ✓ on the bar: it stays on, and nothing is saved until you ask.
   function leaveOn(i) { h.audition(null); const name = ui.cards[i]?.name; settle(); again(); h.say((name ? '“' + name + '” is on' : 'It’s on') + '. 💾 saves it for good.'); }

@@ -11,5 +11,5 @@ export function setupAudition({ status, songOn }) {
     text.append(el('b', '', x ? x.name : n + ' ideas ready'), el('small', '', x ? (at + 1) + ' of ' + n + (x.why ? ' · ' + x.why : '') : 'Tap ▶ to hear the first one'));
     bar.replaceChildren(btn('◂', () => go(at < 0 ? n - 1 : at - 1), '', 'Hear the one before'), btn(x ? '↻' : '▶', () => go(Math.max(0, at)), 'aud-play', x ? 'Hear it again' : 'Hear the first one'), btn('▸', () => go(at + 1), '', 'Hear the next one'), ...(set.song ? [btn('♫', () => songOn?.(), 'aud-song', 'Play or stop your song with it')] : []), ...(set.more ? [btn('🎲', () => set.more(), '', 'Make three new ones')] : []), text, btn('✓', () => { const i = at, s = set; close(false); s.keep(i); }, 'aud-keep', 'Keep this one'), btn('✕', () => close(true), '', 'Close, and put my own sound back')); bar.querySelector('.aud-keep').disabled = !x;
   }
-  return { open, close: () => close(false), get at() { return at; }, get on() { return !!set; }, mark(i) { if (set && at !== i) { at = i; draw(); } } };
+  return { open, close: () => close(false), settle() { if (!set) return; const i = at, s = set; close(false); if (i >= 0) s.keep(i); }, get at() { return at; }, get on() { return !!set; }, mark(i) { if (set && at !== i) { at = i; draw(); } } };
 }

@@ -73,6 +73,7 @@ export function setupPadRange({read,store,noteName,onRemap,status}) {
   };
   refresh();
   return {
+    oct:{at:()=>Math.round((range.base-28)/12),can:d=>range.base+12*d>=0&&range.base+12*d<=maxBase(range.rows),move:d=>{const b=range.base+12*d;if(b>=0&&b<=maxBase(range.rows))set({...range,base:b});}},
     get rows(){return range.rows;},
     soundingBase(shift){
       let base=range.base+shift;

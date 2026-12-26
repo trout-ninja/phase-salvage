@@ -15,7 +15,7 @@
 <header class="chrome">
 <div class="brand"><span class="brand-mark" aria-hidden="true">ϟ</span><span>PHASE SALVAGE</span></div>
 <button type="button" id="version"></button>
-<nav aria-label="Instrument screens"><button data-tab="play" class="active" aria-current="page">Play</button><button data-tab="synth">Sounds</button><button data-tab="drones" hidden>Drones</button><button data-tab="lab">Lab</button><button data-tab="takes">Takes</button><button data-tab="learn">Learn</button></nav>
+<nav aria-label="Instrument screens"><button data-tab="play" class="active" aria-current="page">Play</button><button id="build-tab" type="button">Build</button><button data-tab="song" hidden>Song</button><button data-tab="synth" hidden>Synth</button><button data-tab="arp" hidden>Arp</button><button data-tab="drones" hidden>Drones</button><button data-tab="lab">Lab</button><button data-tab="takes">Takes</button><button data-tab="learn">Learn</button></nav>
 <button id="help" data-tab="manual" aria-label="Manuals" title="Manuals">?</button>
 <div class="rotate-hint" aria-hidden="true"><span class="rotate-phone"></span><span>Turn sideways<b>full instrument</b></span></div>
 </header>
@@ -46,6 +46,8 @@
 <output aria-live="polite" id="status">Tap a pad to play</output>
 </div>
 </section>
+<section id="song" class="screen panel" aria-label="Song" hidden><div class="panel-body" id="song-content"></div></section>
+<section id="arp" class="screen panel" aria-label="Arp" hidden><div class="panel-body" id="arp-content"></div></section>
 <section id="drones" class="screen panel" aria-label="Drones" hidden><div class="panel-body" id="drones-content"></div></section>
 <section id="synth" class="screen panel" aria-label="Synth" hidden><div class="panel-body" id="synth-content"></div></section>
 <section id="lab" class="screen panel" aria-label="Voice Lab" hidden><div class="panel-body" id="lab-content"></div></section>
