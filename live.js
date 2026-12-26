@@ -1,10 +1,23 @@
 // Phase Salvage · Live: nothing but notes. Each voice you switch on gets its own set of buttons, and they fill whatever room there is.
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
 const DRONES = [0, 1, 2, 3], VOICES = [...DRONES, 'arp', 'synth'];
-export function setupLive({ host, api, kit, scales, noteName, read, store }) {
+export function setupLive({ host, api, kit, scales, noteName, read, store, recorder }) {
   const set = { off: [], synth: false, all: false, go: 1, ...read('phase:live', {}) }, keep = () => store('phase:live', set), fingers = new Map();
   const btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; }, mark = (b, on) => { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', String(!!on)); return b; };
-  const top = el('div', 'lv-top'), line = el('div', 'lv-line'), extra = el('div', 'lv-line lv-extra'), board = el('div', 'lv-board'), page = el('div', 'lv-page'); page.append(top, line, extra, board); host.append(page); extra.hidden = true;
+  const top = el('div', 'lv-top'), line = el('div', 'lv-line'), extra = el('div', 'lv-line lv-extra'), after = el('div', 'lv-line lv-after'), board = el('div', 'lv-board'), page = el('div', 'lv-page'); page.append(top, line, after, extra, board); host.append(page); extra.hidden = after.hidden = true;
+  /* recording, without leaving this page */
+  const rec = btn('●', () => void tapRec(), 'lv-rec'); rec.setAttribute('aria-label', 'Record'); let was = false, busy = false;
+  const oops = e => api.status?.(e?.message || 'That didn’t work. Try again.'), clockAt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  async function tapRec() { if (busy) return; busy = true; setTimeout(() => { busy = false; }, 500); after.hidden = true; line.hidden = false; try { await recorder.quickRecord(); } catch (e) { oops(e); } showRec(); }
+  function takeDone(on) { after.hidden = !on; line.hidden = on; }
+  { const hear = btn('▶ Hear it', async () => { try { await recorder.hearTake(); } catch (e) { oops(e); } }, 'lv-hear'), keepIt = btn('★ Keep', async () => { try { await recorder.quickKeep(); takeDone(false); } catch (e) { oops(e); } }, 'lv-keep'), again = btn('● Again', () => void tapRec()), out = btn('✕', () => takeDone(false)); out.setAttribute('aria-label', 'Leave it in Takes'); after.append(hear, keepIt, again, out); }
+  function showRec() {
+    if (!here()) return; const t = recorder.trackInfo(), on = !!(t.recording || t.free), text = document.querySelector('[data-clock]')?.textContent || '', count = on ? +(text.match(/count (\d+)/)?.[1] || 0) : 0, soon = on && !count && !t.free && t.startsIn > 0;
+    const say = !on ? '●' : count ? '■ ' + count : soon ? '■ in ' + Math.ceil(t.startsIn) : '■ ' + clockAt(t.free ? Math.max(0, t.free.t) : (t.progress || 0) * (t.b - t.a)); if (rec.textContent !== say) rec.textContent = say; top.classList.toggle('recording', on); top.classList.toggle('counting', !!(count || soon)); rec.setAttribute('aria-label', on ? 'Stop recording' : 'Record');
+    const big = count ? String(count) : ''; if ((board.dataset.count || '') !== big) { if (big) board.dataset.count = big; else delete board.dataset.count; }
+    if (was && !on) { const d = document.querySelector('dialog[open]'); takeDone(!d && t.takes > 0); } was = on; if (on && !after.hidden) takeDone(false);
+    const h = after.querySelector('.lv-hear'), ht = t.auditioning ? '■ Stop' : '▶ Hear it'; if (h.textContent !== ht) h.textContent = ht; const song = extra.firstElementChild, st = t.playing && !on ? '■ Song' : '▶ Song'; if (!extra.hidden && song && song.textContent !== st) song.textContent = st;
+  }
   const here = () => document.body.dataset.view === 'live';
   const has = v => typeof v !== 'number' || !!kit.drone(v), shown = v => has(v) && (v === 'synth' ? set.synth : !set.off.includes(v)), name = v => typeof v === 'number' ? 'Drone ' + (v + 1) : v === 'arp' ? 'Arp' : 'Synth';
   const list = () => { const l = VOICES.filter(shown); return l.length ? l : ['arp']; }, seats = () => DRONES.filter(i => i < 3 || kit.drone(i));
@@ -64,12 +77,12 @@ export function setupLive({ host, api, kit, scales, noteName, read, store }) {
   function controls() {
     const l = list(), chips = [...seats(), 'arp', 'synth'].map(v => { const b = btn(typeof v === 'number' ? has(v) ? String(v + 1) : '＋' : name(v), () => { if (!has(v)) { set.off = set.off.filter(x => x !== v); keep(); kit.find(v); draw(); return; } if (v === 'synth') set.synth = !set.synth; else set.off = set.off.includes(v) ? set.off.filter(x => x !== v) : [...set.off, v]; if (!VOICES.some(shown)) { if (v === 'synth') set.synth = true; else set.off = set.off.filter(x => x !== v); api.status?.('One voice has to stay.'); } keep(); draw(); }, 'v-' + v); b.dataset.v = v; b.setAttribute('aria-label', has(v) ? 'Show ' + name(v) + (typeof v === 'number' ? ', ' + kit.drone(v).name : '') : 'Add drone ' + (v + 1)); return mark(b, l.includes(v) && has(v)); });
     const out = btn('✕', () => api.view('play'), 'lv-x'), more = mark(btn('⋯', () => { extra.hidden = !extra.hidden; draw(); }, 'lv-more'), !extra.hidden); out.setAttribute('aria-label', 'Back to Play'); more.setAttribute('aria-label', 'More'); const running = DRONES.some(i => kit.root(i) != null) || kit.arpHeld().length > 0, stop = btn('■', () => { kit.stopAll(); draw(); }, 'lv-stop' + (running ? ' on' : '')); stop.setAttribute('aria-label', 'Stop everything');
-    top.replaceChildren(out, ...chips, stop, more);
+    top.replaceChildren(out, ...chips, rec, stop, more);
     const seg = el('div', 'lv-seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'A drone button plays'); for (const [n, t] of [[1, 'Lone'], [2, 'Pair'], [3, 'Triad']]) seg.append(mark(btn(t, () => { set.go = n; keep(); controls(); api.status?.(['Each drone button moves its own drone.', 'A drone button moves two drones: the note and its fifth.', 'A drone button moves three drones: the whole chord.'][n - 1]); }), set.go === n));
     if (document.activeElement?.closest?.('.lv-line') !== line || document.activeElement.tagName !== 'SELECT') line.replaceChildren(kit.whenMenu(), seg, api.quality);
-    if (!extra.hidden) { const rec = document.getElementById('rec'), play = document.getElementById('back-play'), song = btn(play.textContent.trim() === '■' ? '■ Song' : '▶ Song', () => play.click()), take = btn(rec.textContent.trim() || '● Rec', () => rec.click()); extra.replaceChildren(song, take, mark(btn(set.all ? 'All notes' : 'In key', () => { set.all = !set.all; keep(); draw(); }), set.all), btn('🎚 Mix', () => api.mixOpen()), btn('Build ›', () => api.openBuild())); }
+    if (!extra.hidden) extra.replaceChildren(btn('▶ Song', () => document.getElementById('back-play').click()), mark(btn(set.all ? 'All notes' : 'In key', () => { set.all = !set.all; keep(); draw(); }), set.all), btn('🎚 Mix', () => api.mixOpen()), btn('🎨', () => api.palette.toggle(), 'lv-pal'), btn('Build ›', () => api.openBuild()));
   }
-  setInterval(() => { if (!here() || extra.hidden || document.hidden) return; const rec = document.getElementById('rec'), play = document.getElementById('back-play'), b = extra.children; if (b[1] && b[1].textContent !== rec.textContent.trim()) b[1].textContent = rec.textContent.trim(); const t = play.textContent.trim() === '■' ? '■ Song' : '▶ Song'; if (b[0] && b[0].textContent !== t) b[0].textContent = t; }, 300);
+  setInterval(() => { if (!document.hidden) showRec(); }, 100);
   new ResizeObserver(() => draw()).observe(board); addEventListener('phase-key', () => draw()); addEventListener('phase-tab', e => { if (e.detail === 'live') { sig = ''; kit.enter(); draw(); requestAnimationFrame(() => draw()); } else { drop(); api.qualityHome(); } });
   return { draw, lights };
 }
