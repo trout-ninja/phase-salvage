@@ -21,7 +21,7 @@ export function setupLibrary({ api, extras, status }) {
     arp: { tab: 'Arp', noun: 'arp', list: () => read('phase:arp-presets', []), put: v => write('phase:arp-presets', v), now: () => extras()?.currentArp(), origin: () => extras()?.currentArp()?.name || '', title: () => extras()?.currentArp()?.name || 'My arp',
       load: e => extras().loadArp(clone(e)), saved: e => extras().nameArp(e.name) },
     setup: { tab: 'Session', noun: 'session', about: 'Your synth, drones, arp, chords, beat, key and levels together.', list: () => read('phase:setups', []), put: v => write('phase:setups', v), now: () => snapshot(), origin: () => read('phase:setup-name', ''), title: () => read('phase:setup-name', '') || 'My session',
-      load: e => { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); write('phase:setup-name', e.name); }, saved: e => write('phase:setup-name', e.name) }
+      load: e => swap(e), saved: e => write('phase:setup-name', e.name) }
   };
   const snapshot = () => ({ patch: api.getPatch(), play: extras().getSetup(), settings: api.getSettings(), levels: { bass: api.bassVolume(), drone: api.droneVolume() } });
   const same = (kind, a, b) => kind === 'setup' ? bare({ ...a, when: 0 }) === bare({ ...b, when: 0 }) : bare(a) === bare(b);
@@ -75,14 +75,20 @@ export function setupLibrary({ api, extras, status }) {
       const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play, dset: v => Array.isArray(v?.drones), arp: v => v && typeof v.voice === 'string' && typeof v.pattern === 'string' };
       for (const [k, K] of Object.entries(kinds)) { const list = K.list(), add = []; for (const v of Array.isArray(data[k]) ? data[k] : []) { if (!good[k](v) || typeof v.name !== 'string') continue; const twin = list.find(x => x.name === v.name); if (twin && same(k, twin, v)) continue; add.push({ ...v, name: copyName(v.name.slice(0, 60), [...list, ...add].map(x => x.name)) }); } if (add.length && K.put([...add, ...list]) !== false) n += add.length; }
       return { n, data }; }
+  // Go to another desk and back, and it is still the way you left it. A desk that was never saved is kept in the list.
+  function leave(to) { const K = kinds.setup, name = K.origin(), from = K.list().find(v => v.name === name), L = read('phase:left-setup', {}); if (extras().isBlank()) return true; if (!from) return stash('Before ' + to) !== false; delete L[name]; const now = { ...clone(snapshot()), name }; if (!same('setup', from, now)) L[name] = now; const all = Object.keys(L); if (all.length > 5) delete L[all[0]]; return write('phase:left-setup', L); }
+  function swap(e, fresh = false) {
+    const mine = !fresh && kinds.setup.origin() !== e.name && read('phase:left-setup', {})[e.name]; if (!fresh && leave(e.name) === false) { status('This phone has no room to keep your desk first, so nothing was changed.'); return; }
+    extras().blank(); wear(mine || e); write('phase:setup-name', e.name); status('“' + e.name + '” is on.'); if (mine) extras().nudge?.('“' + e.name + '” is back the way you left it.', [['↺ Start it fresh', () => { const L = read('phase:left-setup', {}); delete L[e.name]; write('phase:left-setup', L); swap(e, true); }]]);
+  }
   // A whole desk from a file, in one step. What you had is saved first.
   async function openFile(file) {
     let got; try { got = bring(await file.text()); } catch { return { say: 'That is not a Phase Salvage file.' }; } const s = got.data.setup?.[0]; if (!s?.patch || !s.play) return { say: got.n ? 'Added ' + got.n + ' sound' + (got.n > 1 ? 's' : '') + ' to your lists.' : 'Everything in that file is already here.' };
-    const before = extras().isBlank() ? null : stash('Before ' + s.name); if (before === false) return { say: 'This phone has no room to save your desk first, so nothing was changed.' }; const back = clone(snapshot()); extras().blank(); wear(s); write('phase:setup-name', s.name); return { name: s.name, kept: before?.name, back: () => { extras().blank(); wear(back); } };
+    const listed = kinds.setup.list().some(v => v.name === kinds.setup.origin()), before = extras().isBlank() ? null : listed ? leave(s.name) && {} : stash('Before ' + s.name); if (before === false) return { say: 'This phone has no room to save your desk first, so nothing was changed.' }; const back = clone(snapshot()); extras().blank(); wear(s); write('phase:setup-name', s.name); return { name: s.name, kept: before?.name, back: () => { extras().blank(); wear(back); } };
   }
   // Keep a copy of everything without opening the sheet. False means the phone is out of room.
   function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
   // A whole setup, put on without touching the saved list. Songs use it to bring their own sounds back.
   function wear(e) { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
-  return { open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
+  return { swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }

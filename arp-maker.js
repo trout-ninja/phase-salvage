@@ -1,7 +1,7 @@
 // Phase Salvage · arp patterns you draw yourself, the ready-made ones, and whole arp themes.
 // A pattern is n steps. Each step says which chord notes play (r: 0 is the lowest), an octave shift (o), an accent (a) and whether it holds into the next step (t).
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-export const ROWS = 5, MAX_STEPS = 16;
+export const ROWS = 5, MAX_STEPS = 32;
 const step = (r = [], x = {}) => ({ r, o: 0, a: 0, t: 0, ...x });
 // '1' is the lowest note, '.' a rest, '(13)' two notes together. After a note: '^' octave up, 'v' octave down, '!' accent, '-' hold.
 function read(text) {
