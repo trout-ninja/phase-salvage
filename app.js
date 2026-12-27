@@ -33,7 +33,6 @@ import { setupBassMonitor } from './bass-monitor.js';
 import { setupTakePlayback } from './take-playback.js';
 import { setupPlayLoop } from './play-loop.js';
 import { makeEngine, presets, isRetired, defaultPatch, makeFactoryPatch, pedalDefs } from './engine.js';
-import { setupLab } from './lab.js';
 import { setupRecorder } from './recorder.js';
 import { setupLearn } from './learn.js';
 import { setupPlayExtras } from './play-extras.js';
@@ -518,8 +517,9 @@ for(const [target,type] of [[document,'visibilitychange'],[window,'pagehide']])t
 window.addEventListener('blur',releaseInputs);
 
 function show(name){
-  if(!['play','live','song','synth','arp','drones','lab','takes','learn','manual'].includes(name))return;
-  releaseInputs();if(currentView==='lab')lab?.stopAudition?.();
+  if(name==='lab')name='song';
+  if(!['play','live','song','synth','arp','drones','takes','learn','manual'].includes(name))return;
+  releaseInputs();
   currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
   document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   {const on=['song','synth','arp','drones'].includes(name),b=$('#build-tab');b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
@@ -527,7 +527,7 @@ function show(name){
   window.dispatchEvent(new CustomEvent('phase-tab',{detail:name}));
 }
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab));
-Object.assign(api,{refNow,suggest:(who,quiet)=>extras.suggest(who,quiet),droneArpFrom:i=>extras.droneArpFrom(i),droneSeats:()=>extras?.seats?.()||[],takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>{if(read('phase:lab-all',false)!==true){extras?.suggest('synth');return;}show('lab');extras?.rollFor?.('synth');},takeApart:()=>{show('lab');extras?.open('soundlab');}});
+Object.assign(api,{refNow,suggest:(who,quiet)=>extras.suggest(who,quiet),droneArpFrom:i=>extras.droneArpFrom(i),droneSeats:()=>extras?.seats?.()||[],takeSounds:()=>recorder?.takeSounds?.()||[],quickSaveArp:()=>extras.quickSaveArp(),playPhrase:()=>extras.playPhrase(),soundSwitch:on=>extras.soundSwitch(on),arpSound:()=>extras.arpSound(),arpMenu:(two,start)=>extras.arpMenu(two,start),arpQuick:place=>extras.arpQuick(place),saveArp:()=>extras.saveArpBox(),starNow,justPlay:()=>recorder?.justPlay().catch(e=>status(e.message)),edited:()=>library.edited(),pickVoice,stepVoice,refNow,tossSound:ref=>soundsBox?.toss(ref),newStep:()=>{history.stamp=0;},playNote:startNote,slideNote:moveNote,endNote:stopNote,trackNow:()=>recorder?.trackInfo(),rollSynth:()=>extras?.suggest('synth'),takeApart:()=>extras?.open('soundlab')});
 setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
@@ -589,10 +589,10 @@ function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=
 window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
-const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;api.openFile=library.openFile;$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
+const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;api.openFile=library.openFile;api.deepFold=k=>extras.deepFold(k);$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
 // A dot on the button means the sound has changes you haven't saved.
 let editTimer;const markEdited=()=>{clearTimeout(editTimer);editTimer=setTimeout(()=>$('#save-sound').classList.toggle('edited',library.edited()),300);};patchSubs.add(markEdited);window.addEventListener('phase-library',markEdited);markEdited();$('#transpose').checked=transpose;
-api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.running=()=>extras?.running();api.bringBack=r=>extras?.bringBack(r);api.guide=id=>{show('manual');openGuide(id,()=>show('lab'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
+api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.running=()=>extras?.running();api.bringBack=r=>extras?.bringBack(r);api.guide=id=>{show('manual');openGuide(id,()=>show('song'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
 // Links such as index.html#lab/drones open that part of Lab.
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
@@ -619,7 +619,7 @@ api.clearBench=async()=>{
   extras.nudge(slate?'You’re in “'+slate.name+'” now, a new folder. “'+slate.from.name+'” is safe in its own.':'Clean slate.',[['↶ Bring it all back',async()=>{if(slate)try{await recorder.leaveClean(slate);}catch(e){status(e.message);return;}library.wear(had);extras.setLeft(left);leftVoices=voices;store('phase:left-synth',voices);store('phase:setup-name',name);}]],20000);return true;
 };
 extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.labExtras,slotsHost:$('#favorites'),takes:()=>recorder});
-api.harmonySteps=()=>extras.harmonySteps();api.rankSecond=p=>extras.rankSecond(p);api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});lab=setupLab($('#lab-content'),api);
+api.harmonySteps=()=>extras.harmonySteps();api.rankSecond=p=>extras.rankSecond(p);api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
 api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.audition=x=>{if(x&&!aud.on)beforeAud={at:document.body.dataset.view,desk:library.snapshot()};aud.open(x);};let beforeAud=null;addEventListener('phase-tab',e=>{if(!aud.on||!beforeAud||e.detail===beforeAud.at)return;const was=beforeAud,name=aud.name;beforeAud=null;aud.settle();if(name)extras.nudge('“'+name+'” came along, with your changes.',[['↶ Go back to mine',()=>library.wear(clone(was.desk))]],15000);});api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
@@ -677,7 +677,7 @@ const droneRail=document.createElement('label');droneRail.className='song-rail d
 droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="150" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
 const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
 droneRail.querySelector('input').oninput=e=>setDroneVolume(+e.target.value/100);window.addEventListener('phase-drone-volume',reflectDroneVolume);reflectDroneVolume();
-const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);const mix=setupMix({api,extras,recorder,range:padRange.oct});levels.prepend(mix.button);{const b=document.createElement('button');b.type='button';b.id='pal-btn';b.textContent='🎨';b.setAttribute('aria-label','Open the palette');b.onclick=()=>api.palette.toggle();mix.button.after(b);const w=document.createElement('button');w.type='button';w.id='ideas-btn';w.textContent='✨';w.setAttribute('aria-label','Ideas for whatever you are building');w.onclick=()=>api.advise.toggle();b.after(w);}{const go=document.createElement('button');go.type='button';go.id='to-build';go.textContent='🎛 Build ›';go.onclick=()=>api.openBuild();levels.append(go);}api.drawMix=mix.draw;api.mixOpen=()=>mix.toggle();api.patchOf=ref=>extras.patchOf(ref);api.padOct=padRange.oct;document.body.classList.toggle('lab-all',read('phase:lab-all',false)===true);
+const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);const mix=setupMix({api,extras,recorder,range:padRange.oct});levels.prepend(mix.button);{const b=document.createElement('button');b.type='button';b.id='pal-btn';b.textContent='🎨';b.setAttribute('aria-label','Open the palette');b.onclick=()=>api.palette.toggle();mix.button.after(b);const w=document.createElement('button');w.type='button';w.id='ideas-btn';w.textContent='✨';w.setAttribute('aria-label','Ideas for whatever you are building');w.onclick=()=>api.advise.toggle();b.after(w);}{const go=document.createElement('button');go.type='button';go.id='to-build';go.textContent='🎛 Build ›';go.onclick=()=>api.openBuild();levels.append(go);}api.drawMix=mix.draw;api.mixOpen=()=>mix.toggle();api.patchOf=ref=>extras.patchOf(ref);api.padOct=padRange.oct;
 const bassSlider=bassRail.querySelector('input'),bassReadout=bassRail.querySelector('output');
 function reflectBassVolume(){const v=Math.round(bassLevel*100);if(+bassSlider.value!==v)bassSlider.value=v;bassReadout.textContent=v+'%';}
 bassSlider.oninput=()=>setBassVolume(+bassSlider.value/100);
@@ -706,7 +706,7 @@ const playLoop=setupPlayLoop({trigger:$('#track-open'),host:$('#play'),recorder,
 setupLearn($('#learn-content'),api);
 try{setupSalvage();}catch(error){console.warn('Glass effects are off:',error);}
 // Reopen on the screen you left.
-const lastView=read('phase:view','play');show(['play','live','song','synth','arp','drones','lab','takes','learn'].includes(lastView)?lastView:'play');
+const lastView=read('phase:view','play').replace?.(/^lab$/,'song')||'play';show(['play','live','song','synth','arp','drones','takes','learn'].includes(lastView)?lastView:'play');
 function transportDisplay(){
   const t=recorder?.trackInfo?.();if(currentView!=='play'||!t)return;
   takePlayback.refresh();

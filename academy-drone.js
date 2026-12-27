@@ -134,7 +134,7 @@ A.drone.screen = function () {
   const el = h('div', { class: 'screen drone' });
   el.append(h('section', { class: 'hero' }, h('h1', null, 'Drum memory'),
     h('p', null, 'Record up to 64 seconds of drums and loop them. Each pass adds a layer, and ↶ Undo takes one off.'),
-    h('a', { class: 'card game', href: './index.html#lab/drones' }, h('i', { class: 'gico' }, '∿'), h('b', null, 'Looking for the drones? They moved to Lab'), h('span', null, 'One drone maker now, with everything that was here and more. Your last sound is waiting there as “My old drone”.'))));
+    h('a', { class: 'card game', href: './index.html#lab/drones' }, h('i', { class: 'gico' }, '∿'), h('b', null, 'Looking for the drones? They moved to Build'), h('span', null, 'One drone maker now, with everything that was here and more. Your last sound is waiting there as “My old drone”.'))));
   const scope = h('canvas', { class: 'cv' }), spec = h('canvas', { class: 'cv' }), pulseCv = h('canvas', { class: 'cv' }), tl = h('canvas', { class: 'cv tall timeline' });
   disposers.push(V.add(V.scope(scope, () => an, { ms: 60 })), V.add(V.spectrum(spec, () => an, { fundamental: () => playing ? mtof(D.root) : 0 })));
   const pulsePlot = V.plot(pulseCv, (c, w, hh) => {

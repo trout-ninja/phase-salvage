@@ -55,12 +55,12 @@ export function setupExpression(host,controls,api) {
     field.inputMode=+field.min<0?'text':'decimal';
     field.setAttribute('aria-label',t.label+' numeric value');field.value=round(v);
     unit.textContent=t.key==='cutoff'?'Hz':t.key==='vibrato'?'¢':'';
-    el('button').disabled=!s;el('button').hidden=!s;el('button').textContent=s?s.label:'No pedal';el('button').title=s?'Switch '+s.label:'Add a pedal in Lab';el('button').setAttribute('aria-pressed',String(!!s?.object.enabled));
+    el('button').disabled=!s;el('button').hidden=!s;el('button').textContent=s?s.label:'No pedal';el('button').title=s?'Switch '+s.label:'No pedal on this sound';el('button').setAttribute('aria-pressed',String(!!s?.object.enabled));
   }
   function configure(){
     const p=api.getPatch(),{values,pedals}=targets(p),t=active(p,values),s=stomp(p,pedals),[lo,hi]=bounds(p,t);
     const fill=(control,entries)=>q(control).replaceChildren(...entries.map(t=>new Option(t.label,t.id)));
-    fill('.target',values);fill('.pedal',pedals.length?pedals:[{id:'',label:'Add a pedal in Lab'}]);
+    fill('.target',values);fill('.pedal',pedals.length?pedals:[{id:'',label:'No pedal on this sound'}]);
     q('.target').value=t.id;q('.pedal').value=s?.id||'';q('.action').value=p.expression?.action||'toggle';
     for(const [id,val] of [['.heel',lo],['.toe',hi]]){const field=q(id);field.min=t.lo;field.max=t.hi;field.step=t.step||'any';field.inputMode=t.lo<0?'text':'decimal';field.value=val;}
   }

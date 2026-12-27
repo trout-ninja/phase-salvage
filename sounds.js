@@ -69,7 +69,7 @@ export function setupSounds({ api, extras }) {
       else list.append(btn('▶ Go play', goPlay, 'primary'));
     } else {
       const gs = groups(); for (const [t, items] of gs) if (items.length) { const ul = el('ul'); ul.append(...items.map(row)); list.append(el('h3', '', t), ul); }
-      if (!gs.some(g => g[1].length)) list.append(el('p', 'sd-none', view === 'picks' ? 'No favorites yet. Tap ☆ beside any sound and it goes to the top of the menus.' : 'Nothing saved here yet. Tap 💾 on Play or Save in Lab to keep a sound of your own.'));
+      if (!gs.some(g => g[1].length)) list.append(el('p', 'sd-none', view === 'picks' ? 'No favorites yet. Tap ☆ beside any sound and it goes to the top of the menus.' : 'Nothing saved here yet. Tap 💾 in Build to keep a sound of your own.'));
       if (view === 'picks' && gs[0][1].length > 1) list.append(el('p', 'sd-none', 'Drag ≡ to put them in order. ◂ and ▸ beside Voice on Play go through them.'));
     }
     const like = el('div', 'sd-tabs small sd-like'); if (kind === 'synth' && view === 'all') for (const [k, t] of [['', 'Every kind'], ...Object.entries(LIKE)]) { const b = btn(k ? MARKS[k] + ' ' + t : t, () => { tag = k; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === tag ? 'on' : ''); b.setAttribute('aria-pressed', String(k === tag)); like.append(b); }

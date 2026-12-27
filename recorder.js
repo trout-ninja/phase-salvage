@@ -2868,7 +2868,7 @@ export function setupRecorder(root,api){
       row(btn('analyze-track','Analyze track'),btn('analyze-loop','Analyze loop')),
       '<div data-results>Analyze a recording to estimate its pulse, key and bass settings.</div>',
       '<div data-fit-tools hidden>'+row('<label><input data-lock="0" type="checkbox"> Lock A</label>','<label><input data-lock="1" type="checkbox"> Lock B</label>',btn('fit','Fit'),btn('explore','Explore'))+
-      '<p data-fit-name></p><div data-tweaks></div>'+row(btn('original','Hear original'),btn('fitted','Hear fitted'),btn('stop','Stop comparison'),btn('load-fit','Open in Lab'))+'</div>'])+
+      '<p data-fit-name></p><div data-tweaks></div>'+row(btn('original','Hear original'),btn('fitted','Hear fitted'),btn('stop','Stop comparison'),btn('load-fit','Open in Build'))+'</div>'])+
     cat('sections','Sections &amp; whole song <small data-song-sum></small>',[
       '<p>A section is one part of the song you practise. Keep a take and it files itself under its section. The first take you keep there becomes the section’s take. Change it in the list.</p>',
       row(btn('sec-prev','◂ Previous section'),btn('sec-next','Next section ▸'),btn('sec-whole','Whole track')),
@@ -3090,7 +3090,7 @@ export function setupRecorder(root,api){
         case 'my-sound':{if(!fit)break;stopAudition();api.setPatch(clone(fit.original));root.querySelectorAll('[data-recipe]').forEach(b=>b.setAttribute('aria-pressed','false'));status('Back to your original sound ('+(fit.original.name||'Custom')+').');break;}
         case 'fit':case 'explore':{fitPanel(op==='explore');const p=applyFit();if(p){api.setPatch(p);status('Your sound is now '+p.name+'. Untick any change you don’t want.');}break;}
         case 'original':case 'fitted':if(!fit)throw Error('Analyze first.');await compareFit(op);break;
-        case 'load-fit':{const p=applyFit();if(!p)throw Error('Analyze first.');stopAudition();api.setPatch(p);api.view?.('lab');status('Fitted sound loaded. Use Save As in Voice Lab.');break;}
+        case 'load-fit':{const p=applyFit();if(!p)throw Error('Analyze first.');stopAudition();api.setPatch(p);api.view?.('synth');status('Fitted sound loaded. 💾 keeps it.');break;}
         case 'hear-live':case 'wav-live':await liveOriginal(op==='wav-live');break;
         case 'backup':await takeBackup();break;
       }
