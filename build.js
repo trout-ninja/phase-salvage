@@ -13,7 +13,7 @@ export function setupBuild({ api, extras, recorder, status, sessions }) {
   // Next opens the following step. If nothing is there yet, it looks for sounds that fit right away.
   function next(from) {
     const i = STEPS.findIndex(s => s[0] === from), to = STEPS[i + 1]; if (!to) return btn('▶ Play it ›', () => api.view('play'), 'build-next');
-    return btn('Next: ' + to[1] + ' ›', () => { api.closeAudition?.(true); const fresh = !done[to[0]](); go(to[0]); if (fresh && !(to[0] === 'synth' && api.voicesAsked?.() === false)) setTimeout(() => find(to[0]), 60); }, 'build-next');
+    return btn('Next: ' + to[1] + ' ›', () => { api.closeAudition?.(true); const fresh = !done[to[0]](); go(to[0]); if (fresh && !(to[0] === 'synth' && extras.arpChosen())) setTimeout(() => find(to[0]), 60); }, 'build-next');
   }
   function find(k) { if (k === 'synth') api.suggest('synth'); else if (k === 'arp') void api.suggestSets('arps'); else api.suggest(extras.freeSeat()); }
   const finder = (k, text) => btn('✨ ' + text, () => find(k), 'build-find');
@@ -38,6 +38,6 @@ export function setupBuild({ api, extras, recorder, status, sessions }) {
   }
   function draw() { if (here() === 'song') host.replaceChildren(bar('song'), drawSong()); else if (here() === 'arp') { const was = arpHost.querySelector('.arp-body')?.scrollTop || 0; arpHost.replaceChildren(bar('arp'), extras.arpPage(finder('arp', 'Find arp sounds that fit my song'), next('arp'))); arpHost.querySelector('.arp-body').scrollTop = was; } }
   window.addEventListener('phase-tab', e => { if (STEPS.some(s => s[0] === e.detail)) write('phase:build-step', e.detail); if (e.detail !== 'song' && !working) ready = bad = ''; draw(); }); for (const n of ['phase-key', 'phase-tempo', 'phase-song', 'phase-library']) window.addEventListener(n, () => { if (here() === 'song' && !working) draw(); });
-  api.steps = bar; api.nextStep = next; api.finder = finder; api.openBuild = () => go(last()); api.drawArp = () => { if (here() === 'arp' && !arpHost.querySelector('.sliding')) draw(); }; draw();
+  api.steps = bar; api.nextStep = next; api.finder = finder; api.openBuild = () => go(['play', 'live'].includes(here()) ? extras.buildStep() || last() : last()); api.drawArp = () => { if (here() === 'arp' && !arpHost.querySelector('.sliding')) draw(); }; draw();
   return { load, draw, go };
 }

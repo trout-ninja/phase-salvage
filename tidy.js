@@ -1,6 +1,7 @@
 // Phase Salvage · keeping your saved sounds tidy: what you play, what is locked, and what can go.
 import { savedVoices, replaceVoices } from './voice-storage.js';
 import { picksOf } from './picks.js';
+import { playedHere } from './forsong.js';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
 const DAY = 86400000, USED = 'phase:used', LOCKED = 'phase:locked', TRASH = 'phase:trash', ASK = 'phase:tidy', day = t => new Date(t).toDateString();
@@ -10,7 +11,7 @@ export const mine = { synth: { get: () => savedVoices('preset'), put: v => repla
 // Playing a sound counts, at most once a minute.
 const last = new Map(); let inUse = () => [];
 export function used(kind, ref) {
-  if (!ref) return; const id = kind + ref, t = Date.now(); if (t - (last.get(id) || 0) < 60000) return; last.set(id, t);
+  if (!ref) return; playedHere(kind, ref); const id = kind + ref, t = Date.now(); if (t - (last.get(id) || 0) < 60000) return; last.set(id, t);
   const all = read(USED, {}), k = all[kind] ||= {}, u = k[ref] || { n: 0, days: 0, at: 0 }; k[ref] = { n: u.n + 1, days: u.days + (day(u.at) === day(t) ? 0 : 1), at: t }; all.since ||= t; write(USED, all);
 }
 export const useOf = (kind, ref) => read(USED, {})[kind]?.[ref] || { n: 0, days: 0, at: 0 };
