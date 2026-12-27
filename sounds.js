@@ -56,7 +56,7 @@ export function setupSounds({ api, extras }) {
     if (x.own) { const d = btn('✕', () => toss(x.ref), 'sd-x'); d.setAttribute('aria-label', 'Toss ' + x.name); li.append(d); } return li;
   }
   function draw() {
-    const top = box.querySelector('.sd-list')?.scrollTop || 0, head = el('div', 'sd-head'), tabs = el('div', 'sd-tabs'), views = el('div', 'sd-tabs small'), list = el('div', 'sd-list'); head.append(el('h2', '', '📁 Sounds'), btn('🧹 Clean out', () => { box.close(); api.cleanOut?.(); }, 'sd-clean'), btn('Done', () => box.close()));
+    const top = box.querySelector('.sd-list')?.scrollTop || 0, head = el('div', 'sd-head'), tabs = el('div', 'sd-tabs'), views = el('div', 'sd-tabs small'), list = el('div', 'sd-list'); head.append(el('h2', '', '📁 Sounds'), btn('🧹 Clean out', () => { box.close(); api.cleanOut?.(); }, 'sd-clean'), btn('Done', () => box.close())); const paste = kind === 'synth' ? btn('📋 Paste a sound', () => { stop(); void api.pasteSound(() => box.close()); }, 'sd-paste') : null;
     for (const [k, t] of Object.entries(KINDS)) { const b = btn(t, () => { stop(); kind = k; undo = null; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === kind ? 'on' : ''); b.setAttribute('aria-pressed', String(k === kind)); tabs.append(b); }
     const trash = read(TRASH, []); for (const [k, t] of Object.entries(VIEWS)) { const b = btn(t + (k === 'trash' && trash.length ? ' ' + trash.length : ''), () => { stop(); view = k; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === view ? 'on' : ''); b.setAttribute('aria-pressed', String(k === view)); if (k === 'trash') b.setAttribute('aria-label', 'Trash'); views.append(b); }
     if (view === 'trash') {
@@ -73,7 +73,7 @@ export function setupSounds({ api, extras }) {
       if (view === 'picks' && gs[0][1].length > 1) list.append(el('p', 'sd-none', 'Drag ≡ to put them in order. ◂ and ▸ beside Voice on Play go through them.'));
     }
     const like = el('div', 'sd-tabs small sd-like'); if (kind === 'synth' && view === 'all') for (const [k, t] of [['', 'Every kind'], ...Object.entries(LIKE)]) { const b = btn(k ? MARKS[k] + ' ' + t : t, () => { tag = k; draw(); box.querySelector('.sd-list').scrollTop = 0; }, k === tag ? 'on' : ''); b.setAttribute('aria-pressed', String(k === tag)); like.append(b); }
-    const parts = [head, tabs, views, ...(like.childElementCount ? [like] : []), list], now = order().find(x => x.ref === at());
+    const parts = [head, tabs, ...(paste ? [paste] : []), views, ...(like.childElementCount ? [like] : []), list], now = order().find(x => x.ref === at());
     if (undo) { const u = el('div', 'sd-undo'); u.append(el('span', '', undo.text), btn('↶ Undo', () => { undo.back(); undo = null; changed(); draw(); })); parts.push(u); }
     if (now && view !== 'trash') { const bar = el('div', 'sd-bar'), a = el('div', 'sd-act'); a.append(...(now.own ? [btn('✕ Toss', () => toss(now.ref), 'sd-x')] : []), btn(picksOf(kind).includes(now.ref) ? '★ Picked' : '☆ Pick', () => star(now.ref)), btn('▶ Play it', goPlay, 'sd-go'), btn(now.own ? '✓ Keep ▸' : 'Next ▸', () => next(), 'primary')); bar.append(el('b', '', now.name), a); parts.push(bar); }
     box.replaceChildren(...parts); const l = box.querySelector('.sd-list'); l.scrollTop = top; const row1 = l.querySelector('li.on'); if (row1 && playing && playing[0] !== '…') { const r = row1.getBoundingClientRect(), v = l.getBoundingClientRect(); if (r.top < v.top || r.bottom > v.bottom) row1.scrollIntoView({ block: 'center' }); }
