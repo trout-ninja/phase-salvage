@@ -635,3 +635,9 @@ body.pads-inkey #pads .pad:not(.inkey),body.pads-inkey .dkey:not(.inkey){display
 @media (orientation:portrait){.sy-body{grid-template-rows:minmax(0,1fr) clamp(120px,22%,190px)}}
 .sy-group{padding:0 10px!important;margin:0!important}.arp-more>summary{min-height:44px;padding-block:6px!important}.sy-group summary{padding:0!important;margin:0!important}.sy-padb{display:none}
 @media (orientation:portrait){.sy-padb{display:block;min-height:36px;width:100%;font:600 14px system-ui,sans-serif}.sy-right.shut>:not(.sy-padb){display:none!important}.sy-body:has(.sy-right.shut){grid-template-rows:minmax(0,1fr) 38px!important}.sy-body:has(.sy-right:not(.shut)){grid-template-rows:minmax(0,1fr) clamp(200px,38%,280px)!important}.sy-right.shut{min-height:0!important;height:auto!important}}
+
+/* v0.42: no Lab */
+@media (orientation:portrait){#synth .ds-bar>.ds-mode{flex:1 1 calc(100% - 164px)}#synth .ds-bar>.so-wipe{flex:0 0 46px!important;padding:0}#synth .sy-more button{flex:1 1 calc(50% - 6px)!important;white-space:normal}}
+.deep.chords details[data-px=chords],.deep.beats details[data-px=beats],.deep.scenes details[data-px=scenes],.deep.moves details[data-px=moves],.deep.soundlab details[data-px=soundlab]{display:block}.deep.moves .px-live{display:flex}
+.song-more{display:grid;gap:8px;border-top:1px solid #33504a;padding-top:12px;min-width:0}.song-more h3{margin:0;font:600 14px system-ui,sans-serif;color:#a9c4ba}.song-more details{min-width:0}.song-more>details>summary{display:grid!important;gap:2px}.song-more>details>summary b{font:700 15px system-ui,sans-serif;color:#efe2c0}.song-more>details>summary small{font:500 13px system-ui,sans-serif;color:#a9c4ba;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clear-one,.clear-row button{min-height:42px;font:600 14px system-ui,sans-serif;color:#ffb3a6;border-color:#7a4a40}.clear-one{width:100%;margin:4px 0 8px}.clear-row{display:flex;gap:8px}.clear-row button{flex:1}
