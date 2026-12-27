@@ -5,7 +5,7 @@ import { setupSession } from './session.js';
 import { setupBuild } from './build.js';
 import { setupGentle } from './gentle.js';
 import { setupMix } from './mix.js';
-import { setupLive } from './live.js';
+import { setupLive, barName } from './live.js';
 import { setupPalette } from './palette.js';
 import { setupAdvise } from './advise.js';
 import { setupKnobs } from './knobs.js';
@@ -337,7 +337,7 @@ function light(id,midi){
 }
 function chordPad(midi){
   if(!extras?.chordActive())return false;
-  return extras.chordZone(Math.floor((midi-padRange.soundingBase(shift))/12));
+  return extras.chordZone(Math.floor((midi-gridBase())/12));
 }
 function startNote(id,midi){
   if(recorder?.inputLocked?.())return;
@@ -421,8 +421,15 @@ function setKey(k){
 function boundedRoot(value,fallback) {
   return Number.isInteger(value)&&value>=0&&value<12?value:clamp(Number(fallback)||0,0,11);
 }
+// The lowest pad. While the pads play the arp they show the notes you hear: its octave, nothing too low, and wherever a held arp has gone.
+function gridBase(){
+  let base=padRange.soundingBase(shift);if(!extras?.padLift)return base;const most=128-12*padRange.rows;while(base<extras.padFloor())base+=12;base+=extras.padLift();while(base<extras.padFloor())base+=12;while(base<0)base+=12;while(base>most)base-=12;
+  const at=extras.padNote();if(at!=null&&![...held.keys(),...arpPads].length){while(at<base&&base>=12)base-=12;while(at>=base+12*padRange.rows&&base+12<=most)base+=12;}
+  return base;
+}
+let padsLift=0;
 function updateGrid(){
-  const grid=$('#pads'),rows=padRange.rows,base=padRange.soundingBase(shift);
+  const grid=$('#pads'),rows=padRange.rows,base=gridBase();
   if(rows===previousRows&&previousBase!=null&&base!==previousBase){
     // Transposed key change while a pad is held: the held note glides to its new pitch instead of cutting out.
     const moved=base-previousBase;
@@ -431,6 +438,12 @@ function updateGrid(){
       if(entry.started){engine?.slide(id,entry.midi);recordEvent({type:'slide',id,midi:entry.midi});}
     }
     previousBase=base;
+    grid.setAttribute('aria-label',rows+' octave chromatic note grid, '+noteName(base)+' to '+noteName(base+rows*12-1));
+  }
+  // An arp under your finger goes along when its octave changes.
+  const lift=extras?.padLift?.()||0,by=lift-padsLift;padsLift=lift;
+  if(by&&rows===previousRows&&arpPads.size&&!held.size&&!chordPads.size){
+    for(const id of arpPads)activeNotes.set(id,activeNotes.get(id)+by);previousBase=base;
     grid.setAttribute('aria-label',rows+' octave chromatic note grid, '+noteName(base)+' to '+noteName(base+rows*12-1));
   }
   if(base!==previousBase||rows!==previousRows){
@@ -487,7 +500,7 @@ document.addEventListener('contextmenu',e=>{if(e.target.closest('.playdeck,.tran
 const keymap={KeyZ:0,KeyS:1,KeyX:2,KeyD:3,KeyC:4,KeyV:5,KeyG:6,KeyB:7,KeyH:8,KeyN:9,KeyJ:10,KeyM:11,KeyQ:12,Digit2:13,KeyW:14,Digit3:15,KeyE:16,KeyR:17,Digit5:18,KeyT:19,Digit6:20,KeyY:21,Digit7:22,KeyU:23};
 document.addEventListener('keydown',e=>{
  if(currentView!=='play'||document.querySelector('dialog[open]')||e.target.closest?.('select,input,textarea')||e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
- if(e.code in keymap&&keymap[e.code]<padRange.rows*12){e.preventDefault();startNote(e.code,padRange.soundingBase(shift)+keymap[e.code]);}
+ if(e.code in keymap&&keymap[e.code]<padRange.rows*12){e.preventDefault();startNote(e.code,gridBase()+keymap[e.code]);}
  if(e.code==='Escape')silence();
 });
 document.addEventListener('keyup',e=>{if(held.has(e.code)||arpPads.has(e.code))stopNote(e.code)});
@@ -574,7 +587,7 @@ function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=
 window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
-const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
+const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;api.openFile=library.openFile;$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
 // A dot on the button means the sound has changes you haven't saved.
 let editTimer;const markEdited=()=>{clearTimeout(editTimer);editTimer=setTimeout(()=>$('#save-sound').classList.toggle('edited',library.edited()),300);};patchSubs.add(markEdited);window.addEventListener('phase-library',markEdited);markEdited();$('#transpose').checked=transpose;
 api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.running=()=>extras?.running();api.bringBack=r=>extras?.bringBack(r);api.guide=id=>{show('manual');openGuide(id,()=>show('lab'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));
@@ -611,7 +624,7 @@ api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupS
 {const session=setupSession({api,extras,clear:api.clearBench,blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>{extras.blank();library.wear(clone(s));store('phase:setup-name',s.name);status('“'+s.name+'” is on.');}});
   const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);
   const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();
-  const knobs=setupKnobs({tilesOf:v=>extras.tilesOf(v)});api.arpKnobs=knobs.row({who:()=>extras.arpShown()?'arp':null,name:()=>'Arp',cls:'v-arp px-kn'});extras.placeKnobs(api.arpKnobs);const keyRow=setupKeyRow({api,recorder});{let all=read('phase:play-all',true);const show=()=>{const n=scales[selection.scale]?.length||12;document.body.classList.toggle('pads-inkey',!all&&n<12);document.body.style.setProperty('--key-notes',n);};const row=keyRow.row({all:()=>all,setAll:v=>{all=v;store('phase:play-all',all);releaseNotes();show();},cls:'px-keys'});addEventListener('phase-key',show);show();extras.placeKeys(row);}const stage=setupLive({knobs,keys:keyRow,recorder,host:$('#live'),api,kit:extras.stage,scales,noteName,read,store});api.drawLive=stage.draw;api.liveLights=stage.lights;api.startFresh=async()=>{await api.clearBench();build.go('song');};api.palette=setupPalette({api,extras,recorder,status});api.advise=setupAdvise({api,extras,recorder,status});addEventListener('phase-full',()=>extras.nudge('This phone has no room left for the app, so your latest changes can’t be kept.',[['🧹 Make room',()=>api.cleanOut()]],30000));api.goSong=()=>build.go('song');api.countOff=on=>extras.nudge('Count-in is off for this song.',[['Turn it on',on]],9000);}
+  const knobs=setupKnobs({tilesOf:v=>extras.tilesOf(v)});api.knobBar=knobs;api.regrid=updateGrid;api.arpKnobs=knobs.row({voices:()=>extras.barVoices(),name:barName,cls:'px-kn'});updateGrid();extras.placeKnobs(api.arpKnobs);const keyRow=setupKeyRow({api,recorder});{let all=read('phase:play-all',true);const show=()=>{const n=scales[selection.scale]?.length||12;document.body.classList.toggle('pads-inkey',!all&&n<12);document.body.style.setProperty('--key-notes',n);};const row=keyRow.row({all:()=>all,setAll:v=>{all=v;store('phase:play-all',all);releaseNotes();show();},cls:'px-keys'});addEventListener('phase-key',show);show();extras.placeKeys(row);}const stage=setupLive({knobs,keys:keyRow,recorder,host:$('#live'),api,kit:extras.stage,scales,noteName,read,store});api.drawLive=stage.draw;api.liveLights=stage.lights;api.startFresh=async()=>{await api.clearBench();build.go('song');};api.palette=setupPalette({api,extras,recorder,status});api.advise=setupAdvise({api,extras,recorder,status});addEventListener('phase-full',()=>extras.nudge('This phone has no room left for the app, so your latest changes can’t be kept.',[['🧹 Make room',()=>api.cleanOut()]],30000));api.goSong=()=>build.go('song');api.countOff=on=>extras.nudge('Count-in is off for this song.',[['Turn it on',on]],9000);}
 {const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
  const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');
  const show2=()=>{const t=recorder.trackInfo(),on=t.playing||t.auditioning||t.recording||recorder.mixing?.();b('stop').disabled=!on;b('play').disabled=t.recording;b('play').classList.toggle('on',t.playing&&!t.songPlaying&&!t.recording);b('all').classList.toggle('on',!!t.songPlaying);b('all').disabled=t.recording;b('rec').classList.toggle('on',!!t.recording);b('rec').textContent=t.recording?'■ Rec':'● Rec';out.textContent=t.playhead!=null?time(Math.max(0,t.playhead))+' / '+time(t.duration):time(t.a)+'–'+time(t.b);};
