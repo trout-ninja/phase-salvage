@@ -66,15 +66,23 @@ export function setupLibrary({ api, extras, status }) {
   });
   box.addEventListener('change', async e => {
     if (e.target.dataset.l !== 'import' || !e.target.files[0]) return;
-    try { const data = JSON.parse(await e.target.files[0].text()); if (data.format !== 'phase-salvage-sounds') throw 0; let n = 0;
-      const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play, dset: v => Array.isArray(v?.drones), arp: v => v && typeof v.voice === 'string' && typeof v.pattern === 'string' };
-      for (const [k, K] of Object.entries(kinds)) { const list = K.list(), add = []; for (const v of Array.isArray(data[k]) ? data[k] : []) { if (!good[k](v) || typeof v.name !== 'string') continue; const twin = list.find(x => x.name === v.name); if (twin && same(k, twin, v)) continue; add.push({ ...v, name: copyName(v.name.slice(0, 60), [...list, ...add].map(x => x.name)) }); } if (add.length && K.put([...add, ...list]) !== false) n += add.length; }
+    try { const n = bring(await e.target.files[0].text()).n;
       mark(n ? 'Brought back ' + n + ' saved sound' + (n > 1 ? 's' : '') + '.' : 'Everything in that file is already here.');
     } catch { mark('That is not a Phase Salvage sounds file.'); } draw();
   });
+  // Reads a sounds file and adds what is new to your lists. data: everything in it.
+  function bring(text) { const data = JSON.parse(text); if (data.format !== 'phase-salvage-sounds') throw 0; let n = 0;
+      const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play, dset: v => Array.isArray(v?.drones), arp: v => v && typeof v.voice === 'string' && typeof v.pattern === 'string' };
+      for (const [k, K] of Object.entries(kinds)) { const list = K.list(), add = []; for (const v of Array.isArray(data[k]) ? data[k] : []) { if (!good[k](v) || typeof v.name !== 'string') continue; const twin = list.find(x => x.name === v.name); if (twin && same(k, twin, v)) continue; add.push({ ...v, name: copyName(v.name.slice(0, 60), [...list, ...add].map(x => x.name)) }); } if (add.length && K.put([...add, ...list]) !== false) n += add.length; }
+      return { n, data }; }
+  // A whole desk from a file, in one step. What you had is saved first.
+  async function openFile(file) {
+    let got; try { got = bring(await file.text()); } catch { return { say: 'That is not a Phase Salvage file.' }; } const s = got.data.setup?.[0]; if (!s?.patch || !s.play) return { say: got.n ? 'Added ' + got.n + ' sound' + (got.n > 1 ? 's' : '') + ' to your lists.' : 'Everything in that file is already here.' };
+    const before = extras().isBlank() ? null : stash('Before ' + s.name); if (before === false) return { say: 'This phone has no room to save your desk first, so nothing was changed.' }; const back = clone(snapshot()); extras().blank(); wear(s); write('phase:setup-name', s.name); return { name: s.name, kept: before?.name, back: () => { extras().blank(); wear(back); } };
+  }
   // Keep a copy of everything without opening the sheet. False means the phone is out of room.
   function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
   // A whole setup, put on without touching the saved list. Songs use it to bring their own sounds back.
   function wear(e) { api.setPatch(clone(e.patch)); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
-  return { open: show, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
+  return { open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }

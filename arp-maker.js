@@ -18,6 +18,9 @@ export function cleanPattern(p) {
   return { id: String(p.id), name: p.name.slice(0, 24), n, s: Array.from({ length: MAX_STEPS }, (_, i) => { const x = p.s[i] || {}; return step([...new Set((Array.isArray(x.r) ? x.r : []).filter(v => Number.isInteger(v) && v >= 0 && v < ROWS))].sort((a, b) => a - b), { o: clamp(Math.round(x.o) || 0, -1, 2), a: +!!x.a, t: +!!x.t }); }) };
 }
 export const newPattern = (name = 'My pattern') => cleanPattern({ id: 'm:' + Math.random().toString(36).slice(2, 9), name, n: 8, s: read('1!234 3.2.') });
+// The simple directions, written out as steps, so they can be drawn on too.
+const PLAIN = { up: '1234', down: '4321', updown: '123432', pedal: '121314' };
+export const plainPattern = id => { if (!PLAIN[id]) return null; const s = read(PLAIN[id]); return cleanPattern({ id, name: { up: 'Up', down: 'Down', updown: 'Up-down', pedal: 'Root between' }[id], n: s.length, s }); };
 export const copyPattern = (p, name) => cleanPattern({ ...JSON.parse(JSON.stringify(p)), id: newPattern().id, name });
 // The notes of one step. More rows than held notes carry on an octave higher.
 export function playStep(p, notes, i) {
