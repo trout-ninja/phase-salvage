@@ -641,3 +641,13 @@ body.pads-inkey #pads .pad:not(.inkey),body.pads-inkey .dkey:not(.inkey){display
 .deep.chords details[data-px=chords],.deep.beats details[data-px=beats],.deep.scenes details[data-px=scenes],.deep.moves details[data-px=moves],.deep.soundlab details[data-px=soundlab]{display:block}.deep.moves .px-live{display:flex}
 .song-more{display:grid;gap:8px;border-top:1px solid #33504a;padding-top:12px;min-width:0}.song-more h3{margin:0;font:600 14px system-ui,sans-serif;color:#a9c4ba}.song-more details{min-width:0}.song-more>details>summary{display:grid!important;gap:2px}.song-more>details>summary b{font:700 15px system-ui,sans-serif;color:#efe2c0}.song-more>details>summary small{font:500 13px system-ui,sans-serif;color:#a9c4ba;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .clear-one,.clear-row button{min-height:42px;font:600 14px system-ui,sans-serif;color:#ffb3a6;border-color:#7a4a40}.clear-one{width:100%;margin:4px 0 8px}.clear-row{display:flex;gap:8px}.clear-row button{flex:1}
+
+.both-arps{grid-column:1/-1}
+
+/* v0.44: a whole drone on one page */
+.whole{display:grid;gap:14px;min-width:0}.whole-part{display:grid;gap:9px;min-width:0;border:1px solid #3d5a53;border-left:4px solid #ffb14a;border-radius:10px;padding:10px}.whole-part[data-part=arp]{border-left-color:#b8b0ff}.whole-part[data-part=synth]{border-left-color:#8fe0b8}.whole-part>h3{margin:0;font:700 17px system-ui,sans-serif;color:#fff0d6;display:flex;align-items:baseline;gap:10px;min-width:0}.whole-part>h3 small{flex:1;min-width:0;font:500 13px system-ui,sans-serif;color:#a9c4ba;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}.whole-part.more{display:block}.whole-part.more>summary{min-height:36px;display:flex;align-items:center;font:700 17px system-ui,sans-serif;color:#fff0d6}
+.sk{display:grid;gap:9px;grid-column:1/-1;min-width:0}.sk h4,.sk-h{margin:8px 0 4px;font:700 14px system-ui,sans-serif;color:#efc98c}.whole .ly{padding:8px 0;border:0;border-top:1px solid #33504a;border-radius:0;background:none}.clear-row.good{flex-wrap:wrap}.clear-row.good button{color:#8fe0b8;border-color:#5fae8c;flex:1 1 40%}
+@media (orientation:portrait){#drones .so-right .ds-pad{min-height:34px}}
+.dr-foot button{min-height:38px;white-space:nowrap;padding:0 6px}.dr-foot .keys-b{color:#ffdca6;border-color:#8a6a34}@media (orientation:portrait){.so-right.shut>:not(.dr-foot){display:none!important}}@media (orientation:landscape) and (max-height:590px){.dr-foot .keys-b{display:none}.dr-foot button{min-height:32px}}
+.whole,.whole-part{grid-template-columns:minmax(0,1fr)}.whole-part.more .so-pane,.whole-part.more .deep{min-width:0;grid-template-columns:minmax(0,1fr)}
+@media (orientation:landscape) and (max-height:590px){.so-left .so-tabs{z-index:8}}
