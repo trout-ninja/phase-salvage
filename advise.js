@@ -1,0 +1,27 @@
+// Phase Salvage · ✨ Ideas: one button, on every page, for whatever you are building right now. It says what would come next, and finds or polishes any part.
+const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
+export function setupAdvise({ api, extras, recorder, status }) {
+  const tray = el('section', 'pal-tray adv-tray'), P = extras.paint; tray.hidden = true; tray.setAttribute('aria-label', 'Ideas'); document.body.append(tray);
+  const close = () => { tray.hidden = true; }, twoVoices = () => api.getPatch().layers[1].enabled !== false;
+  const run = f => () => { close(); api.palette.toggle(false); Promise.resolve().then(f).catch(e => status(e?.message || 'That didn’t work. Try again.')); };
+  const card = (name, why, f, c = '') => { const b = el('button', 'adv-go ' + c); b.type = 'button'; b.onclick = run(f); b.append(el('b', '', name), el('small', '', why)); return b; };
+  const droneAt = i => { P.openDrones(); api.suggest(i); };
+  function next() {
+    const s = P.stage(); if (recorder.trackInfo().demo) return ['Start with your song', 'Upload it and every idea will be made to fit it.', () => api.goSong()]; if (!s.arp) return ['An arp', 'You have a synth and no arp yet.', () => api.suggest('arp')]; const free = s.drones.findIndex(d => !d); if (free === 0) return ['A first drone', 'Something to hold it all together.', () => droneAt(0)];
+    if (free > 0) return ['Another drone', 'You have ' + free + '. This one fills what they leave open.', () => droneAt(free)]; if (!s.second) return ['A second arp', 'It plays between the notes of your first one.', () => extras.findSecond()]; return ['Polish the synth', 'Everything is there. Small changes from here.', () => polish('synth')];
+  }
+  /* small changes to the sound you have, one after another, like any other ideas */
+  async function polish(kind, seat = 0) {
+    const base = P.now(kind, seat); if (!base) { status('There’s nothing on to polish yet.'); return; } status('Trying small changes to “' + (base.name || 'your sound') + '”…'); await new Promise(r => setTimeout(r, 40)); const place = recorder.trackInfo().folderId, r = await P.analyze(kind, base, [], true); if (recorder.trackInfo().folderId !== place) return; const ideas = r.ideas || []; if (!ideas.length) { status('I tried brighter, darker, higher, lower, echo and reverb. None beats what you have.'); return; }
+    const copy = x => JSON.parse(JSON.stringify(x)), named = y => { y.name = base.name; return y; }, list = ideas.map(q => ({ name: q.name, why: q.why, x: named(q.make(copy(base))) })); const fits = ideas.filter(q => !q.taste); if (fits.length > 1 && !recorder.trackInfo().demo) list.push({ name: 'All that fit your song', why: fits.map(q => q.name).join(' + ') + '.', x: named(fits.reduce((y, q) => q.make(y), copy(base))) });
+    const keepIt = (i, why, quiet) => api.palette.add(kind, { x: P.now(kind, seat), name: (base.name || 'Sound').slice(0, 14) + ' · ' + list[i].name.replace(/,.*/, '').toLowerCase(), why, quiet, seat, fresh: true });
+    api.audition({ items: list, auto: true, song: true, secs: kind === 'drone' ? 6 : api.hear.secs(), snap: () => JSON.stringify(P.now(kind, seat)), wear: i => P.wear(kind, copy(list[i].x), seat), paint: i => keepIt(i, list[i].why), hold: i => { list[i].x = P.now(kind, seat); return keepIt(i, 'With your changes.', true); }, back: () => P.wear(kind, copy(base), seat, true), changed: i => extras.nudge('You changed “' + list[i].name + '”, so I kept it on.', [['↶ Go back to mine', () => P.wear(kind, copy(base), seat, true)]], 20000), keep: i => extras.nudge(list[i].name + ' is on.', [['↶ Go back', () => P.wear(kind, copy(base), seat, true)]], 12000) });
+  }
+  function draw() {
+    const top = el('div', 'pal-top'), x = el('button', '', '✕'), s = P.stage(), box = (label, ...cards) => { const l = cards.flat().filter(Boolean); if (!l.length) return []; const g = el('div', 'adv-grid'); g.append(...l); return [el('h3', '', label), g]; }; x.type = 'button'; x.onclick = close; x.setAttribute('aria-label', 'Close ideas'); top.append(el('h2', '', '✨ Ideas'), x); const n = next();
+    tray.replaceChildren(top, card(n[0], n[1], n[2], 'first'), ...box('Find a new one', card('Synth', 'Eight that fit', () => api.suggest('synth')), card('Synth voice 2', twoVoices() ? 'To go with voice 1' : 'A second sound on every key', () => api.findVoice()), card('Arp', 'Six that fit', () => api.suggest('arp')), s.arp && card('Second arp', 'Between your first one’s notes', () => extras.findSecond()), [0, 1, 2].filter(i => i === 0 || s.drones[i] || s.drones[i - 1]).map(i => card('Drone ' + (i + 1), s.drones[i] ? 'Instead of ' + s.drones[i] : 'Add one', () => droneAt(i))), card('Three full sets', 'An arp and drones together', () => api.suggestSets('sets'))),
+      ...box('Polish what you have', card('Synth', api.getPatch().name || 'Your synth', () => polish('synth')), s.arp && card('Arp', s.arp, () => polish('arp')), s.drones.map((d, i) => d && card('Drone ' + (i + 1), d, () => polish('drone', i)))), ...box('Look closer', card('🔍 Analyze', 'Your sound against your song', () => api.palette.look())));
+  }
+  function toggle(show = tray.hidden) { if (!show) { close(); return; } api.palette.toggle(false); draw(); tray.hidden = false; tray.scrollTop = 0; }
+  addEventListener('phase-tab', close); return { toggle, polish };
+}

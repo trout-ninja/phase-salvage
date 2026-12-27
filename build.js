@@ -17,6 +17,7 @@ export function setupBuild({ api, extras, recorder, status, sessions }) {
   }
   function find(k) { if (k === 'synth') api.suggest('synth'); else if (k === 'arp') void api.suggestSets('arps'); else api.suggest(extras.freeSeat()); }
   const finder = (k, text) => btn('✨ ' + text, () => find(k), 'build-find');
+  api.songChords = () => chordsNow();
   const chordsNow = () => { const t = recorder.trackInfo(), sig = [t.name, t.duration, t.tempo, JSON.stringify(api.getKey())].join(); if (heard?.sig !== sig) { let list = []; try { const f = extras.songFacts(); list = (f.whole.length ? f.whole : f.chords).filter(x => x !== '?'); } catch { /* nothing to hear yet */ } const n = [1, 2, 3, 4, 5, 6, 7, 8].find(k => list.length >= 2 * k && list.every((c, i) => c === list[i % k])); if (n) list = list.slice(0, n); heard = { sig, list }; } return heard.list; };
   async function load(file) {
     if (!file) return; working = 'Opening ' + file.name + '…'; trouble = bad = ready = ''; draw(); await new Promise(r => setTimeout(r, 40));

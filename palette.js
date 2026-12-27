@@ -11,18 +11,22 @@ export function setupPalette({ api, extras, recorder, status }) {
   let looking = null;   // the paint, or the current sound, that Analyze is about
 
   /* what you change about a paint stays in it */
+  let trial = false;   // a paint added while ideas play may not be what is on once they are over
   function settle() {
+    if (trial && !api.auditioning?.()) { trial = false; const l = list(); for (const k of ['synth', 'arp', 'drone']) { const p = l.find(x => x.id === on[k]); if (p && !same(P.now(k, p.seat), p.x)) on[k] = null; } }
     const l = list(); let moved = false; for (const k of ['synth', 'arp', 'drone']) { const p = l.find(x => x.id === on[k]); if (!p) { on[k] = null; continue; } const now = P.now(k, p.seat); if (!now || now.name !== p.x.name) { on[k] = null; moved = true; continue; } if (!same(now, p.x)) { p.x = now; p.touched = !same(now, p.first); p.hue = P.hue(k, now); moved = 'save'; } }
     if (moved === 'save') put(l); if (moved) draw();
   }
   setInterval(() => { if (!document.hidden && !api.auditioning?.() && (on.synth || on.arp || on.drone)) settle(); }, 1200); addEventListener('pagehide', settle);
-  function add(kind = pageKind(), { name, why, quiet } = {}) {
-    settle(); const l = list(), now = P.now(kind); if (!now) { status(kind === 'drone' ? 'Pick a drone first, then add it.' : 'There’s nothing to add yet.'); return false; } const twin = l.find(x => x.kind === kind && same(x.x, now)); if (twin) { on[kind] = twin.id; draw(); if (!quiet) status('“' + twin.name + '” is already in your palette.'); return true; }
+  function add(kind = pageKind(), { name, why, quiet, x, fresh, seat } = {}) {
+    if (api.auditioning?.()) trial = true; const was = on[kind]; if (fresh) on[kind] = null; settle(); const l = list(), now = x || P.now(kind); if (!now) { status(kind === 'drone' ? 'Pick a drone first, then add it.' : 'There’s nothing to add yet.'); return false; } const twin = l.find(x => x.kind === kind && same(x.x, now)); if (twin) { on[kind] = fresh ? was : twin.id; draw(); if (!quiet) status('“' + twin.name + '” is already in your palette.'); return true; }
     if (l.length >= MOST) { status('Your palette is full. Take one off to add another.'); return false; } let label = (name || now.name || 'My sound').slice(0, 24); for (let n = 2; l.some(x => x.name === label); n++) label = (name || now.name || 'My sound').slice(0, 21) + ' ' + n;
-    const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name: label, why: why || '', x: now, first: clone(now), hue: P.hue(kind, now), ...(kind === 'drone' ? { seat: P.seat() } : {}) }; if (!put([...l, p])) return false; on[kind] = p.id; draw(); if (!quiet) status('🎨 “' + label + '” is in your palette.'); return true;
+    const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name: label, why: why || '', x: now, first: clone(now), hue: P.hue(kind, now), ...(kind === 'drone' ? { seat: seat ?? P.seat() } : {}) }; if (!put([...l, p])) { on[kind] = was; return false; } on[kind] = fresh ? was : p.id; draw(); if (!quiet) status('🎨 “' + label + '” is in your palette.'); return true;
   }
   function use(p) {
     settle(); const fresh = list().find(x => x.id === p.id); if (!fresh) return; p = fresh; const now = P.now(p.kind, p.seat); if (on[p.kind] === p.id && now && same(now, p.x)) { P.play(p.kind, p.seat); return; }
+    // A sound you had changed, and that isn’t a paint yet, becomes one first. Nothing you made gets painted over.
+    if (!on[p.kind] && now && P.dirty(p.kind, p.kind === 'drone' ? P.seat() : 0)) add(p.kind, { why: 'Yours, with your changes.', quiet: true });
     const seat = p.kind === 'drone' ? P.seat() : 0; if (p.kind === 'drone' && seat !== p.seat) { const l = list(), q = l.find(x => x.id === p.id); q.seat = seat; put(l); } P.wear(p.kind, clone(p.x), seat);
     // The name may be trimmed on the way in, and a second voice may have stayed; what is on now is what this paint is.
     const l = list(), q = l.find(x => x.id === p.id); q.x = P.now(p.kind, seat) || q.x; put(l); on[p.kind] = p.id; draw(); status(SIGN[p.kind] + ' ' + p.name + (p.kind === 'drone' ? ' on drone ' + (seat + 1) : ''));
@@ -33,7 +37,7 @@ export function setupPalette({ api, extras, recorder, status }) {
   /* the strip on Build and Lab, and the tray with everything */
   function draw() {
     const l = list(), k = pageKind(), row = el('div', 'pal-row'); for (const p of [...l].sort((a, b) => (b.kind === k) - (a.kind === k))) { const b = btn('', () => use(p), 'pal-dab' + (on[p.kind] === p.id ? ' on' : '') + (p.kind === k ? '' : ' other'), KIND[p.kind] + ': ' + p.name); b.style.setProperty('--h', p.hue); b.append(el('i', '', SIGN[p.kind]), el('span', '', p.name)); b.setAttribute('aria-pressed', String(on[p.kind] === p.id)); row.append(b); }
-    if (!l.length) row.append(el('small', '', 'Your palette · sounds you like land here')); const was = strip.querySelector('.pal-row')?.scrollLeft || 0; strip.replaceChildren(btn('🎨', () => toggle(), 'pal-open' + (tray.hidden ? '' : ' on'), 'Open the palette'), btn('＋', () => add(), 'pal-add', 'Add the ' + KIND[k].toLowerCase() + ' you have on now'), row, btn('🔍', () => look({ kind: k }), 'pal-look', 'Analyze this sound against your song')); row.scrollLeft = was;
+    if (!l.length) row.append(el('small', '', 'Your palette · sounds you like land here')); const was = strip.querySelector('.pal-row')?.scrollLeft || 0; strip.replaceChildren(btn('🎨', () => toggle(), 'pal-open' + (tray.hidden ? '' : ' on'), 'Open the palette'), btn('＋', () => add(), 'pal-add', 'Add the ' + KIND[k].toLowerCase() + ' you have on now'), row, btn('✨', () => api.advise.toggle(), 'pal-look', 'Ideas for whatever you are building')); row.scrollLeft = was;
     if (!tray.hidden) drawTray();
   }
   function toggle(show = tray.hidden) { tray.hidden = !show; if (!show) looking = null; document.body.classList.toggle('palette-on', show); draw(); }
@@ -66,5 +70,5 @@ export function setupPalette({ api, extras, recorder, status }) {
     if (r.mates.length) { box.append(el('h3', '', 'Goes best with, from your palette')); const m = el('div', 'pal-mates'); for (const x of r.mates) { const b = btn(SIGN[x.p.kind] + ' ' + x.p.name, () => use(x.p), 'pal-dab', 'Put on ' + x.p.name); b.style.setProperty('--h', x.p.hue); b.append(el('small', '', x.why)); m.append(b); } box.append(m); } return box;
   }
   addEventListener('phase-tab', () => { settle(); if (!['song', 'synth', 'arp', 'drones', 'lab'].includes(view()) && !tray.hidden) toggle(false); looking = null; draw(); }); addEventListener('phase-song', () => { on.synth = on.arp = on.drone = null; draw(); }); draw();
-  return { add, toggle, draw, count: () => list().length };
+  return { add, toggle, draw, look: () => look({ kind: pageKind() }), count: () => list().length };
 }
