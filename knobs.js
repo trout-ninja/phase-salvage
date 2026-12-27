@@ -5,7 +5,7 @@ const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; 
 const kindOf = v => typeof v === 'number' ? 'drone' : v === 'synth' ? 'synth' : 'arp', KINDS = { drone: 'the drones', arp: 'the arps', synth: 'the synth' };
 export const FIRST = {
   drone: ['intensity', 'beat', 'pattern', 'level', 'cutoff', 'space', 'echo', 'sub', 'grit', 'swell', 'release', 'follow', 'twist'],
-  arp: ['power', 'heat', 'beat', 'pattern', 'match', 'level', 'gate', 'bright', 'echo', 'verb', 'voice', 'preset', 'swing', 'chord', 'fade'],
+  arp: ['power', 'heat', 'beat', 'pattern', 'match', 'level', 'both', 'gate', 'bright', 'echo', 'verb', 'voice', 'preset', 'swing', 'chord', 'fade'],
   synth: ['heat', 'beat', 'pattern', 'vol', 'cutoff', 'dirt', 'delay', 'reverb', 'chorus', 'thick', 'wobble', 'attack', 'release', 'voice']
 };
 export function setupKnobs({ tilesOf }) {
