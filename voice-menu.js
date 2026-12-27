@@ -1,4 +1,5 @@
 import { picksOf } from './picks.js';
+import { songRefs, SONG } from './forsong.js';
 import { dated } from './dates.js';
 import { presets, voiceFamilies, onShelf, markedName } from './engine.js';
 
@@ -22,8 +23,9 @@ export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', saved
     options.push(group);
   }
   // Your picks lead, in your order. Ready-made sounds follow, then your own.
-  const row = refs => refs.map(ref => { const name = ref.slice(2), i = ref[0] === 's' ? saved.findIndex(v => v.name === name) : presets.findIndex(v => v.name === name); if (i < 0) return null; const o = new Option(name, (ref[0] === 's' ? savedPrefix : factoryPrefix) + i); if (ref[0] === 's') o.dataset.savedName = name; return o; }).filter(Boolean);
+  const row = refs => refs.map(r => { const [ref, text = ref.slice(2)] = Array.isArray(r) ? r : [r]; const name = ref.slice(2), i = ref[0] === 's' ? saved.findIndex(v => v.name === name) : presets.findIndex(v => v.name === name); if (i < 0) return null; const o = new Option(text, (ref[0] === 's' ? savedPrefix : factoryPrefix) + i); if (ref[0] === 's') o.dataset.savedName = name; return o; }).filter(Boolean);
   const picks = row(picksOf('synth'));
   if (picks.length) { const group = document.createElement('optgroup'); group.label = '⭐ Favorites'; group.append(...picks); options.unshift(group); }
+  const here = row(songRefs('synth')); if (here.length) { const group = document.createElement('optgroup'); group.label = SONG; group.append(...here); options.unshift(group); }
   return options;
 }

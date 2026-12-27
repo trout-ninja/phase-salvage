@@ -10,7 +10,7 @@ export const FIRST = {
 };
 export function setupKnobs({ tilesOf }) {
   const rows = new Set(), state = { order: {}, open: {}, ...read('phase:bar', {}) }, keep = () => write('phase:bar', state); let drag = null, last = { t: 0 }, voice = null;
-  const listOf = (v, all) => { const own = state.order[kindOf(v)], by = new Map(all.map(t => [t.key, t])); return (Array.isArray(own) && own.length ? own : FIRST[kindOf(v)]).map(k => by.get(k)).filter(Boolean); };
+  const listOf = (v, all) => { const own = state.order[kindOf(v)], by = new Map(all.map(t => [t.key, t])); return (Array.isArray(own) && own.length ? own : [...FIRST[kindOf(v)], ...all.map(t => t.key).filter(k => !FIRST[kindOf(v)].includes(k))]).map(k => by.get(k)).filter(Boolean); };
   function paint(b) { const t = b.tile; if (t.menu) { const x = t.text(); if (b.out.textContent !== x) b.out.textContent = x; return; } const p = clamp(t.get(), 0, 1); b.style.setProperty('--p', (p * 100).toFixed(1) + '%'); const text = t.text(p); if (b.out.textContent !== text) b.out.textContent = text; b.setAttribute('aria-valuenow', Math.round(p * 100)); b.setAttribute('aria-valuetext', text); }
   const busyIn = box => drag?.box === box || box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT';
   // voices(): which voices this page has now. name(v): what to call one.

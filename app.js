@@ -13,6 +13,7 @@ import { setupKeyRow } from './keyrow.js';
 import { setupPaste } from './paste.js';
 import { setupLoad } from './load.js';
 import { setupTidy, used } from './tidy.js';
+import { songRefs, songPlace } from './forsong.js';
 import {signatureOptions} from './meter.js';
 import {setupLibrary} from './library.js';
 import {editPreviews, numberField, onRangeCommit} from './adjustment.js';
@@ -264,9 +265,10 @@ api.adjustments = editPreviews(api, () => {
   const tape=recorder?.trackInfo();
   return !held.size && !tape?.recording && !tape?.auditioning && !api.isMuted?.();
 });
+addEventListener('phase-for-song',()=>setTimeout(()=>{if(document.activeElement?.tagName==='SELECT')return;updateVoicePicker();window.dispatchEvent(new CustomEvent('phase-history'));},0));
 function updateVoicePicker(){
   const picker=$('#voice'), saved=savedVoices();picker.querySelector('[data-now]')?.remove();
-  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth')]);
+  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth'),songRefs('synth')]);
   if(picker.dataset.signature!==signature){
     picker.replaceChildren(...voiceOptions('f',saved),new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'));picker.dataset.signature=signature;
   }
@@ -290,7 +292,7 @@ function updateVoicePicker(){
 }
 // A note you are holding finishes in its own sound. The next one uses the new sound.
 let nextVoice=null;
-function wearVoice(p){extras?.voicePicked?.(p.name);if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
+function wearVoice(p){if(currentView==='play')extras?.voicePicked?.(p.name);if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
 function takeNextVoice(){if(!nextVoice)return;const p=nextVoice;nextVoice=null;for(const id of [...held.keys()])stopNote(id);setPatch(p);}
 // Go to another voice and back, and it is still the way you set it.
 let leftVoices=read('phase:left-synth',{});
@@ -620,7 +622,7 @@ extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.la
 api.harmonySteps=()=>extras.harmonySteps();api.rankSecond=p=>extras.rankSecond(p);api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});lab=setupLab($('#lab-content'),api);
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
-api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.audition=aud.open;api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
+api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.audition=x=>{if(x&&!aud.on)beforeAud={at:document.body.dataset.view,desk:library.snapshot()};aud.open(x);};let beforeAud=null;addEventListener('phase-tab',e=>{if(!aud.on||!beforeAud||e.detail===beforeAud.at)return;const was=beforeAud,name=aud.name;beforeAud=null;aud.settle();if(name)extras.nudge('“'+name+'” came along, with your changes.',[['↶ Go back to mine',()=>library.wear(clone(was.desk))]],15000);});api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
 {const session=setupSession({api,extras,clear:api.clearBench,blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>{extras.blank();library.wear(clone(s));store('phase:setup-name',s.name);status('“'+s.name+'” is on.');}});
   const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);
   const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();
