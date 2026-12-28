@@ -1,3 +1,4 @@
+import { GIFT_PATTERNS, GIFT_ARPS } from './gifts.js';
 // Phase Salvage · arp patterns you draw yourself, the ready-made ones, and whole arp themes.
 // A pattern is n steps. Each step says which chord notes play (r: 0 is the lowest), an octave shift (o), an accent (a) and whether it holds into the next step (t).
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -13,6 +14,7 @@ export const READY = [
   ['stabs', 'Stab and run', '(123)!-. 1234 (123)!. 4321 ....'], ['holes', 'Holes in it', '1!.34 .3.1 4!.31 ..34'], ['climb', 'Climb and drop', '1!234 1^2^3^4^! 4321 1v...'], ['five', 'Five against', '1!3241'],
   ['falls', 'Falls', '5!.43 2.1. 4!.32 1...'], ['strut', 'Off-beat strut', '.1!.1 ..3. .1!.4 .3.1^'], ['crawl', 'Crawl', '1!-... ..1. ...3 1v!...'], ['roll', 'Three over four', '1!35 2!43'], ['skank', 'Skank', '.(123)!.(123)'], ['heart', 'Heartbeat', '1!.1. .... ....'], ['toy', 'Tumble', '1!43 2!54 3!5 1^4']
 ].map(([id, name, t]) => { const s = read(t).slice(0, MAX_STEPS); return { id: 'r:' + id, name, n: s.length, s }; });
+for (const p of GIFT_PATTERNS) READY.push(p);
 export function cleanPattern(p) {
   if (!p || !Array.isArray(p.s) || typeof p.name !== 'string') return null; const n = clamp(Math.round(p.n) || 8, 1, MAX_STEPS);
   return { id: String(p.id), name: p.name.slice(0, 24), n, s: Array.from({ length: MAX_STEPS }, (_, i) => { const x = p.s[i] || {}; return step([...new Set((Array.isArray(x.r) ? x.r : []).filter(v => Number.isInteger(v) && v >= 0 && v < ROWS))].sort((a, b) => a - b), { o: clamp(Math.round(x.o) || 0, -1, 2), a: +!!x.a, t: +!!x.t }); }) };
@@ -99,3 +101,5 @@ export function patternGrid(p, changed) {
   box.light = i => { const at = ((i % p.n) + p.n) % p.n; for (const b of grid.querySelectorAll('button')) b.classList.toggle('now', i >= 0 && +b.dataset.step === at); };
   return box;
 }
+
+Object.assign(ARP_THEMES, GIFT_ARPS);

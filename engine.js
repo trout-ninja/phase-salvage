@@ -1,3 +1,4 @@
+import { GIFT, GIFT_SOUNDS } from './gifts.js';
 // Phase Salvage · stereo Web Audio instrument. Times in seconds; tuning in MIDI notes.
 import { makeSpace } from './space.js';
 import { WAVES } from './waves.js';
@@ -243,9 +244,10 @@ const factoryVoices = [
 // Where each voice sits when you play the same key: half its pitch, half how bright it is. Measured, not guessed.
 const PITCH = {"Round Bass": 89, "Rubber Bass": 129, "Wood Pluck": 96, "Fretless Mwah": 147, "Palm Mute": 92, "Dub Sub": 85, "Reese Bass": 171, "Tine Keys": 90, "Velvet Organ": 163, "Singing Lead": 204, "808 Boom": 86, "Wobble Bass": 150, "Talking Growl": 188, "Solid FM Bass": 93, "Donk": 91, "Hoover": 225, "Power Stack": 237, "Broken Speaker": 238, "Pipe Bass": 164, "Clav Funk": 204, "Church Organ": 111, "House Organ": 154, "Music Box": 523, "Thumb Piano": 169, "Steel Drum": 194, "Tin Piano": 523, "Rave Stab": 449, "Koto Snap": 344, "Talk Box": 327, "Brass Section": 320, "Melodica": 345, "Theremin": 329, "Screamer": 376, "Game Hero": 417, "Low Monks": 122, "Ice Field": 632, "Worn Tape": 171, "Slow Tide": 289, "Trance Gate": 428, "Auto-Wah Clav": 513, "Dotted Runner": 301, "Triplet Chug": 160, "Dub Siren": 376, "Deep Kick": 85, "Tom": 219, "Pipe Clang": 538, "Laser": 524, "Chainsaw": 162, "Iron Jaw": 183, "Bulldozer": 94, "Sync Shredder": 512, "Snarling Dog": 136, "Barbed Wire": 273, "Acid Fang": 115, "Buzz Bomb": 148, "Rust Hammer": 150, "Devil’s Fifth": 427, "Finger Bass": 148, "Real Upright": 138, "Nylon Guitar": 343, "Steel String": 500, "Twelve String": 545, "Harpsichord": 513, "Banjo": 335, "Real Sitar": 397, "Paper Kite": 569, "Morning Choir": 427, "Humming": 235, "Silk Strings": 384, "Dust Motes": 241, "Snow on Glass": 719, "Strum to Choir": 483, "Rust Bloom": 247, "Wow Bass": 228, "Robot Yawn": 364, "Seven Saws": 486, "Slow Pulse": 355, "Fat Ladder": 107, "Gallop Bass": 128, "Soft Breather": 237, "Pump Pad": 387, "Octave Hopper": 180, "Heartbeat Sub": 91, "Scatter Glass": 615, "Stutter Choir": 409, "Tresillo Pluck": 351, "Feather Tap": 585, "Morse": 358, "Backspin": 383};
 const SHELVES = [['Deepest', 112], ['Low', 172], ['Low middle', 252], ['Middle', 392], ['High', 530], ['Highest', 1e9]], EFFECTS = 'Drums & effects', AWAY = 'Put away';
-export const voiceFamilies = [...SHELVES.map(([n]) => n), EFFECTS];
+for (const p of GIFT_SOUNDS) factoryVoices.push({ ...p.layers[0], family: GIFT, name: p.name, legato: !!p.layers[0].legato });
+export const voiceFamilies = [GIFT, ...SHELVES.map(([n]) => n), EFFECTS];
 export const awayShelf = AWAY;
-const familyByName = new Map(factoryVoices.map(v => [v.name, v.family === hits ? EFFECTS : PITCH[v.name] ? SHELVES.find(([, top]) => PITCH[v.name] <= top)[0] : AWAY]));
+const familyByName = new Map(factoryVoices.map(v => [v.name, v.family === GIFT ? GIFT : v.family === hits ? EFFECTS : PITCH[v.name] ? SHELVES.find(([, top]) => PITCH[v.name] <= top)[0] : AWAY]));
 // Out of the menus, because another voice does the same job. Songs, takes, arps, picks and lessons that use them still work.
 const retired = new Set(factoryVoices.filter(v => familyByName.get(v.name) === AWAY).map(v => v.name));
 export const isRetired = name => retired.has(name);
@@ -273,7 +275,8 @@ export function defaultPatch() {
   return singleLayerPatch(makeVoice('Round Bass'), 100);
 }
 export function makeFactoryPatch(name, bpm = 100) {
-  const tempo = Number(bpm);
+  const tempo = Number(bpm), gift = GIFT_SOUNDS.find(p => p.name === name);
+  if (gift) return {...clone(gift), bpm:Number.isFinite(tempo) && tempo > 0 ? tempo : 100, tuning:0, voiceOrigin:'factory'};
   return {...singleLayerPatch(makeVoice(name), Number.isFinite(tempo) && tempo > 0 ? tempo : 100),
     voiceOrigin:'factory'};
 }
