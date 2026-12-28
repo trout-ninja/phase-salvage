@@ -1,13 +1,14 @@
 // Phase Salvage · Build: one path from an empty desk to a finished sound. Song, then synth, then arp, then drones.
 
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '', a = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; if (a) b.setAttribute('aria-label', a); return b; };
+import { heldChip } from './switch.js';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full */ } };
 export const STEPS = [['song', 'Song'], ['synth', 'Synth'], ['arp', 'Arp'], ['drones', 'Drones']];
 export function setupBuild({ api, extras, recorder, status, sessions }) {
   const host = document.getElementById('song-content'), arpHost = document.getElementById('arp-content'), here = () => document.body.dataset.view; let working = '', trouble = '', bad = '', ready = '', heard = null;
   const done = { song: () => !recorder.trackInfo().demo, synth: () => api.edited?.() || api.getPatch().name !== 'Round Bass', arp: () => extras.arpChosen(), drones: () => extras.droneNames().length > 0 };
   // The four steps, the same on every page.
-  function bar(on) { const r = el('div', 'steps'); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Steps'); STEPS.forEach(([k, n], i) => { const ok = done[k](), b = btn('', () => go(k), k === on ? 'on' : ''); b.dataset.step = k; b.append(el('b', '', ok ? '✓' : String(i + 1)), el('span', '', n)); b.classList.toggle('done', ok); if (k === on) b.setAttribute('aria-current', 'step'); b.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + n + (ok ? ', done' : '')); r.append(b); }); if (on === 'song') return r; const box = el('div', 'steps-box'); const line = api.undoLine(); if (api.songButton) line.prepend(api.songButton()); box.append(r, line); return box; }
+  function bar(on) { const r = el('div', 'steps'); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Steps'); STEPS.forEach(([k, n], i) => { const ok = done[k](), b = btn('', () => go(k), k === on ? 'on' : ''); b.dataset.step = k; b.append(el('b', '', ok ? '✓' : String(i + 1)), el('span', '', n)); b.classList.toggle('done', ok); if (k === on) b.setAttribute('aria-current', 'step'); b.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + n + (ok ? ', done' : '')); r.append(b); }); if (on === 'song') return r; const box = el('div', 'steps-box'); const line = api.undoLine(); if (api.songButton) line.prepend(api.songButton(), heldChip(api)); box.append(r, line); return box; }
   const last = () => read('phase:build-step', 'song');
   function go(k) { extras.closeNudge(); write('phase:build-step', k); api.view(k); }
   // Next opens the following step. If nothing is there yet, it looks for sounds that fit right away.
