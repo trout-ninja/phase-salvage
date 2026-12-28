@@ -1,6 +1,6 @@
 // Phase Salvage · hearing suggestions one after another, from one small bar that stays put on every screen.
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '', a = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; if (a) b.setAttribute('aria-label', a); return b; };
-export function setupAudition({ status, songOn }) {
+export function setupAudition({ status, songOn, ended }) {
   const bar = el('section', 'aud-bar'); bar.hidden = true; bar.setAttribute('aria-label', 'Listen to suggestions'); document.body.append(bar); let set = null, at = -1, timer = 0, rolling = false, liked = new Set();
   // Rolling: each idea plays for a phrase, then the next one comes. Touching anything else on the page stops it, so nothing changes under your hands.
   const wait = () => { clearTimeout(timer); if (!set || !rolling) return; timer = setTimeout(() => { if (!set || !rolling) return; if (document.hidden) { rolling = false; draw(); return; } if (at < set.items.length - 1) go(at + 1); else { rolling = false; draw(); status('That’s all ' + set.items.length + '.' + (liked.size ? ' ' + liked.size + ' of them in your palette.' : ' Tap 🎨＋ on the ones you like, or ▶ to hear them again.')); } }, (set.secs || 5) * 1000); };
@@ -10,9 +10,9 @@ export function setupAudition({ status, songOn }) {
   let base = null; const snap = () => { try { return set?.snap?.() ?? null; } catch { return null; } }, touched = () => at >= 0 && base != null && snap() !== base;
   const rest = s => { base = null; const i = at; return x => { if (set === s && at === i) base = snap(); return x; }; };
   function guard() { if (!touched()) return; const i = at; try { if (set.hold?.(i)) { liked.add(i); status('Your changes to “' + set.items[i].name + '” are safe in your palette.'); } } catch (e) { status(e.message); } base = null; }
-  function open(next) { if (set) guard(); base = null; set = next?.items?.length ? next : null; at = -1; liked = new Set(); rolling = !!set?.auto && set.items.length > 1; draw(); if (set?.auto) go(0); }
+  function open(next) { if (set) guard(); base = null; set = next?.items?.length ? next : null; at = -1; liked = new Set(); if (!set) setTimeout(() => { if (!set) ended?.(); }, 60); rolling = !!set?.auto && set.items.length > 1; draw(); if (set?.auto) go(0); }
   function go(i) { if (!set) return; guard(); at = (i + set.items.length) % set.items.length; draw(); const done = rest(set); void Promise.resolve(set.wear(at)).then(done).catch(e => status(e.message)); if (!set?.slow) base = snap(); wait(); }
-  function close(back, leaving = false) { const s = set, tried = at >= 0, mine = back && tried && touched(), i = at; if (mine && leaving) guard(); clearTimeout(timer); rolling = false; set = null; at = -1; draw(); if (mine && !leaving && s.changed) { s.changed(i); return; } if (back && tried) s.back?.(); }
+  function close(back, leaving = false) { const s = set, tried = at >= 0, mine = back && tried && touched(), i = at; if (mine && leaving) guard(); clearTimeout(timer); rolling = false; set = null; at = -1; draw(); setTimeout(() => { if (!set) ended?.(); }, 60); if (mine && !leaving && s.changed) { s.changed(i); return; } if (back && tried) s.back?.(); }
   function draw() {
     bar.hidden = !set; document.body.classList.toggle('auditioning', !!set); if (!set) { bar.replaceChildren(); return; } const n = set.items.length, x = set.items[at], text = el('div', 'aud-text'); text.setAttribute('aria-live', 'polite');
     text.append(el('b', '', x ? x.name : n + ' ideas ready'), el('small', '', x ? (at + 1) + ' of ' + n + (x.why ? ' · ' + x.why : '') : 'Tap ▶ to hear the first one'));

@@ -1,5 +1,6 @@
 // Phase Salvage · Save & load: one sheet for synth sounds, drones and whole setups.
 import { stamp } from './dates.js';
+import { remember, clear as toTrash } from './tidy.js';
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { makeFactoryPatch, presets, isRetired } from './engine.js';
 import { download } from './tape-tools.js';
@@ -26,8 +27,8 @@ export function setupLibrary({ api, extras, status }) {
   const snapshot = () => ({ patch: api.getPatch(), play: extras().getSetup(), settings: api.getSettings(), levels: { bass: api.bassVolume(), drone: api.droneVolume() } });
   const same = (kind, a, b) => kind === 'setup' ? bare({ ...a, when: 0 }) === bare({ ...b, when: 0 }) : bare(a) === bare(b);
   // Has the synth sound been changed since it was picked?
-  function edited() {
-    const p = api.getPatch(), mine = p.voiceOrigin === 'saved' && savedVoices('preset').find(v => v.name === p.name);
+  function edited(p = api.getPatch()) {
+    const mine = p.voiceOrigin === 'saved' && savedVoices('preset').find(v => v.name === p.name);
     if (mine) return !same('synth', mine, p); if (isRetired(p.name) || !presets.some(v => v.name === p.name)) return true;
     return !same('synth', makeFactoryPatch(p.name, p.bpm), p);
   }
@@ -60,10 +61,10 @@ export function setupLibrary({ api, extras, status }) {
   box.addEventListener('click', e => {
     if (e.target === box) { box.close(); return; } const b = e.target.closest('button[data-l]'); if (!b) return; const K = kinds[kind], list = K.list(), i = +(b.closest('li')?.dataset.i ?? -1), v = list[i];
     const act = { close: () => box.close(), tab: () => show(b.dataset.kind), more: () => { open = open === i ? -1 : i; }, undo: () => { undo?.(); mark('Undone.'); },
-      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(); fresh1 = { ...clone(K.now()), name: from, when: Date.now() }; delete fresh1.saved; if (kind === 'synth') fresh1.voiceOrigin = 'saved'; next.splice(at, 1); next.unshift(fresh1); if (store(K, next, 'Updated “' + from + '”.', list)) told(from); },
+      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(), fresh1 = { ...clone(K.now()), name: from, when: Date.now() }; delete fresh1.saved; if (kind === 'synth') fresh1.voiceOrigin = 'saved'; next.splice(at, 1); next.unshift(fresh1); if (store(K, next, 'Updated “' + from + '”.', list)) { if (kind === 'synth' || kind === 'drone' || kind === 'arp') remember(kind, { ...clone(list[at]), name: (from + ' · before update').slice(0, 60) }); told(from); } },
       load: () => { K.load(v); mark('Loaded “' + v.name + '”.'); name = fresh(K); },
       rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
-      delete: () => { store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); open = -1; },
+      delete: () => { open = -1; if (kind === 'synth' || kind === 'drone' || kind === 'arp') { const back = toTrash([[kind, v]]); if (!back) mark('This phone has no room for the trash, so nothing was deleted.'); else { mark('“' + v.name + '” is in the trash, in 📁 Sounds.', back); dispatchEvent(new Event('phase-library')); } } else store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); },
       export: () => { const all = Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])); download(new Blob([JSON.stringify({ format: 'phase-salvage-sounds', version: 1, ...all })], { type: 'application/json' }), 'Phase-Salvage-sounds.json'); mark('Backed up ' + Object.values(all).flat().length + ' saved sounds.'); } }[b.dataset.l];
     act?.(); if (box.open && b.dataset.l !== 'tab') draw();
   });
