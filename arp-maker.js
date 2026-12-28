@@ -1,6 +1,7 @@
 import { GIFT_PATTERNS, GIFT_ARPS } from './gifts.js';
 // Phase Salvage · arp patterns you draw yourself, the ready-made ones, and whole arp themes.
-// A pattern is n steps. Each step says which chord notes play (r: 0 is the lowest), an octave shift (o), an accent (a) and whether it holds into the next step (t).
+// A pattern is n steps. Each step says which chord notes play (r: 0 is the lowest), an octave shift (o), how hard it hits (a: 1 loud, 2 quiet) and whether it holds into the next step (t).
+// x: how many times the step repeats, 2 to 4. c: the chance it plays, in percent. Both are left out when they do nothing.
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const ROWS = 5, MAX_STEPS = 64;
 const step = (r = [], x = {}) => ({ r, o: 0, a: 0, t: 0, ...x });
@@ -17,7 +18,7 @@ export const READY = [
 for (const p of GIFT_PATTERNS) READY.push(p);
 export function cleanPattern(p) {
   if (!p || !Array.isArray(p.s) || typeof p.name !== 'string') return null; const n = clamp(Math.round(p.n) || 8, 1, MAX_STEPS);
-  return { id: String(p.id), name: p.name.slice(0, 24), n, s: Array.from({ length: MAX_STEPS }, (_, i) => { const x = p.s[i] || {}; return step([...new Set((Array.isArray(x.r) ? x.r : []).filter(v => Number.isInteger(v) && v >= 0 && v < ROWS))].sort((a, b) => a - b), { o: clamp(Math.round(x.o) || 0, -1, 2), a: +!!x.a, t: +!!x.t }); }) };
+  return { id: String(p.id), name: p.name.slice(0, 24), n, s: Array.from({ length: MAX_STEPS }, (_, i) => { const x = p.s[i] || {}; return step([...new Set((Array.isArray(x.r) ? x.r : []).filter(v => Number.isInteger(v) && v >= 0 && v < ROWS))].sort((a, b) => a - b), { o: clamp(Math.round(x.o) || 0, -1, 2), a: clamp(Math.round(+x.a) || 0, 0, 2), t: +!!x.t, ...(x.x >= 2 && x.x <= 4 ? { x: Math.round(x.x) } : {}), ...(x.c > 0 && x.c < 100 ? { c: Math.round(x.c) } : {}) }); }) };
 }
 export const newPattern = (name = 'My pattern') => cleanPattern({ id: 'm:' + Math.random().toString(36).slice(2, 9), name, n: 8, s: read('1!234 3.2.') });
 // The simple directions, written out as steps, so they can be drawn on too.
@@ -27,7 +28,8 @@ export const copyPattern = (p, name) => cleanPattern({ ...JSON.parse(JSON.string
 // The notes of one step. More rows than held notes carry on an octave higher.
 export function playStep(p, notes, i) {
   const s = p.s[((i % p.n) + p.n) % p.n], L = notes.length; if (!s || !L) return [];
-  return s.r.map(r => ({ n: notes[r % L] + 12 * Math.floor(r / L) + 12 * s.o, tie: !!s.t, accent: !!s.a }));
+  if (s.c && Math.random() * 100 >= s.c) return [];
+  return s.r.map(r => ({ n: notes[r % L] + 12 * Math.floor(r / L) + 12 * s.o, tie: !!s.t, accent: s.a === 1, ...(s.a === 1 ? { loud: true } : s.a === 2 ? { soft: .42 } : {}), ...(s.x > 1 ? { rep: s.x } : {}) }));
 }
 
 // Whole arps to start from: a voice, a pattern, a feel and a shape.
@@ -63,43 +65,5 @@ export const ARP_THEMES = {
   'Heartbeat': { about: 'Two low thumps, then room.', voice: 'f:Deep Kick', pattern: 'r:heart', div: .25, oct: 1, gate: .8, chord: 'power', fade: .3 },
   'Your own synth': { about: 'Plain arp in whatever voice your keys are set to.', voice: 'synth', pattern: 'up', div: .25, oct: 1, gate: .55, chord: 'triad', fade: 1.5 }
 };
-
-// The grid. p changes in place; changed() is called after every edit.
-export function patternGrid(p, changed) {
-  const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; };
-  const box = el('div', 'ap'), grid = el('div', 'ap-grid'), cells = [], narrow = matchMedia('(max-width:700px)'); let paint = null, from = 0;
-  const halves = el('div', 'px-tabs ap-halves');
-  const names = ['Lowest', '2nd', '3rd', '4th', '5th'], octs = { '-1': '−8', 0: '·', 1: '+8', 2: '+16' };
-  const line = (label, make, cls = '') => { grid.append(el('span', 'ap-name', label)); for (let i = from; i < to(); i++) { const b = make(i); b.type = 'button'; b.dataset.step = i; b.className = ('ap-cell ' + cls + (i % 4 === 0 ? ' beat' : '')).trim(); grid.append(b); } };
-  // On a phone held upright, long patterns show eight steps at a time.
-  const split = () => narrow.matches && p.n > 8, to = () => split() ? Math.min(p.n, from + 8) : p.n;
-  function draw() {
-    if (!split() || from >= p.n) from = 0; halves.replaceChildren(); halves.hidden = !split();
-    if (split()) for (let f = 0; f < p.n; f += 8) { const b = el('button', f === from ? 'on' : '', 'Steps ' + (f + 1) + '–' + Math.min(p.n, f + 8)); b.type = 'button'; b.setAttribute('aria-pressed', String(f === from)); b.onclick = () => { from = f; draw(); }; halves.append(b); }
-    grid.replaceChildren(); cells.length = 0; grid.style.setProperty('--ap-n', to() - from);
-    for (let r = ROWS - 1; r >= 0; r--) line(names[r], i => { const b = el('button'); b.dataset.row = r; cells.push(b); return b; });
-    line('Accent', i => { const b = el('button'); b.dataset.what = 'a'; return b; }, 'small'); line('Hold', i => { const b = el('button'); b.dataset.what = 't'; return b; }, 'small'); line('Octave', i => { const b = el('button'); b.dataset.what = 'o'; return b; }, 'small'); show();
-  }
-  function show() {
-    for (const b of grid.querySelectorAll('button')) { const i = +b.dataset.step, s = p.s[i], row = b.dataset.row, w = b.dataset.what, on = row != null ? s.r.includes(+row) : !!s[w];
-      b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); if (w) b.textContent = w === 'o' ? octs[s.o] : w === 'a' ? (s.a ? '!' : '·') : (s.t ? '—' : '·');
-      b.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + (row != null ? names[row] + ' note' : w === 'a' ? 'accent' : w === 't' ? 'hold into the next step' : 'octave ' + octs[s.o])); }
-  }
-  const setCell = (b, on) => { const s = p.s[+b.dataset.step], r = +b.dataset.row; if (s.r.includes(r) === on) return; s.r = on ? [...s.r, r].sort((x, y) => x - y) : s.r.filter(x => x !== r); show(); changed(); };
-  // Drag across the grid to paint or erase.
-  grid.onpointerdown = e => { const b = e.target.closest('button[data-row]'); if (!b) return; e.preventDefault(); paint = !p.s[+b.dataset.step].r.includes(+b.dataset.row); try { grid.setPointerCapture(e.pointerId); } catch { /* the touch has ended */ } setCell(b, paint); };
-  grid.onpointermove = e => { if (paint == null) return; const b = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.ap-grid button[data-row]'); if (b && grid.contains(b)) setCell(b, paint); };
-  grid.onpointerup = grid.onpointercancel = grid.onlostpointercapture = () => { paint = null; };
-  grid.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.row != null) { if (e.detail === 0 && !e.pointerType) setCell(b, !p.s[+b.dataset.step].r.includes(+b.dataset.row)); return; } const s = p.s[+b.dataset.step], w = b.dataset.what; s[w] = w === 'o' ? (s.o >= 2 ? -1 : s.o + 1) : +!s[w]; show(); changed(); };
-  const tools = el('div', 'px-line ap-tools'), tool = (t, title, f) => { const b = el('button', '', t); b.type = 'button'; b.title = title; b.onclick = () => { f(); draw(); changed(); }; tools.append(b); }, used = () => p.s.slice(0, p.n), put = list => list.forEach((s, i) => { p.s[i] = s; });
-  const len = el('select'); len.setAttribute('aria-label', 'Steps in the pattern'); for (let i = 2; i <= MAX_STEPS; i++) len.add(new Option(i + ' steps', i, false, i === p.n)); len.onchange = () => { p.n = +len.value; draw(); changed(); }; tools.append(len);
-  tool('🎲 Surprise me', 'A new random pattern', () => { let last = 0; put(used().map((_, i) => { if (Math.random() < (i % 4 ? .24 : .04)) return step(); last = clamp(last + Math.floor(Math.random() * 5) - 2, 0, ROWS - 1); return step(Math.random() < .1 ? [...new Set([0, last])] : [last], { a: +(i % 4 === 0 || Math.random() < .12), o: Math.random() < .1 ? 1 : 0, t: +(Math.random() < .08) }); })); });
-  tool('⇆ Backwards', 'Play it in reverse', () => put(used().reverse())); tool('⇅ Upside down', 'Swap high and low', () => put(used().map(s => ({ ...s, r: s.r.map(r => ROWS - 1 - r).sort((a, b) => a - b) }))));
-  tool('← Shift', 'Start one step later', () => { const u = used(); put([...u.slice(1), u[0]]); }); tool('×2', 'Double the length and repeat it', () => { if (p.n * 2 > MAX_STEPS) return; const u = used(); u.forEach((s, i) => { p.s[p.n + i] = JSON.parse(JSON.stringify(s)); }); p.n *= 2; len.value = p.n; }); tool('Clear', 'Empty every step', () => put(used().map(() => step())));
-  narrow.addEventListener('change', draw); draw(); box.append(halves, grid, tools);
-  // Light the step that is sounding.
-  box.light = i => { const at = ((i % p.n) + p.n) % p.n; for (const b of grid.querySelectorAll('button')) b.classList.toggle('now', i >= 0 && +b.dataset.step === at); };
-  return box;
-}
 
 Object.assign(ARP_THEMES, GIFT_ARPS);

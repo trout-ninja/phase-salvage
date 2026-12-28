@@ -135,8 +135,8 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   }
   function steady() { const t = at(); gateLen = null; hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
   // One arpeggio note. It opens with Brightness and Intensity like the drone does.
-  function pluck(m, t, len, kind, accent, fade = 0) {
-    const own = kind === 'wave', f = audible(droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure)), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, own ? .6 + spec.q * 1.1 : 3), g = G(0), extra = [o], sweeps = spec?.osc.type === 'filter' && spec.osc.depth > 0, peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
+  function pluck(m, t, len, kind, accent, fade = 0, soft = 1) {
+    const own = kind === 'wave', f = audible(droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure)), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, own ? .6 + spec.q * 1.1 : 3), g = G(0), extra = [o], sweeps = spec?.osc.type === 'filter' && spec.osc.depth > 0, peak = soft * (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
     const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? sweeps ? clamp(cutoffNow * 4, 500, 9000) : 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
     if (kind === 'glass') { const mod = O('sine', f * 3.5), mg = G(0); mg.gain.setValueAtTime(f * 5, t); mg.gain.setTargetAtTime(0, t, .09); mod.connect(mg).connect(o.frequency); extra.push(mod); }
     if (own) { setWave(o, waveOf(spec.wave)); const u = clamp(spec.unison | 0, 1, 3), cents = 3 + 17 * spec.width; if (u > 1) { o.detune.value = -cents; for (let k = 1; k < u; k++) { const x = O('sine', f), xg = G(.6); setWave(x, waveOf(spec.wave)); x.detune.value = k === 1 ? cents : 0; x.connect(xg).connect(lp); extra.push(x); } } }
