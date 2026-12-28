@@ -1,11 +1,12 @@
 // Phase Salvage · what you are working on stays in memory while you play. It is written down in its own place, two seconds after
 // you change something and again when you leave, so nothing is lost if the phone closes the app without warning.
 // Saving a sound, a song or a take is separate, and still happens the moment you ask.
+import { watch } from './vault.js';
 const WORK = new Set(['phase:current-patch', 'phase:drones', 'phase:beats', 'phase:drone-split', 'phase:key-arp', 'phase:running', 'phase:view', 'phase:used', 'phase:pedal-slots', 'phase:drone-volume', 'phase:bass-volume', 'phase:left', 'phase:left-synth', 'phase:kept']);
 const pending = new Map(), P = Storage.prototype, set = P.setItem, get = P.getItem, drop = P.removeItem, wipe = P.clear;
 let mine = null; try { mine = window.localStorage; } catch { /* private mode */ }
 if (mine) {
-  P.setItem = function (k, v) { if (this !== mine) return set.call(this, k, v); v = String(v); if (WORK.has(k) && !out) { pending.set(k, v); soon(); return; } pending.delete(k); if (get.call(this, k) === v) return; return set.call(this, k, v); };
+  P.setItem = function (k, v) { if (this !== mine) return set.call(this, k, v); v = String(v); if (WORK.has(k) && !out) { pending.set(k, v); soon(); return; } pending.delete(k); const was = get.call(this, k); if (was === v) return; watch(k, was, v); return set.call(this, k, v); };
   P.getItem = function (k) { return this === mine && pending.has(k) ? pending.get(k) : get.call(this, k); };
   P.removeItem = function (k) { if (this === mine) pending.delete(k); return drop.call(this, k); };
   P.clear = function () { if (this === mine) pending.clear(); return wipe.call(this); };

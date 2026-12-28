@@ -1,4 +1,5 @@
 import './work.js';
+import './find.js';
 import { VERSION } from './version.js';
 import { setupSongButton, askSwitch, inBuild } from './switch.js';
 import { setupUndo, describeSynth } from './undo.js';
@@ -148,7 +149,7 @@ async function audio(soft=false){
     if(!Context) throw Error('Web Audio is unavailable. Open this page in Safari or Chrome.');
     // Say this is music, so an iPhone plays it even with the ringer switched to silent (iOS 17 and later).
     try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{/* older browsers */}
-    ctx=new Context({latencyHint:read('phase:steady',false)?.03:'interactive'});
+    ctx=new Context({latencyHint:read('phase:steady',true)?.03:'interactive'});
   }
   // Request resumption inside the initiating gesture on iOS.
   const ready=ctx.state!=='running'?ctx.resume():null;
@@ -658,8 +659,8 @@ api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupS
 {
   // The parts undo looks after. Tempo and tuning belong to the song, so they are left out.
   const data=p=>{const {bpm,tuning,...rest}=p;return rest;},w=extras.undoParts;
-  undoer=setupUndo({skip:()=>aud.on,moved:t=>{api.adjustments?.preview();status(t);},rescue:()=>api.sounds(currentView==='arp'?'arp':currentView==='drones'?'drone':'synth','kept'),parts:{
-    synth:{name:'Synth',get:()=>data(patch),put:p=>setPatch({...p,bpm:patch.bpm}),say:describeSynth,swapped:(a,b)=>{if(a.name!==b.name&&library.edited(a))remember('synth',{...a,voiceOrigin:'saved'});}},
+  undoer=setupUndo({skip:()=>aud.on,settled:()=>extras?.keepPlayed(),moved:t=>{api.adjustments?.preview();status(t);},rescue:()=>api.sounds(currentView==='arp'?'arp':currentView==='drones'?'drone':'synth','kept'),parts:{
+    synth:{name:'Synth',get:()=>data(patch),put:p=>setPatch({...p,bpm:patch.bpm}),say:describeSynth,keep:p=>{if(library.edited(p))remember('synth',{...p,voiceOrigin:'saved'});},swapped:(a,b)=>{if(a.name!==b.name&&library.edited(a))remember('synth',{...a,voiceOrigin:'saved'});}},
     arp:w.arp,drones:w.drones}});
   extras.refresh();api.drawArp?.();
   // Ask the phone not to clear this app's storage when it runs low.

@@ -15,12 +15,12 @@ export function describeSynth(a, b) {
   return differ(list, a, b) || 'A synth setting';
 }
 // parts: { synth: { name, get, put, say(a, b), swapped(a, b) } }. get: the state as plain data.
-export function setupUndo({ parts, skip, moved, rescue }) {
+export function setupUndo({ parts, skip, moved, rescue, settled = () => {} }) {
   const last = {}, back = [], ahead = [], lines = new Set(); let stamp = 0, busy = false, soon = 0; const json = k => JSON.stringify(parts[k].get()); for (const k of Object.keys(parts)) last[k] = json(k);
   const say = s => { if (s.said && s.of === s.after) return s.said; let t = ''; try { t = parts[s.part].say(JSON.parse(s.before), JSON.parse(s.after)); } catch { /* an odd one */ } s.of = s.after; s.what = t || 'a change'; s.what = s.what[0].toUpperCase() + s.what.slice(1); return s.said = parts[s.part].name + ' · ' + s.what; };
   function note(k) {
     if (busy || skip()) return; const now = json(k), was = last[k]; if (now === was) return; last[k] = now; parts[k].swapped?.(JSON.parse(was), JSON.parse(now));
-    const t = performance.now(), top = back.at(-1); if (top?.part === k && t - stamp < JOIN) { top.after = now; top.when = Date.now(); if (top.before === now) back.pop(); } else { back.push({ part: k, before: was, after: now, when: Date.now() }); if (back.length > MOST) back.shift(); } stamp = t; ahead.length = 0; later();
+    const t = performance.now(), top = back.at(-1); if (top?.part === k && t - stamp < JOIN) { top.after = now; top.when = Date.now(); if (top.before === now) back.pop(); } else { setTimeout(() => { try { parts[k].keep?.(JSON.parse(was)); } catch { /* an odd one */ } }, 300); back.push({ part: k, before: was, after: now, when: Date.now() }); if (back.length > MOST) back.shift(); } stamp = t; ahead.length = 0; later(); settled();
   }
   function wear(k, s) { busy = true; try { parts[k].put(JSON.parse(s)); } finally { busy = false; } last[k] = json(k); }
   function step(d) { const from = d < 0 ? back : ahead, to = d < 0 ? ahead : back, s = from.pop(); if (!s) { moved(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return false; } wear(s.part, d < 0 ? s.before : s.after); to.push(s); stamp = 0; draw(); moved((d < 0 ? 'Undid: ' : 'Put back: ') + say(s)); return true; }

@@ -1,6 +1,7 @@
 // Phase Salvage · keeping your saved sounds tidy: what you play, what is locked, and what can go.
 import { savedVoices, replaceVoices } from './voice-storage.js';
 import { picksOf } from './picks.js';
+import { sigOf } from './vault.js';
 import { playedHere } from './forsong.js';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
@@ -18,23 +19,8 @@ export const useOf = (kind, ref) => read(USED, {})[kind]?.[ref] || { n: 0, days:
 export const lately = (kind, n = 5) => Object.entries(read(USED, {})[kind] || {}).sort((a, b) => b[1].at - a[1].at).slice(0, n).map(x => x[0]);
 export const touched = (kind, v) => Math.max(useOf(kind, 's:' + v.name).at, +v.when || 0);
 
-// What you worked on without saving it. It is written down a moment after you stop, never while you play, and it outlives the app being closed.
-// It stays small: the last 15 of each kind. While you keep turning knobs on one sound it is one entry, with an earlier version kept every ten minutes.
-const RECENT = 'phase:recent', KEPT = 'phase:kept', EACH = 15, sigOf = x => { const { name, when, saved, voiceOrigin, bpm, tuning, on, latch, ...rest } = x || {}; return JSON.stringify(rest); };
-const mark = x => { const s = sigOf(x); let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36) + s.length; };
-let kept = null; const session = () => kept ||= (l => Array.isArray(l) ? l.filter(x => x?.item && x.kind) : [])(read(KEPT, []));
-export const recents = kind => session().filter(x => x.kind === kind);
-export const dropRecents = kind => { kept = session().filter(x => x.kind !== kind); write(KEPT, kept); };
-// Older versions did write them down. Those stay until you clear them.
-export const older = kind => read(RECENT, []).filter(x => x.item && (!kind || x.kind === kind));
-export const dropOlder = () => localStorage.removeItem(RECENT);
-export function remember(kind, item) {
-  if (!item) return; const l = session(), h = mark(item), t = Date.now(), at = l.findIndex(x => x.kind === kind && x.h === h);
-  if (at >= 0) { const [x] = l.splice(at, 1); x.when = t; l.unshift(x); if (item.name && x.item.name !== item.name) { x.item.name = item.name; write(KEPT, l); } return; }
-  const same = l.filter(x => x.kind === kind && x.item.name === item.name), now = same[0]; let from = t; if (now && t - now.from < 600000) { from = now.from; l.splice(l.indexOf(now), 1); same.shift(); }
-  for (const x of same.slice(3)) l.splice(l.indexOf(x), 1); l.unshift({ kind, item: structuredClone(item), when: t, from, h });
-  const mineNow = l.filter(x => x.kind === kind); for (const x of mineNow.slice(EACH)) l.splice(l.indexOf(x), 1); write(KEPT, l);
-}
+// What you worked on without saving it is in the vault.
+export { recents, dropRecents, remember } from './vault.js';
 export const sameSound = (a, b) => sigOf(a) === sigOf(b);
 
 // Why a sound is safe, or '' when it isn't. A lock you set or open yourself always wins.
