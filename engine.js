@@ -619,8 +619,9 @@ function makePatchEngine(ctx,destination){
     }
     envFilter(v,t);
     const count=clamp(Math.round(n(v.unison,1)),1,thin&&typeof ctx.startRendering!=='function'?3:7);
-    const vib=source(),vibDepth=vol(clamp(n(v.vibrato),0,200));
-    vib.frequency.value=clamp(n(v.vibratoRate,5),.1,20);vib.connect(vibDepth);
+    // Vibrato, FM and the sub cost as much as the note itself, so each one only starts once it is turned up.
+    let vib=null,vibDepth=null;const swayTo=[],sway=p=>{swayTo.push(p);vibDepth?.connect(p);};
+    function needVib(v,t){if(vib||!(n(v.vibrato)>0))return;vib=source();vibDepth=vol(clamp(n(v.vibrato),0,200));vib.frequency.value=clamp(n(v.vibratoRate,5),.1,20);vib.connect(vibDepth);swayTo.forEach(p=>vibDepth.connect(p));if(started)vib.start(t);}
     // The filter swings up and back in time, starting low on every note.
     let lfo=null,lfoDepth=null;const lfoRate=v=>n(v.wobbleSync)>0?clamp(n(current.bpm,100)/60/n(v.wobbleSync),.02,30):clamp(n(v.wobbleRate,2),.02,30);
     function wobble(v,t){
@@ -629,15 +630,17 @@ function makePatchEngine(ctx,destination){
         put(lfo.frequency,lfoRate(v),t);put(lfoDepth.gain,depth,t);if(started){lfo.start(t);lift.start(t);}return;}
       soft(lfoDepth.gain,depth,t);soft(lfo.frequency,lfoRate(v),t);
     }
-    let started=false;wobble(v,t);
+    let started=false;needVib(v,t);wobble(v,t);
     // The pitch starts off by this many half steps and falls into place.
     const bend=clamp(n(v.pitchEnv),-48,60)?node(ctx.createConstantSource()):null;
     if(bend){sources.push(bend);put(bend.offset,Math.max(clamp(n(v.pitchEnv),-48,60)*100,Math.min(0,1200*Math.log2(LOWEST_HZ/audible(freq(midi+n(v.offset)))))),t);bend.offset.setTargetAtTime(0,t,Math.max(.002,n(v.pitchTime,.06)/2));}
-    const fm=source(),modDepth=vol(0);fm.connect(modDepth);
+    let fm=null,modDepth=null,fmTarget=null;const ringTo=[],ringing=p=>{ringTo.push(p);modDepth?.connect(p);};
+    function needFm(v,t){if(fm||!(n(v.fm)>0))return;fm=source();modDepth=vol(0);fm.connect(modDepth);ringTo.forEach(p=>modDepth.connect(p));fmTarget={param:fm.frequency,ratio:clamp(n(v.fmRatio,2.01),.1,16)};tuned.push(fmTarget);if(started){put(fm.frequency,actualFreq*fmTarget.ratio,t);fm.start(t);}}
+    needFm(v,t);
     const phase=v.phaseReset!==false&&count<4?0:(token*7%15+1);
     const setWave=(o,w)=>{if(phase||WAVES[w]?.h)o.setPeriodicWave(getWave(ctx,w,phase));else o.type=w;};
     // Where the waves go in. Two of them can trade places while the note sounds, and a copy that runs late turns a saw into a pulse.
-    let entry=mix;const cents=[vibDepth];if(bend)cents.push(bend);
+    let entry=mix;const cents=[];if(bend)cents.push(bend);
     if(rich){
       if(some(v.pwm)){
         const both=vol(.8),flip=vol(-1),late=node(ctx.createDelay(.08)),sway=vol(0),lfo=source();lfo.frequency.value=clamp(n(v.pwmRate,.6),.02,12);both.connect(mix);both.connect(late).connect(flip).connect(mix);lfo.connect(sway).connect(late.delayTime);far.late=late;far.sway=sway;far.swayLfo=lfo;entry=both;
@@ -655,11 +658,11 @@ function makePatchEngine(ctx,destination){
     // A string or texture is a recording, so its pitch is a playing speed.
     function textured(kind,side,into){
       const got=textureFor(ctx,kind,midi+n(v.offset)),b=node(ctx.createBufferSource()),scale=vol(audible(freq(midi+n(v.offset)))/got.hz*Math.LN2/1200);b.buffer=got.buffer;b.loop=got.loop;b._from=got.loop?(token*.618+side*.31+1)%1*got.buffer.duration:0;b._skew=2**(side*n(v.detune)/1200);sources.push(b);
-      cents.forEach(c=>c.connect(scale));scale.connect(b.playbackRate);const hz=vol(1/got.hz);modDepth.connect(hz).connect(b.playbackRate);b.connect(into);tuned.push({param:b.playbackRate,ratio:b._skew/got.hz});return b;
+      cents.forEach(c=>c.connect(scale));sway(scale);scale.connect(b.playbackRate);const hz=vol(1/got.hz);ringing(hz);hz.connect(b.playbackRate);b.connect(into);tuned.push({param:b.playbackRate,ratio:b._skew/got.hz});return b;
     }
     if(rich&&some(v.morph)){
       const kind=v.waveB||'square',many=Math.min(count,3);for(let i=0;i<many;i++){const side=many===1?0:2*i/(many-1)-1,balance=node(ctx.createStereoPanner()),trim=vol(1/many);balance.pan.value=side*clamp(n(v.spread),0,1);trim.connect(balance).connect(far.b);if(isTexture(kind)){textured(kind,side,trim);continue;}
-        const o=source();setWave(o,shape(kind));o.detune.value=side*n(v.detune);o.connect(trim);modDepth.connect(o.frequency);cents.forEach(c=>c.connect(o.detune));tuned.push({param:o.frequency,ratio:1});}
+        const o=source();setWave(o,shape(kind));o.detune.value=side*n(v.detune);o.connect(trim);ringing(o.frequency);sway(o.detune);cents.forEach(c=>c.connect(o.detune));tuned.push({param:o.frequency,ratio:1});}
     }
     if(rich&&isTexture(v.waveform)){
       const many=Math.min(count,3);for(let i=0;i<many;i++){const side=many===1?0:2*i/(many-1)-1,balance=node(ctx.createStereoPanner()),trim=vol(1/many);balance.pan.value=side*clamp(n(v.spread),0,1);trim.connect(balance).connect(entry);textured(v.waveform,side,trim);}
@@ -668,15 +671,16 @@ function makePatchEngine(ctx,destination){
       const side=count===1?0:count>3?WIDE[i]:2*i/(count-1)-1;
       if(count>3)o.setPeriodicWave(getWave(ctx,shape(v.waveform),(phase+i*5)%16));else setWave(o,shape(v.waveform));o.detune.value=side*n(v.detune);
       balance.pan.value=side*clamp(n(v.spread),0,1);
-      o.connect(trim).connect(balance).connect(entry);modDepth.connect(o.frequency);vibDepth.connect(o.detune);bend?.connect(o.detune);cents.slice(bend?2:1).forEach(c=>c.connect(o.detune));
+      o.connect(trim).connect(balance).connect(entry);ringing(o.frequency);sway(o.detune);cents.forEach(c=>c.connect(o.detune));
       const target={param:o.frequency,ratio:1};tuned.push(target);partials.push({o,balance,side,trim,target});
     }
-    let sub=source(),subGate=vol();const subGain=vol(clamp(n(v.subMix),0,1));
-    setWave(sub,shape(v.subWaveform));sub.connect(subGate).connect(subGain).connect(mix);vibDepth.connect(sub.detune);bend?.connect(sub.detune);
-    const subTarget={param:sub.frequency,ratio:2**clamp(n(v.subOctave,-1),-2,-1),low:true};tuned.push(subTarget);
-    const fmTarget={param:fm.frequency,ratio:clamp(n(v.fmRatio,2.01),.1,16)};tuned.push(fmTarget);const hold=()=>clamp(n(voice.fmHold,.28),0,1);
+    let sub=null,subGate=null,subGain=null,subTarget=null;
+    function needSub(v,t){if(sub||!(n(v.subMix)>0))return;sub=source();subGate=vol();subGain=vol(started?0:clamp(n(v.subMix),0,1));
+      setWave(sub,shape(v.subWaveform));sub.connect(subGate).connect(subGain).connect(mix);sway(sub.detune);bend?.connect(sub.detune);
+      subTarget={param:sub.frequency,ratio:2**clamp(n(v.subOctave,-1),-2,-1),low:true};tuned.push(subTarget);if(started){put(sub.frequency,audible(actualFreq*subTarget.ratio),t);sub.start(t);}}
+    needSub(v,t);const hold=()=>clamp(n(voice.fmHold,.28),0,1);
     function fmEnv(hz,t,initial){
-      modDepth.gain.cancelScheduledValues(t);
+      if(!modDepth)return;modDepth.gain.cancelScheduledValues(t);
       const d=hz*clamp(n(voice.fm),0,8);
       if(initial){put(modDepth.gain,d,t);modDepth.gain.setTargetAtTime(d*hold(),t+.003,Math.max(.01,n(voice.filterDecay,.15)));}
       else soft(modDepth.gain,d*hold(),t);
@@ -736,7 +740,7 @@ function makePatchEngine(ctx,destination){
       pitch(m,t,duration){if(!ended)pitch(m,t,duration);},
       change(next,old,t){
         if(ended)return;
-        voice=next;
+        voice=next;needVib(next,t);needFm(next,t);needSub(next,t);
         if(next.cutoff!==old.cutoff||next.envAmount!==old.envAmount||next.resonance!==old.resonance)envFilter(next,t,false);
         // OscillatorNode.type is unschedulable. Replace the source at the event time so
         // editing a take cannot retrospectively change its earlier waveform.
@@ -745,13 +749,13 @@ function makePatchEngine(ctx,destination){
           put(partial.trim.gain,0,t);stop(partial.o,t+.002);
           const o=source(),trim=vol(1/count);
           setWave(o,shape(next.waveform));put(o.frequency,actualFreq,t);put(o.detune,partial.side*n(next.detune),t);
-          o.connect(trim).connect(partial.balance);modDepth.connect(o.frequency);vibDepth.connect(o.detune);if(rich)cents.slice(1).forEach(c=>c.connect(o.detune));
+          o.connect(trim).connect(partial.balance);ringing(o.frequency);sway(o.detune);cents.forEach(c=>c.connect(o.detune));
           partial.o=o;partial.trim=trim;partial.target.param=o.frequency;o.start(t);
         });
-        if(next.subWaveform!==old.subWaveform){
+        if(sub&&next.subWaveform!==old.subWaveform){
           put(subGate.gain,0,t);stop(sub,t+.002);sub=source();subGate=vol();
           setWave(sub,shape(next.subWaveform));put(sub.frequency,actualFreq*subTarget.ratio,t);
-          sub.connect(subGate).connect(subGain);vibDepth.connect(sub.detune);subTarget.param=sub.frequency;sub.start(t);
+          sub.connect(subGate).connect(subGain);sway(sub.detune);subTarget.param=sub.frequency;sub.start(t);
         }
         for(const {o,balance,side} of partials){
           if(next.detune!==old.detune)soft(o.detune,side*n(next.detune),t);
@@ -760,10 +764,10 @@ function makePatchEngine(ctx,destination){
         if(next.trim!==old.trim)soft(mix.gain,.48*clamp(n(next.trim,1),.05,12),t);
         if(next.filterType!==old.filterType)filter.type=filterKind(next.filterType);
         if(lfo||n(next.wobble))wobble(next,t);
-        if(next.fmRatio!==old.fmRatio){fmTarget.ratio=clamp(n(next.fmRatio,2.01),.1,16);soft(fmTarget.param,actualFreq*fmTarget.ratio,t);}
-        settle(subGain.gain,clamp(n(next.subMix),0,1),t);
-        settle(vib.frequency,clamp(n(next.vibratoRate,5),.1,20),t);settle(vibDepth.gain,clamp(n(next.vibrato),0,200),t);
-        subTarget.ratio=2**clamp(n(next.subOctave,-1),-2,-1);
+        if(fmTarget&&next.fmRatio!==old.fmRatio){fmTarget.ratio=clamp(n(next.fmRatio,2.01),.1,16);soft(fmTarget.param,actualFreq*fmTarget.ratio,t);}
+        if(sub)settle(subGain.gain,clamp(n(next.subMix),0,1),t);
+        if(vib){settle(vib.frequency,clamp(n(next.vibratoRate,5),.1,20),t);settle(vibDepth.gain,clamp(n(next.vibrato),0,200),t);}
+        if(subTarget)subTarget.ratio=2**clamp(n(next.subOctave,-1),-2,-1);
         if(next.offset!==old.offset||next.subOctave!==old.subOctave||current.tuning!==patch.tuning)pitch(currentMidi,t,.005);
         if(next.fm!==old.fm||next.fmHold!==old.fmHold)fmEnv(actualFreq,t,false);
       }
@@ -906,15 +910,23 @@ export function makeEngine(ctx, destination=ctx.destination) {
   mixed.fftSize=4096;
   mixed.connect(destination);
   function create() {
-    const out=gain(ctx);out.connect(mixed);
+    const out=gain(ctx);if(offline)out.connect(mixed);
     const generation={engine:makePatchEngine(ctx,out), out, patch:defaultPatch(), held:new Set(),
-      used:false, timer:0};
+      used:false, timer:0, awake:offline, quiet:0, dozer:0};
     generations.add(generation);
     return generation;
   }
   let active=create(), disposed=false, warmed='';
+  // Reverb and echo keep a phone busy even in silence. So an instrument comes off the line when its last note has rung out, and goes back on with the next.
+  function wake(g){if(!g.awake){g.awake=true;g.out.connect(mixed);}}
+  function doze(g,t){
+    if(offline)return;g.quiet=Math.max(g.quiet,t+tailDuration(g.patch)+(g.fade||0)+.5);if(g.dozer)return;
+    const look=()=>{g.dozer=0;if(disposed||!g.awake||g.held.size||!generations.has(g))return;const left=g.quiet-ctx.currentTime;
+      if(left>.01){g.dozer=setTimeout(look,Math.max(250,left*1000));return;}g.awake=false;try{g.out.disconnect(mixed);}catch{/* gone */}};
+    g.dozer=setTimeout(look,250);
+  }
   function discard(g) {
-    clearTimeout(g.timer);g.engine.dispose();disconnect(g.out);generations.delete(g);
+    clearTimeout(g.timer);clearTimeout(g.dozer);g.engine.dispose();disconnect(g.out);generations.delete(g);
   }
   // Only the sound you just left rings out in full. Older ones fade in a moment, so quick changes never pile up.
   const leaving=[];
@@ -947,19 +959,19 @@ export function makeEngine(ctx, destination=ctx.destination) {
   }
   function off(id,t=ctx.currentTime,fade=null) {
     const g=owner.get(id);if(!g)return;
-    if(fade!=null)g.fade=Math.max(g.fade||0,fade);g.engine.off(id,t,fade);g.held.delete(id);owner.delete(id);retire(g,t);
+    if(fade!=null)g.fade=Math.max(g.fade||0,fade);g.engine.off(id,t,fade);g.held.delete(id);owner.delete(id);retire(g,t);if(!g.held.size)doze(g,t);
   }
   function on(id,m,opts,t=ctx.currentTime) {
     if(disposed)return;
     if(owner.has(id))off(id,t);
-    active.used=true;active.held.add(id);owner.set(id,active);active.engine.on(id,m,opts,t);
+    wake(active);active.used=true;active.held.add(id);owner.set(id,active);active.engine.on(id,m,opts,t);
   }
   return {
-    on,off,setPatch,analyser:mixed,ring(id,fade,t=ctx.currentTime){for(const g of generations){g.fade=Math.max(g.fade||0,fade);g.engine.ring(id,fade,t);}},sweep(now=ctx.currentTime){for(const g of generations)g.engine.sweep(now);},
+    on,off,setPatch,analyser:mixed,ring(id,fade,t=ctx.currentTime){for(const g of generations){g.fade=Math.max(g.fade||0,fade);g.engine.ring(id,fade,t);if(g.awake&&!g.held.size)doze(g,t);}},sweep(now=ctx.currentTime){for(const g of generations)g.engine.sweep(now);},
     slide(id,m,t){owner.get(id)?.engine.slide(id,m,t);},
     mute(t=ctx.currentTime){
       if(disposed)return;owner.clear();
-      for(const g of generations){g.held.clear();g.engine.mute(t);retire(g,t,true);}
+      for(const g of generations){g.held.clear();g.engine.mute(t);retire(g,t,true);if(g.awake)doze(g,t);}
     },
     get layerAnalysers(){return active.engine.layerAnalysers;},
     get rawAnalyser(){return active.engine.rawAnalyser;},

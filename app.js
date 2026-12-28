@@ -618,7 +618,7 @@ api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-gui
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
 api.warmIdeas=warmIdeas;api.getIdeaSound=async(start,duration)=>{const c=await ideaJob;return c?c.slice(start,duration,{patch:true,least:.01}):null;};
-api.barLineBefore=t=>extras?.barLineBefore(t)??null;api.soundedAt=()=>extras?.soundedAt()??-1;api.nudge=(...a)=>extras?.nudge(...a);
+api.barLineBefore=t=>extras?.barLineBefore(t)??null;api.soundedAt=()=>extras?.soundedAt()??-1;api.nudge=(...a)=>extras?.nudge(...a);api.recordingNow=()=>{const t=recorder.trackInfo();return !!(t.recording||t.free);};
 api.getSounds=()=>library.snapshot();api.wearSounds=e=>library.wear(e);
 $('#catch-idea').onclick=()=>recorder.catchIdea().catch(e=>status(e.message));
 api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};

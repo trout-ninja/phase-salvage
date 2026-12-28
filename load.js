@@ -4,7 +4,7 @@ const el = (t, c, x) => { const n = document.createElement(t); if (c) n.classNam
 const LEVELS = ['Easy', 'Busy', 'Heavy', 'Too much'], size = n => n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 export function setupLoad({ api, extras }) {
   const chip = btn('', open, 'load-chip'), box = el('dialog', 'approve-dialog load-box'); chip.hidden = true; box.setAttribute('aria-label', 'Load and space'); document.body.append(box); box.onclick = e => { if (e.target === box) box.close(); };
-  let offs = [], recent = [], skip = 0, told = false, space = '', due = 0, slow = 0, last = null, dead = 0, tries = 0, asked = false; const log = [], stops = [];
+  let offs = [], recent = [], skip = 0, told = false, space = '', due = 0, slow = 0, last = null, dead = 0, tries = 0, asked = false, offered = false; const log = [], stops = [];
   // The phone can stop the sound and still say it is running. Then the audio clock stands still, and only a restart brings it back.
   const kick = () => { const c = api.ctx?.(); if (c) Promise.resolve(c.suspend()).then(() => c.resume()).catch(() => {}); };
   document.addEventListener('pointerdown', () => { if (dead >= 2) kick(); }, true);
@@ -30,8 +30,12 @@ export function setupLoad({ api, extras }) {
     const l = level(), lit = extras().lite(), show = l > 0 || lit, key = l + (lit ? 'L' : ''); if (chip.dataset.k !== key) { chip.dataset.k = key; chip.dataset.l = l; chip.textContent = (lit ? '🪶' : '') + '▮'.repeat(l + 1) + '▯'.repeat(3 - l); chip.setAttribute('aria-label', 'Load: ' + LEVELS[l] + '. See what is running'); } if (chip.hidden === show) chip.hidden = !show;
     let auto = true; try { auto = localStorage['phase:light-auto'] !== 'no'; } catch { /* private mode */ }
     if (!told && auto && recent.length >= 2 && !extras().lite()) { told = true; extras().setLight(true); extras().nudge?.('Your phone was falling behind, so I switched to light mode.', [['See why', open], ['Put it back', () => { extras().setLight(false); try { localStorage['phase:light-auto'] = 'no'; } catch { /* private mode */ } api.status?.('Light mode is off, and it stays off until you turn it on.'); }]]); }
+    // The smallest delay leaves no slack. If it stumbles, say so once and offer more.
+    if (!offered && log.length >= 3 && recent.length && !steadyOn() && !box.open) { offered = true; extras().nudge?.('The sound is stumbling. Steadier sound gives your phone more room.', [['Turn it on', turnSteady], ['See why', open]], 20000); }
     if (box.open && !box.contains(document.activeElement?.closest?.('select'))) draw();
   }, 1000);
+  const steadyOn = () => { try { return localStorage.getItem('phase:steady') === 'true'; } catch { return false; } };
+  function turnSteady() { try { localStorage.setItem('phase:steady', 'true'); } catch { /* private mode */ } const t = api.recordingNow?.(); if (t) { api.status?.('Steadier sound starts the next time you open the app.'); return; } extras().nudge?.('Steadier sound is set. It starts when the app restarts.', [['Restart now', () => location.reload()]], 20000); }
   function draw() {
     const l = level(), list = parts(), h = el('h2', 'free-title', '📊 Load and space'), ul = el('ul', 'load-list'), light = extras().lite(), bar = el('p', 'load-bar'); h.tabIndex = -1; bar.dataset.l = l; bar.append(el('b', '', '▮'.repeat(l + 1) + '▯'.repeat(3 - l)), ' ' + LEVELS[l] + (behind() ? ' · the phone is falling behind right now' : ''));
     for (const [n, w] of list.sort((a, b) => b[1] - a[1])) { const li = el('li'), i = el('i'); i.style.width = Math.min(100, w * 3) + '%'; li.append(el('span', '', n), i); ul.append(li); } if (!list.length) ul.append(el('li', '', 'Nothing is running.'));
