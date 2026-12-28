@@ -129,7 +129,25 @@ export function analyze(buffer,a,b,meter=4,options={}){
   return result;
 }
 
-export function estimateRhythm(buffer,a,b,meter=4){
+// The first way listens for single hits. When that isn't sure, as with singing or strumming, the second looks for one pulse that holds through the whole recording.
+export function estimateRhythm(buffer,a,b,meter=4){return hitRhythm(buffer,a,b,meter)||steadyRhythm(buffer,a,b,meter);}
+function steadyRhythm(buffer,a,b,meter){
+  const sr=buffer.sampleRate,dt=.01,start=Math.max(0,Math.round(a*sr)),end=Math.min(buffer.length,Math.round(b*sr)),frames=Math.floor((end-start)/sr/dt);if(frames<1500)return null;
+  const ch=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i)),hop=Math.max(1,Math.floor(sr/11025)),fs=sr/hop,cuts=[200,500,1200,2800],k=cuts.map(f=>1-Math.exp(-2*Math.PI*f/fs)),lp=new Float64Array(8),bands=5,prev=new Float64Array(bands),nov=new Float64Array(frames),low=new Float64Array(frames);
+  // How much louder each of five bands gets, every hundredth of a second.
+  for(let n=0;n<frames;n++){const e=new Float64Array(bands);let c=0;for(let i=start+Math.round(n*dt*sr),to=start+Math.round((n+1)*dt*sr);i<to&&i<end;i+=hop){let x=0;for(const d of ch)x+=d[i];let was=0;for(let j=0;j<4;j++){lp[j]+=k[j]*(x-lp[j]);lp[j+4]+=k[j]*(lp[j]-lp[j+4]);const v=lp[j+4]-was;e[j]+=v*v;was=lp[j+4];}e[4]+=(x-was)**2;c++;}
+    for(let j=0;j<bands;j++){const v=Math.log1p(300*Math.sqrt(e[j]/(c||1))),up=Math.max(0,v-prev[j]);if(n)nov[n]+=up;if(!j)low[n]=up;prev[j]+=.6*(v-prev[j]);}}
+  let run=0;const flat=new Float64Array(frames),W=100;for(let n=0;n<frames;n++){run+=nov[n]-(n>=W?nov[n-W]:0);flat[n]=Math.max(0,nov[n]-run/Math.min(n+1,W));}const mean=flat.reduce((x,y)=>x+y,0)/frames;for(let n=0;n<frames;n++)flat[n]-=mean;
+  const at=f=>{const w=2*Math.PI*f*dt,cw=Math.cos(w),sw=Math.sin(w);let c=1,s=0,x=0,y=0;for(let n=0;n<frames;n++){x+=flat[n]*c;y+=flat[n]*s;const q=c*cw-s*sw;s=s*cw+c*sw;c=q;}return [x,y,x*x+y*y];};
+  const fine=Math.min(.2,20/(frames*dt)),P=new Map(),get=q=>{const key=Math.round(q/fine);let v=P.get(key);if(v===undefined)P.set(key,v=at(key*fine/60)[2]);return v;},all=[];for(let q=40;q<=360;q+=fine)all.push(get(q));const mid=all.reduce((x,y)=>x+y,0)/all.length;if(!(mid>0))return null;
+  let best=null;for(let q=62;q<=180;q+=fine){const one=get(q)/mid,two=get(q*2)/mid,score=(Math.min(one,60)+Math.min(two,60)*.8)*(1-.25*Math.abs(Math.log2(q/108)));if(one>4&&(!best||score>best.score))best={q,score,one,two};}
+  if(!best||best.score<26)return null;let top=best.q,most=0;for(let q=best.q-fine;q<=best.q+fine;q+=fine/12){const v=at(q/60)[2]+at(q/30)[2];if(v>most){most=v;top=q;}}
+  // Most songs are made to a whole number, and this close it is one.
+  const whole=Math.round(top);if(Math.abs(top-whole)<.12)top=whole;const beat=60/top,[x,y]=at(top/60);let phase=Math.atan2(y,x)/(2*Math.PI)*beat;if(phase<0)phase+=beat;
+  meter=clamp(Math.round(meter)||4,1,12);const sum=new Float64Array(meter),n0=Math.floor((frames*dt-phase)/beat);for(let i=0;i<n0;i++){const m=Math.round((phase+i*beat)/dt);for(let d=-3;d<=3;d++)sum[i%meter]+=(low[m+d]||0);}const order=Array.from(sum,(v,i)=>({i,v})).sort((l,r)=>r.v-l.v),accentClear=meter===1||order[0].v>order[1].v*1.15;
+  return {bpm:+top.toFixed(2),downbeat:+(a+phase+(accentClear?order[0].i:0)*beat).toFixed(3),meter,accentClear,excerpt:frames*dt};
+}
+function hitRhythm(buffer,a,b,meter=4){
   const sr=buffer.sampleRate,step=Math.max(1,Math.round(sr*.01)),dt=step/sr;
   const start=Math.max(0,Math.round(a*sr)),end=Math.min(buffer.length,Math.round(b*sr));
   const frames=Math.min(Math.floor((end-start)/step),Math.floor(90/dt));
