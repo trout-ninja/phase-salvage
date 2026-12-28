@@ -80,7 +80,7 @@ const padRange=setupPadRange({read,store,noteName,onRemap:updateGrid,status});
 let patch = read('phase:current-patch',null) || defaultPatch();
 if(!Array.isArray(patch.layers) || patch.layers.length!==2) patch=defaultPatch();
 patch.tuning=songTuning;
-let captureService, captureJob, extrasCapture, extrasJob;
+let captureService, captureJob, extrasCapture, extrasJob, stemService, stemJob;
 let ctx, engine, recorder, lab, extras, currentView = 'play', toastTimer, persistTimer;
 const chordPads = new Map();   // pad id → midi while a chord preset plays the pads
 const held = new Map(), activeNotes = new Map();
@@ -171,8 +171,9 @@ function warmCapture(){if(ctx&&engine&&!captureJob){captureJob=import('./capture
 function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);}
 function recordEvent(e){if(ctx){const x={hand:e.time==null,time:ctx.currentTime,...e};recorder?.hear?.(x);recorder?.event(x);}}
 // The idea catcher keeps the last minute of drones, chords and arps in memory. Synth notes are remembered as notes.
-let ideaJob;
-function warmIdeas(){if(ctx&&extras&&!ideaJob)ideaJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,15*1024*1024)).then(async c=>{if(c&&!await c.start()){ideaJob=null;return null;}return c;}).catch(()=>{ideaJob=null;return null;});}
+let ideaJob,ideaStems;
+function warmIdeas(){if(ctx&&extras&&!ideaStems)ideaStems=Promise.all([import('./stems.js'),extras.parts()]).then(([m,parts])=>m.createStems(ctx,parts,42)).then(async c=>{if(c&&!await c.start()){ideaStems=null;return null;}return c;}).catch(()=>{ideaStems=null;return null;});
+  if(ctx&&extras&&!ideaJob)ideaJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,15*1024*1024)).then(async c=>{if(c&&!await c.start()){ideaJob=null;return null;}return c;}).catch(()=>{ideaJob=null;return null;});}
 // One undo for everything you make: synth, arps and drones. It starts once they are all here.
 let undoer=null;
 // While a knob is moving, the sound gets one update every 25 ms. The last one always lands.
@@ -216,9 +217,14 @@ const api = {
     } catch {captureService=null;}})(),(async()=>{try {
       warmExtras();
       extrasCapture=extrasJob?await extrasJob:null;await extrasCapture?.start();
-    } catch {extrasCapture=null;}})()]);
+    } catch {extrasCapture=null;}})(),(async()=>{try {
+      if(!stemJob&&extras){await audio();stemJob=Promise.all([import('./stems.js'),extras.parts()]).then(([m,parts])=>m.createStems(ctx,parts)).catch(()=>null);}
+      stemService=stemJob?await stemJob:null;if(!stemService)stemJob=null;await stemService?.start();
+    } catch {stemService=null;}})()]);
   },
-  stopLiveCapture:()=>{captureService?.stop();extrasCapture?.stop();},
+  stopLiveCapture:()=>{captureService?.stop();extrasCapture?.stop();stemService?.stop();},
+  // Every drone, arp, the chords and the beat, each by itself.
+  getStems:(start,duration,keep)=>stemService?.slice(start,duration,keep)??Promise.resolve(null),
   getLiveCapture:(start,duration)=>captureService?.slice(start,duration)??Promise.resolve(null),
   // Drones, chords and the beat are captured on their own bus so a take can carry them.
   extrasSounding:t0=>!!extras?.sounding?.(t0),
@@ -618,7 +624,7 @@ api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-gui
 // Links such as index.html#lab/drones open that part of Lab.
 function openLink(){const id=/^#lab\/(drones|arp|chords|beats)$/.exec(location.hash)?.[1];if(!id)return;window.history.replaceState(null,'',location.pathname+location.search);extras.open(id);}
 window.addEventListener('hashchange',openLink);window.addEventListener('load',()=>setTimeout(openLink,0));
-api.warmIdeas=warmIdeas;api.getIdeaSound=async(start,duration)=>{const c=await ideaJob;return c?c.slice(start,duration,{patch:true,least:.01}):null;};
+api.warmIdeas=warmIdeas;api.getIdeaStems=async(start,duration)=>(await ideaStems)?.slice(start,duration,true)??null;api.getIdeaSound=async(start,duration)=>{const c=await ideaJob;return c?c.slice(start,duration,{patch:true,least:.01}):null;};
 api.barLineBefore=t=>extras?.barLineBefore(t)??null;api.soundedAt=()=>extras?.soundedAt()??-1;api.nudge=(...a)=>extras?.nudge(...a);api.recordingNow=()=>{const t=recorder.trackInfo();return !!(t.recording||t.free);};
 api.getSounds=()=>library.snapshot();api.wearSounds=e=>library.wear(e);
 $('#catch-idea').onclick=()=>recorder.catchIdea().catch(e=>status(e.message));
@@ -705,11 +711,13 @@ songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0
 const bassRail=document.createElement('label');bassRail.className='song-rail bass-rail';
 bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0" max="150" step="1" aria-label="Bass listening volume"><output></output>';
 const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
-api.onSpeaker=()=>onSpeaker;
+api.onSpeaker=()=>onSpeaker;api.setSpeaker=on=>{setSpeaker(on);reflectOut();window.dispatchEvent(new CustomEvent('phase-speaker'));};
 // On the Home Screen iOS makes the page shorter than the screen but still asks for room under it. That room is already there.
 {const fitScreen=()=>document.documentElement.classList.toggle('short-view',!!navigator.standalone&&innerHeight>innerWidth&&screen.height-innerHeight>20);fitScreen();addEventListener('resize',fitScreen);}
 setupGentle();const outBtn=document.createElement('button');outBtn.type='button';outBtn.id='speaker';const reflectOut=()=>{outBtn.textContent=onSpeaker?'📱':'🎧';outBtn.setAttribute('aria-label',onSpeaker?'Bass is shaped for the phone speaker. Tap for headphones':'Full bass for headphones. Tap for the phone speaker');};
 outBtn.onclick=()=>{setSpeaker(!onSpeaker);reflectOut();status(onSpeaker?'📱 Phone speaker: lows it can’t play are turned into overtones you can hear.':'🎧 Full bass, for headphones or a big speaker.');};reflectOut();levels.append(outBtn);
+// Asked once: what you listen on decides how much bass comes out.
+if(read('phase:asked-ears',false)!==true)setTimeout(function ask(){if(document.querySelector('dialog[open],.px-nudge,.song-busy')||recorder?.trackInfo().recording){setTimeout(ask,4000);return;}store('phase:asked-ears',true);extras?.nudge?.('How do you listen? The phone speaker setting moves very low notes up.',[['🎧 Headphones',()=>{api.setSpeaker(false);status('🎧 Full bass is on.');}],['📱 Speaker',()=>api.setSpeaker(true)]],60000);},5000);
 const droneRail=document.createElement('label');droneRail.className='song-rail drone-rail';
 droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="150" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
 const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
