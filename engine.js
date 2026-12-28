@@ -297,6 +297,9 @@ export function makePedal(type) {
 const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
 const n=(v,otherwise=0)=>Number.isFinite(Number(v))?Number(v):otherwise;
 const freq=midi=>440*Math.pow(2,(midi-69)/12);
+// Below about 27 vibrations a second you don't hear a note, only separate thumps. Anything that low goes up by whole octaves.
+export const LOWEST_HZ=27.4;
+export const audible=hz=>{if(hz>0)while(hz<LOWEST_HZ)hz*=2;return hz;};
 const gainAt=(db)=>Math.pow(10,db/20);
 const shape=(v,fb='sine')=>Object.hasOwn(WAVES,v)&&!WAVES[v].tex?v:fb;
 // Mouth shapes: where the three loudest patches sit, in Hz.
@@ -629,7 +632,7 @@ function makePatchEngine(ctx,destination){
     let started=false;wobble(v,t);
     // The pitch starts off by this many half steps and falls into place.
     const bend=clamp(n(v.pitchEnv),-48,60)?node(ctx.createConstantSource()):null;
-    if(bend){sources.push(bend);put(bend.offset,clamp(n(v.pitchEnv),-48,60)*100,t);bend.offset.setTargetAtTime(0,t,Math.max(.002,n(v.pitchTime,.06)/2));}
+    if(bend){sources.push(bend);put(bend.offset,Math.max(clamp(n(v.pitchEnv),-48,60)*100,Math.min(0,1200*Math.log2(LOWEST_HZ/audible(freq(midi+n(v.offset)))))),t);bend.offset.setTargetAtTime(0,t,Math.max(.002,n(v.pitchTime,.06)/2));}
     const fm=source(),modDepth=vol(0);fm.connect(modDepth);
     const phase=v.phaseReset!==false&&count<4?0:(token*7%15+1);
     const setWave=(o,w)=>{if(phase||WAVES[w]?.h)o.setPeriodicWave(getWave(ctx,w,phase));else o.type=w;};
@@ -651,7 +654,7 @@ function makePatchEngine(ctx,destination){
     }
     // A string or texture is a recording, so its pitch is a playing speed.
     function textured(kind,side,into){
-      const got=textureFor(ctx,kind,midi+n(v.offset)),b=node(ctx.createBufferSource()),scale=vol(freq(midi+n(v.offset))/got.hz*Math.LN2/1200);b.buffer=got.buffer;b.loop=got.loop;b._from=got.loop?(token*.618+side*.31+1)%1*got.buffer.duration:0;b._skew=2**(side*n(v.detune)/1200);sources.push(b);
+      const got=textureFor(ctx,kind,midi+n(v.offset)),b=node(ctx.createBufferSource()),scale=vol(audible(freq(midi+n(v.offset)))/got.hz*Math.LN2/1200);b.buffer=got.buffer;b.loop=got.loop;b._from=got.loop?(token*.618+side*.31+1)%1*got.buffer.duration:0;b._skew=2**(side*n(v.detune)/1200);sources.push(b);
       cents.forEach(c=>c.connect(scale));scale.connect(b.playbackRate);const hz=vol(1/got.hz);modDepth.connect(hz).connect(b.playbackRate);b.connect(into);tuned.push({param:b.playbackRate,ratio:b._skew/got.hz});return b;
     }
     if(rich&&some(v.morph)){
@@ -670,7 +673,7 @@ function makePatchEngine(ctx,destination){
     }
     let sub=source(),subGate=vol();const subGain=vol(clamp(n(v.subMix),0,1));
     setWave(sub,shape(v.subWaveform));sub.connect(subGate).connect(subGain).connect(mix);vibDepth.connect(sub.detune);bend?.connect(sub.detune);
-    const subTarget={param:sub.frequency,ratio:2**clamp(n(v.subOctave,-1),-2,-1)};tuned.push(subTarget);
+    const subTarget={param:sub.frequency,ratio:2**clamp(n(v.subOctave,-1),-2,-1),low:true};tuned.push(subTarget);
     const fmTarget={param:fm.frequency,ratio:clamp(n(v.fmRatio,2.01),.1,16)};tuned.push(fmTarget);const hold=()=>clamp(n(voice.fmHold,.28),0,1);
     function fmEnv(hz,t,initial){
       modDepth.gain.cancelScheduledValues(t);
@@ -679,13 +682,13 @@ function makePatchEngine(ctx,destination){
       else soft(modDepth.gain,d*hold(),t);
     }
     function pitch(m,t,duration=0,from=actualFreq){
-      const hz=freq(m+n(voice.offset)+current.tuning/100);
-      tuned.forEach(({param,ratio})=>glideFreq(param,from*ratio,hz*ratio,t,duration,voice.glideCurve));
+      const hz=audible(freq(m+n(voice.offset)+current.tuning/100)),at=(f,ratio,low)=>low?audible(f*ratio):f*ratio;
+      tuned.forEach(({param,ratio,low})=>glideFreq(param,at(from,ratio,low),at(hz,ratio,low),t,duration,voice.glideCurve));
       if(far.late){const w=clamp(n(voice.pw,.5),.05,.5);glideFreq(far.late.delayTime,from>0?w/from:0,w/hz,t,duration,'exponential');glideFreq(far.sway.gain,from>0?sweepOf(voice)/from:0,sweepOf(voice)/hz,t,duration,'exponential');}
       currentMidi=m;actualFreq=hz;fmEnv(hz,t,from===0||t===startTime);
     }
     const startTime=t, shouldGlide=previous!==null&&(v.glideMode==='always'||(v.glideMode==='legato'&&overlap));
-    pitch(midi,t,shouldGlide?clamp(n(v.glide),0,4):0,shouldGlide?freq(previous+n(v.offset)+current.tuning/100):0);
+    pitch(midi,t,shouldGlide?clamp(n(v.glide),0,4):0,shouldGlide?audible(freq(previous+n(v.offset)+current.tuning/100)):0);
     if(ghost||v.noise>.0001){
       const hiss=node(ctx.createBufferSource()),noiseGain=vol(0),hp=node(ctx.createBiquadFilter());
       sources.push(hiss);hiss.buffer=noise(ctx);hiss.loop=true;hp.type='highpass';hp.frequency.value=ghost?650:1100;

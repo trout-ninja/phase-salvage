@@ -267,7 +267,7 @@ api.adjustments = editPreviews(api, () => {
 addEventListener('phase-for-song',()=>setTimeout(()=>{if(document.activeElement?.tagName==='SELECT')return;updateVoicePicker();window.dispatchEvent(new CustomEvent('phase-history'));},0));
 function updateVoicePicker(){
   const picker=$('#voice'), saved=savedVoices();picker.querySelector('[data-now]')?.remove();
-  const signature=JSON.stringify([saved.map(v=>v.name),picksOf('synth'),songRefs('synth')]);
+  const signature=JSON.stringify([saved.map(v=>[v.name,v.when]),picksOf('synth'),songRefs('synth')]);
   if(picker.dataset.signature!==signature){
     picker.replaceChildren(...voiceOptions('f',saved),new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'));picker.dataset.signature=signature;
   }
@@ -291,7 +291,7 @@ function updateVoicePicker(){
 }
 // A note you are holding finishes in its own sound. The next one uses the new sound.
 let nextVoice=null;
-function wearVoice(p){if(currentView==='play')extras?.voicePicked?.(p.name);if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
+function wearVoice(p){if(currentView==='play')extras?.voicePicked?.(p.name);if(kept.size&&[...held.keys()].every(id=>kept.has(id))){const on=[...held.values()].map(x=>x.midi);nextVoice=null;dropKept();setPatch(p);on.forEach(keepOn);}else if(held.size){nextVoice=p;status('Next note: '+p.name);}else{nextVoice=null;setPatch(p);}}
 function takeNextVoice(){if(!nextVoice)return;const p=nextVoice;nextVoice=null;for(const id of [...held.keys()])stopNote(id);setPatch(p);}
 // Go to another voice and back, and it is still the way you set it.
 let leftVoices=read('phase:left-synth',{});
@@ -306,7 +306,7 @@ function starNow(){
   const list=picksOf('synth'),on=list.includes(ref);setPicks('synth',on?list.filter(r=>r!==ref):[...list,ref]);status(on?'“'+ref.slice(2)+'” is out of your favorites.':'★ “'+ref.slice(2)+'” is at the top of the Voice menu now.');
 }
 function stepVoice(d){
-  const known=r=>r[0]==='s'?savedVoices().some(v=>v.name===r.slice(2)):presets.some(v=>v.name===r.slice(2)),picks=picksOf('synth').filter(known),list=picks.length?picks:[...document.querySelectorAll('#voice optgroup option')].map(o=>(o.value[0]==='s'?'s:':'f:')+o.textContent);
+  const known=r=>r[0]==='s'?savedVoices().some(v=>v.name===r.slice(2)):presets.some(v=>v.name===r.slice(2)),picks=picksOf('synth').filter(known),list=picks.length?picks:[...new Set([...document.querySelectorAll('#voice optgroup option')].map(o=>{const i=+o.value.slice(1);return o.value[0]==='s'?'s:'+savedVoices()[i]?.name:'f:'+presets[i]?.name;}))];
   if(!list.length)return;const i=list.indexOf(refNow()),to=list[i<0?(d>0?0:list.length-1):(i+d+list.length)%list.length];backTo(to,()=>pickVoice(to));if(!nextVoice)status((picks.length?'Pick '+(list.indexOf(to)+1)+' of '+list.length+' · ':'')+to.slice(2));
 }
 $('#voice').addEventListener('change', e=>{
@@ -357,7 +357,7 @@ function startNote(id,midi){
     if(engine&&ctx.state==='running')begin();else audio().then(begin).catch(err=>{stopNote(id);status(err.message);});
     return;
   }
-  if(held.has(id))stopNote(id);
+  if(held.has(id)){const stays=kept.has(id);stopNote(id);if(stays)kept.add(id);}
   const entry={midi,started:false,ghost:strikes.active('ghost'),accent:strikes.active('accent')};
   held.set(id,entry);light(id,midi);
   const play=e=>{
@@ -381,7 +381,23 @@ function playArp(midi,at,length,fade=null,own=null,accent=false,soft=null){
   send(on,at);send(off,end);extras?.noteStruck(id,midi,at,length+(fade||0)*.4);
   return {end,ring(s){engine?.ring(id,s);off.fade=s;}};
 }
+// Hold: what you tap goes on after you let go. The next tap takes over, and the same pad again stops it.
+const kept=new Set(),presses=new Map();let pressCount=0;
+function dropKept(){for(const id of [...kept])stopNote(id);}
+function keepOn(midi){const id='kept'+(++pressCount);startNote(id,midi);if(held.has(id))kept.add(id);}
+function pressPad(pointer,midi){
+  liftPad(pointer);
+  if(kept.size&&![...held.keys(),...chordPads.keys()].some(id=>!kept.has(id))){
+    const on=new Set([...kept].map(id=>held.get(id)?.midi??chordPads.get(id))),same=on.size===1&&on.has(midi)&&!extras?.arpActive();dropKept();if(same){extras?.drawHold();return;}
+  }
+  const id='pad'+pointer+'-'+(++pressCount);presses.set(pointer,id);startNote(id,midi);
+}
+function liftPad(pointer){
+  const id=presses.get(pointer);if(!id)return;presses.delete(pointer);
+  if(extras?.stage.latched()&&!arpPads.has(id)&&(held.has(id)||chordPads.has(id))){kept.add(id);extras.drawHold();}else stopNote(id);
+}
 function stopNote(id){
+  kept.delete(id);
   if(arpPads.has(id)){arpPads.delete(id);extras?.arpUp(id);clearPad(id);}
   if(chordPads.has(id)){extras?.chordUp(id);chordPads.delete(id);}
   if(held.get(id)?.started){engine?.off(id);recordEvent({type:'off',id});extras?.noteEnded(id);}
@@ -471,13 +487,13 @@ function createPad(i){
     if(e.pointerType==='mouse'&&e.button!==0)return;
     e.preventDefault();
     try{pad.setPointerCapture?.(e.pointerId);}catch{/* The touch has already ended. */}
-    startNote('pad'+e.pointerId,Number(pad.dataset.midi));
+    pressPad(e.pointerId,Number(pad.dataset.midi));
   };
-  pad.onpointermove=e=>{const id='pad'+e.pointerId;if(!held.has(id)&&!chordPads.has(id)&&!arpPads.has(id))return;
+  pad.onpointermove=e=>{const id=presses.get(e.pointerId);if(!held.has(id)&&!chordPads.has(id)&&!arpPads.has(id))return;
     const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.pad');
     if(hit)moveNote(id,Number(hit.dataset.midi));
   };
-  pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>stopNote('pad'+e.pointerId);
+  pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>liftPad(e.pointerId);
   pad.onclick=e=>{if(e.detail===0 && !e.pointerType){const id='access'+i;startNote(id,Number(pad.dataset.midi));setTimeout(()=>stopNote(id),180)}};
   return pad;
 }
@@ -602,7 +618,9 @@ api.getSounds=()=>library.snapshot();api.wearSounds=e=>library.wear(e);
 $('#catch-idea').onclick=()=>recorder.catchIdea().catch(e=>status(e.message));
 api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};
 // Switch between synth and arp with fingers down: whatever is held carries straight on in the new mode.
-api.swapHeld=change=>{const down=[...new Set([...held.keys(),...arpPads])].map(id=>[id,activeNotes.get(id)]);down.forEach(([id])=>stopNote(id));change();for(const [id,m] of down)if(m!=null)startNote(id,m);};
+api.dropKept=dropKept;api.keptNow=()=>kept.size>0;
+// A held synth note goes over to the arp, unless an arp is running already.
+api.swapHeld=change=>{const on=[...kept].map(id=>held.get(id)?.midi).filter(m=>m!=null);dropKept();const down=[...new Set([...held.keys(),...arpPads])].map(id=>[id,activeNotes.get(id)]);down.forEach(([id])=>stopNote(id));change();for(const [id,m] of down)if(m!=null)startNote(id,m);if(on.length&&extras.arpActive()&&!extras.stage.arpHeld().length)for(const m of on){const id='kept'+(++pressCount);startNote(id,m);stopNote(id);}};
 // A new song starts clean. What you had is kept as a setup first.
 // from: the song that already keeps what you had, so no extra copy is needed.
 api.cleanSlate=(name,from)=>{

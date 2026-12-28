@@ -37,7 +37,8 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
   function notes(v, count, per) { const { steps } = scale(), b = baseOf(v, count / per), out = []; for (let n = 0; n < count; n++) { const m = b + 12 * Math.floor(n / per) + steps[n % per]; out.push(m); } return out; }
 
   /* room: every voice starts with two rows, then the rest is shared out while the buttons stay big */
-  let sig = '';
+  let sig = '', headSig = '';
+  const arpHead = () => { const h = el('div', 'lv-head v-arp'); h.append(kit.pickArpSet()); return h; };
   function plan(w, h) {
     const l = list(), wide = w > h, len = scale().steps.length, keysOf = l.filter(v => typeof v !== 'number'), dr = l.filter(v => typeof v === 'number');
     const cols = !wide || l.length < 2 ? [l] : keysOf.length && dr.length ? [dr, keysOf] : [l.slice(0, Math.ceil(l.length / 2)), l.slice(Math.ceil(l.length / 2))];
@@ -50,7 +51,7 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
   }
   function draw(force = false) {
     if (!here()) return; controls(); const r = board.getBoundingClientRect(); if (r.width < 40 || r.height < 40) return; const p = plan(r.width, r.height), now = JSON.stringify([p, scale(), DRONES.map(i => kit.drone(i)?.name), kit.follows(), api.padOct.at()]);
-    if (now === sig && !force) { lights(); return; } sig = now; board.classList.toggle('wide', p.wide && p.cols.length > 1); board.replaceChildren(...p.cols.map(c => { const col = el('div', 'lv-col'); col.append(...c.map(panel)); return col; })); heads.replaceChildren(...p.cols.flat().map(headOf)); lights();
+    const menus = kit.menuSig(), fill = () => { headSig = menus; heads.replaceChildren(...p.cols.flat().flatMap(x => x.v === 'arp' ? [arpHead(), headOf(x)] : [headOf(x)])); }; if (now === sig && !force) { if (menus !== headSig && !heads.contains(document.activeElement)) fill(); lights(); return; } sig = now; board.classList.toggle('wide', p.wide && p.cols.length > 1); board.replaceChildren(...p.cols.map(c => { const col = el('div', 'lv-col'); col.append(...c.map(panel)); return col; })); fill(); lights();
   }
   function panel({ v, per, rows, notes }) {
     const box = el('section', 'lv-panel v-' + v), keys = el('div', 'lv-keys'), { root } = scale(); box.style.flexGrow = rows; box.dataset.v = v; box.setAttribute('aria-label', name(v));
