@@ -298,11 +298,13 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     // Room for the synth: these three step the drones back only where the synth's note lives. The rest of the drone stays up.
     const eq = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.gain.value = 0; return b; };
     const room = { low: eq('lowshelf', 160, 1), mid: eq('peaking', 330, .6), top: eq('highshelf', 1500, 1) }; droneOut.connect(room.low).connect(room.mid).connect(room.top).connect(out);
-    const chordFx = new A.Chain(out, { bpm: bpm() }); const chordVerb = chordFx.add('reverb', { type: 1, decay: 2.2, mix: .3 });
+    const chordFx = new A.Chain(out, { bpm: bpm() }); const chordVerb = chordFx.add('reverb', { type: 1, decay: 2.2, mix: .3 }); let chordLine = true;
+    // The chord reverb only runs while chords are in play.
+    const chordOn = on => { if (on !== chordLine) { chordLine = on; if (on) chordFx.output.connect(out); else chordFx.output.disconnect(out); } }; chordOn(false);
     const beatBus = A.nodes.gain(1); beatBus.connect(out);
     // The metronome is for your ears only, so it skips the bus that takes and bounces capture.
     const clickBus = A.nodes.gain(1); clickBus.connect(A.core.bus);
-    core = { ctx, out, loud, droneOut, room, chordFx, chordVerb, beatBus, clickBus };
+    core = { ctx, out, loud, droneOut, room, chordFx, chordVerb, chordOn, beatBus, clickBus };
     if (fit.always) roomMove(1, 45, ctx.currentTime);
     api.warmIdeas?.();
     return core;
@@ -869,7 +871,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     if (activeChord === i) { chordDeactivate(); return; }
     chordDeactivate(); const d = chords[i]; if (!d) return;
     const c = await sound(); activeChord = i; lastVoicing = null;
-    chordGate = A.nodes.gain(1); chordGate.connect(c.chordFx.input);
+    c.chordOn(true); chordGate = A.nodes.gain(1); chordGate.connect(c.chordFx.input);
     const s = CHORD_SOUNDS[d.sound]; chordSyn = s && s[1] ? new A.Synth(chordGate, Object.assign({}, s[1], { level: s[1].level * d.level * 1.25 })) : null;
     c.chordVerb.set('mix', d.space);
     if (d.seq?.on && d.seq.degrees?.length) seqStart(); else seq.on = false;
@@ -881,7 +883,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     seq.on = false; for (const id of [...chordHeld.keys()]) chordUp(id); rideHome();
     const syn = chordSyn, g = chordGate; chordSyn = null; chordGate = null; activeChord = -1;
     eachStop(); const parts = [...each.made.values()]; each.made.clear();
-    syn?.allOff(); setTimeout(() => { for (const m of parts) { m.voice?.end(); m.g.disconnect(); m.pan.disconnect(); } syn?.dispose(); if (g) A.nodes.off(g); }, 2500);
+    syn?.allOff(); setTimeout(() => { for (const m of parts) { m.voice?.end(); m.g.disconnect(); m.pan.disconnect(); } syn?.dispose(); if (g) A.nodes.off(g); }, 2500); setTimeout(() => { if (activeChord < 0) core?.chordOn(false); }, 8000);
     renderRow();
   }
   // Pads call these while a chord preset is active.

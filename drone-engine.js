@@ -61,9 +61,9 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   const body = keep(G(1)), env = keep(G(0)), gate = keep(G(1)), trem = keep(G(1)), pan = keep(ctx.createStereoPanner()), duck = keep(G(1)), level = keep(G(0));
   dc.connect(body).connect(env).connect(gate).connect(trem).connect(pan).connect(duck).connect(level).connect(dest);
   // The sub skips the grit, so the bottom stays solid.
-  const sub = O('sine', 55), subG = keep(G(0)); sub.connect(subG).connect(body); sources.push(sub);
+  const sub = O('sine', 55), subG = keep(G(0)); subG.connect(body); sources.push(sub);
   const air = ctx.createBufferSource(); air.buffer = noiseBuffer(ctx); air.loop = true;
-  const airF = keep(F('bandpass', 1500, .6)), airG = keep(G(0)); air.connect(airF).connect(airG).connect(body); sources.push(air);
+  const airF = keep(F('bandpass', 1500, .6)), airG = keep(G(0)); airF.connect(airG).connect(body); sources.push(air);
   // Echo and reverb of its own.
   const verbSend = keep(G(0)), echoSend = keep(G(0)), fx = share && !share.dead ? share : makeRoom(ctx, dest); fx.join();
   level.connect(verbSend).connect(fx.low); level.connect(echoSend).connect(fx.echo);
@@ -79,15 +79,17 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   const layersIn = keep(G(1)); layersIn.connect(f1);
   let lastPluck = null, gateLen = null;   // the arp note and the pulse heard last, so the ending can let them ring
   let root = 40, spec = null, stack = [], cutoffNow = 900, room0 = 0, dead = false, wave0 = '';
+  // A part that is turned all the way down comes off the line a moment later, so it costs nothing.
+  const lines = new Map(), still = typeof ctx.startRendering === 'function', feed = (a, b, want) => { let l = lines.get(a); if (!l) lines.set(a, l = { on: false, off: 0 }); if (want) { clearTimeout(l.off); l.off = 0; if (!l.on) { l.on = true; a.connect(b); } } else if (l.on && !l.off && !still) l.off = setTimeout(() => { l.off = 0; l.on = false; if (!dead) try { a.disconnect(b); } catch { /* gone */ } }, 700); };
   const heading = new Map();   // skip what is already on its way there, so moving one control stays light
   const at = () => ctx.currentTime, to = (p, v, tc = .04) => { if (heading.get(p) === v) return; heading.set(p, v); p.setTargetAtTime(v, at(), tc); };
   const waveOf = w => DRONE_WAVES[w]?.[1] ? { wave: 'custom', harmonics: DRONE_WAVES[w][1] } : { wave: w, pw: .3 };
   function addNote(f) {
     const n = { f, o: [], g: [] };
-    [left, right, centre].forEach((bus, i) => { const o = O('sine', f), g = G(0); setWave(o, waveOf(spec.wave)); o.connect(g).connect(bus); lPitch.connect(o.detune); (i ? i === 1 ? wB : null : wA)?.connect(o.detune); o.start(); n.o.push(o); n.g.push(g); });
+    [left, right, centre].forEach((bus, i) => { const o = O('sine', f), g = G(0); setWave(o, waveOf(spec.wave)); g.connect(bus); lPitch.connect(o.detune); (i ? i === 1 ? wB : null : wA)?.connect(o.detune); o.start(); n.o.push(o); n.g.push(g); });
     stack.push(n); return n;
   }
-  function drop(n) { n.g.forEach(g => to(g.gain, 0, .06)); for (const x of [...n.g.map(g => g.gain), ...n.o.flatMap(o => [o.frequency, o.detune])]) heading.delete(x); n.o.forEach(o => o.stop(at() + .5)); n.o[0].onended = () => { n.o.forEach(o => { try { lPitch.disconnect(o.detune); } catch { /* gone */ } o.disconnect(); }); n.g.forEach(g => g.disconnect()); }; }
+  function drop(n) { n.g.forEach(g => to(g.gain, 0, .06)); for (const x of [...n.g.map(g => g.gain), ...n.o.flatMap(o => [o.frequency, o.detune])]) heading.delete(x); n.o.forEach(o => o.stop(at() + .5)); if (!still) setTimeout(() => { if (dead) return; n.o.forEach((o, i) => { clearTimeout(lines.get(o)?.off); lines.delete(o); for (const m of [lPitch, i ? i === 1 ? wB : null : wA]) try { m?.disconnect(o.detune); } catch { /* gone */ } o.disconnect(); }); n.g.forEach(g => g.disconnect()); }, 900); }
   // Change the sound and the notes while it plays. Notes that stay slide to their new pitch.
   function set(d, notes, glide = 0) {
     if (dead) return; const x = clamp(d.intensity ?? .5, 0, 1) * 2 - 1, up = Math.max(0, x), first = !spec; spec = d; const over = d.grit > .3 ? '2x' : 'none'; if (shaper.oversample !== over) shaper.oversample = over;
@@ -97,18 +99,18 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
     const amp = (d.own ?? 1) * .62 / Math.sqrt(Math.max(1, freq.length)) / Math.sqrt(u);
     freq.forEach((f, j) => { const fresh = !stack[j], n = stack[j] || addNote(f), on = u === 1 ? [0, 0, 1] : u === 2 ? [1, 1, 0] : [1, 1, 1];
       n.o.forEach((o, i) => { if (wave0 && wave0 !== d.wave && !fresh) setWave(o, waveOf(d.wave)); to(o.frequency, f, glide > 0 && !fresh ? glide / 3 : .005);
-        to(o.detune, i === 0 ? -cents : i === 1 ? cents : 0); to(n.g[i].gain, on[i] * amp, fresh && !first ? .12 : .03); }); n.f = f; });
+        to(o.detune, i === 0 ? -cents : i === 1 ? cents : 0); feed(o, n.g[i], on[i] * amp > 0); to(n.g[i].gain, on[i] * amp, fresh && !first ? .12 : .03); }); n.f = f; });
     wave0 = d.wave;
     // Below the lowest note, but never lower than a speaker can move.
     let s = Math.min(...freq); if (s > 62) s /= 2; if (s > 110) s /= 2;
     to(sub.frequency, s, glide > 0 && !first ? glide / 3 : .005);
-    to(subG.gain, clamp(d.sub * (1 + .5 * x), 0, 1.3) * .55); to(left.pan, -spread, .05); to(right.pan, spread, .05);
+    feed(sub, subG, d.sub * (1 + .5 * x) > 0); to(subG.gain, clamp(d.sub * (1 + .5 * x), 0, 1.3) * .55); to(left.pan, -spread, .05); to(right.pan, spread, .05);
     cutoffNow = clamp(d.cutoff * 2 ** (x * 2.2), 60, 15000); to(f1.frequency, cutoffNow); to(f2.frequency, cutoffNow * 1.08); to(f1.Q, .4); to(f2.Q, d.q * 1.25);
     const grit = clamp(d.grit + up * .45, 0, 1), drive = .06 + grit * grit * 1.5; to(pre.gain, drive); to(post.gain, 1 / Math.min(5 * drive, .9 + 2.2 * drive) * (1 - .25 * grit));
     to(sweep.frequency, d.osc.type === 'filter' && d.osc.depth > 0 ? clamp(cutoffNow * 3, 300, 12000) : 20000);
     to(airF.frequency, clamp(cutoffNow * 1.8, 300, 9000)); 
     // Air is hiss, and a little goes a long way: half on the slider is a quarter of the hiss, and at zero there is none.
-    to(airG.gain, clamp(d.air * d.air * (1 + x), 0, 1.4) * .7);
+    feed(air, airF, d.air > 0); to(airG.gain, clamp(d.air * d.air * (1 + x), 0, 1.4) * .7);
     const o = d.osc, depth = o.type === 'none' ? 0 : o.depth; to(lfo.frequency, Math.max(.01, o.rate));
     to(lCut.gain, o.type === 'filter' ? depth * 2400 : 0); to(lPitch.gain, o.type === 'vibrato' ? depth * 60 : 0); to(lAmp.gain, o.type === 'tremolo' ? depth / 2 : 0); to(trem.gain, o.type === 'tremolo' ? 1 - depth / 2 : 1); to(lPan.gain, o.type === 'pan' ? depth : 0);
     const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);
@@ -151,7 +153,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   }
   function dip(amount) { if (!(amount > 0)) return; const t = at(), g = duck.gain; hold(g, t); g.setTargetAtTime(1 - .92 * amount, t, .008); g.setTargetAtTime(1, t + .09, .16); }
   // linger: how long the room rings on after the drone itself is gone.
-  function dispose(linger = 0) { if (dead) return; dead = true; fx.leave(linger); for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
+  function dispose(linger = 0) { if (dead) return; dead = true; for (const l of lines.values()) clearTimeout(l.off); fx.leave(linger); for (const n of stack) n.o.forEach(o => { try { o.stop(); } catch { /* stopped */ } o.disconnect(); }); for (const s of sources) { try { s.stop(); } catch { /* stopped */ } s.disconnect(); } for (const n of all) n.disconnect(); stack = []; }
   const t0 = at(); lfo.start(t0); w1.start(t0); w2.start(t0); sub.start(t0); air.start(t0, Math.random() * 3);
   // voiceIn: where an arpeggio that plays a synth voice joins, so it shares this drone's arp volume, duck, echo and reverb.
   // tap: this drone by itself, before echo and reverb, for the spectrum.
