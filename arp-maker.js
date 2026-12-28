@@ -1,7 +1,7 @@
 // Phase Salvage · arp patterns you draw yourself, the ready-made ones, and whole arp themes.
 // A pattern is n steps. Each step says which chord notes play (r: 0 is the lowest), an octave shift (o), an accent (a) and whether it holds into the next step (t).
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-export const ROWS = 5, MAX_STEPS = 32;
+export const ROWS = 5, MAX_STEPS = 64;
 const step = (r = [], x = {}) => ({ r, o: 0, a: 0, t: 0, ...x });
 // '1' is the lowest note, '.' a rest, '(13)' two notes together. After a note: '^' octave up, 'v' octave down, '!' accent, '-' hold.
 function read(text) {
@@ -73,7 +73,7 @@ export function patternGrid(p, changed) {
   const split = () => narrow.matches && p.n > 8, to = () => split() ? Math.min(p.n, from + 8) : p.n;
   function draw() {
     if (!split() || from >= p.n) from = 0; halves.replaceChildren(); halves.hidden = !split();
-    if (split()) for (const f of [0, 8]) { const b = el('button', f === from ? 'on' : '', 'Steps ' + (f + 1) + '–' + Math.min(p.n, f + 8)); b.type = 'button'; b.setAttribute('aria-pressed', String(f === from)); b.onclick = () => { from = f; draw(); }; halves.append(b); }
+    if (split()) for (let f = 0; f < p.n; f += 8) { const b = el('button', f === from ? 'on' : '', 'Steps ' + (f + 1) + '–' + Math.min(p.n, f + 8)); b.type = 'button'; b.setAttribute('aria-pressed', String(f === from)); b.onclick = () => { from = f; draw(); }; halves.append(b); }
     grid.replaceChildren(); cells.length = 0; grid.style.setProperty('--ap-n', to() - from);
     for (let r = ROWS - 1; r >= 0; r--) line(names[r], i => { const b = el('button'); b.dataset.row = r; cells.push(b); return b; });
     line('Accent', i => { const b = el('button'); b.dataset.what = 'a'; return b; }, 'small'); line('Hold', i => { const b = el('button'); b.dataset.what = 't'; return b; }, 'small'); line('Octave', i => { const b = el('button'); b.dataset.what = 'o'; return b; }, 'small'); show();

@@ -7,7 +7,7 @@ export function setupPalette({ api, extras, recorder, status }) {
   const P = extras.paint, on = { synth: null, arp: null, drone: null }, view = () => document.body.dataset.view, folder = () => recorder.trackInfo().folderId || 'none', all = () => read('phase:palettes', {});
   const pageKind = () => ({ arp: 'arp', drones: 'drone' }[view()] || 'synth'), list = () => all()[folder()] || [];
   function put(l) { const a = all(), ids = new Set(recorder.songList().map(f => f.id)); for (const k of Object.keys(a)) if (!ids.has(k) && k !== folder()) delete a[k]; if (l.length) a[folder()] = l; else delete a[folder()]; try { localStorage.setItem('phase:palettes', JSON.stringify(a)); return true; } catch { status('This phone has no room for another paint. Take one off first.'); return false; } }
-  const strip = el('div', 'pal-strip'), tray = el('section', 'pal-tray'); tray.hidden = true; tray.setAttribute('aria-label', 'Palette'); strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Palette'); document.querySelector('header.chrome nav').before(strip); document.body.append(tray);
+  let clockB = null; const strip = el('div', 'pal-strip'), tray = el('section', 'pal-tray'); tray.hidden = true; tray.setAttribute('aria-label', 'Palette'); strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Palette'); document.querySelector('header.chrome nav').before(strip); document.body.append(tray);
   let looking = null;   // the paint, or the current sound, that Analyze is about
 
   /* what you change about a paint stays in it */
@@ -37,7 +37,7 @@ export function setupPalette({ api, extras, recorder, status }) {
   /* the strip on Build and Lab, and the tray with everything */
   function draw() {
     const l = list(), k = pageKind(), row = el('div', 'pal-row'); for (const p of [...l].sort((a, b) => (b.kind === k) - (a.kind === k))) { const b = btn('', () => use(p), 'pal-dab' + (on[p.kind] === p.id ? ' on' : '') + (p.kind === k ? '' : ' other'), KIND[p.kind] + ': ' + p.name); b.style.setProperty('--h', p.hue); b.append(el('i', '', SIGN[p.kind]), el('span', '', p.name)); b.setAttribute('aria-pressed', String(on[p.kind] === p.id)); row.append(b); }
-    if (!l.length) row.append(el('small', '', 'Your palette · sounds you like land here')); const was = strip.querySelector('.pal-row')?.scrollLeft || 0; strip.replaceChildren(btn('🎨', () => toggle(), 'pal-open' + (tray.hidden ? '' : ' on'), 'Open the palette'), btn('＋', () => add(), 'pal-add', 'Add the ' + KIND[k].toLowerCase() + ' you have on now'), row, btn('✨', () => api.advise.toggle(), 'pal-look', 'Ideas for whatever you are building')); row.scrollLeft = was;
+    if (!l.length) row.append(el('small', '', 'Your palette · sounds you like land here')); const was = strip.querySelector('.pal-row')?.scrollLeft || 0; strip.replaceChildren(btn('🎨', () => toggle(), 'pal-open' + (tray.hidden ? '' : ' on'), 'Open the palette'), btn('＋', () => add(), 'pal-add', 'Add the ' + KIND[k].toLowerCase() + ' you have on now'), row, ...(api.beatClock ? [clockB ||= api.beatClock('in-build')] : []), btn('✨', () => api.advise.toggle(), 'pal-look', 'Ideas for whatever you are building')); row.scrollLeft = was;
     if (!tray.hidden) drawTray();
   }
   function toggle(show = tray.hidden) { tray.hidden = !show; if (!show) looking = null; document.body.classList.toggle('palette-on', show); draw(); }
