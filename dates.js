@@ -4,4 +4,6 @@ export function whenText(ms) {
   return d.toLocaleString('en-US', o);
 }
 export const stamp = v => whenText(v?.when) || 'no date';
+// The sounds you saved last lead every menu, so a new one is right there.
+export const JUST = '💾 Just saved', newest = (list, n = 5) => list.map((v, i) => [v, i]).filter(([v]) => v.when).sort((a, b) => b[0].when - a[0].when).slice(0, n);
 export const dated = v => v.name + (v.when ? ' · ' + whenText(v.when) : '');

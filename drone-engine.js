@@ -3,6 +3,7 @@
 // a pulse gate, an arpeggiator, ducking under the synth, and its own echo and reverb.
 import { makeSpace } from './space.js';
 import { WAVES } from './waves.js';
+import { audible } from './engine.js';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mtof = m => 440 * 2 ** ((m - 69) / 12);
 // Pure ratios, counted from the drone's root. A piano is a little off every one of them, which makes slow beating.
@@ -91,7 +92,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   function set(d, notes, glide = 0) {
     if (dead) return; const x = clamp(d.intensity ?? .5, 0, 1) * 2 - 1, up = Math.max(0, x), first = !spec; spec = d; const over = d.grit > .3 ? '2x' : 'none'; if (shaper.oversample !== over) shaper.oversample = over;
     const now = at(), u = clamp(d.unison | 0, 1, 3), spread = clamp(d.width + x * .25, 0, 1), cents = (3 + 17 * spread) * (u > 1 ? 1 : 0);
-    const freq = notes.map((m, j) => droneFreq(m, notes[0], d.pure) + (j ? d.beat * j : 0)); root = notes[0];
+    const freq = notes.map((m, j) => audible(droneFreq(m, notes[0], d.pure)) + (j ? d.beat * j : 0)); root = notes[0];
     while (stack.length > freq.length) drop(stack.pop());
     const amp = (d.own ?? 1) * .62 / Math.sqrt(Math.max(1, freq.length)) / Math.sqrt(u);
     freq.forEach((f, j) => { const fresh = !stack[j], n = stack[j] || addNote(f), on = u === 1 ? [0, 0, 1] : u === 2 ? [1, 1, 0] : [1, 1, 1];
@@ -133,7 +134,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   function steady() { const t = at(); gateLen = null; hold(gate.gain, t); gate.gain.setTargetAtTime(1, t, .05); }
   // One arpeggio note. It opens with Brightness and Intensity like the drone does.
   function pluck(m, t, len, kind, accent, fade = 0) {
-    const own = kind === 'wave', f = droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, own ? .6 + spec.q * 1.1 : 3), g = G(0), extra = [o], sweeps = spec?.osc.type === 'filter' && spec.osc.depth > 0, peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
+    const own = kind === 'wave', f = audible(droneFreq(kind === 'bass' ? m - 12 : m, root, spec?.pure)), o = O(kind === 'glass' ? 'sine' : kind === 'square' ? 'square' : kind === 'bass' ? 'triangle' : 'sawtooth', f), lp = F('lowpass', 400, own ? .6 + spec.q * 1.1 : 3), g = G(0), extra = [o], sweeps = spec?.osc.type === 'filter' && spec.osc.depth > 0, peak = (accent ? .62 : .46) * (kind === 'square' ? .6 : kind === 'glass' || kind === 'bass' ? 1.1 : .75);
     const top = clamp(cutoffNow * 3.2, 500, 12000); lp.frequency.setValueAtTime(kind === 'glass' ? sweeps ? clamp(cutoffNow * 4, 500, 9000) : 9000 : top, t); if (kind !== 'glass') lp.frequency.setTargetAtTime(clamp(cutoffNow * .7, f, 6000), t, .09);
     if (kind === 'glass') { const mod = O('sine', f * 3.5), mg = G(0); mg.gain.setValueAtTime(f * 5, t); mg.gain.setTargetAtTime(0, t, .09); mod.connect(mg).connect(o.frequency); extra.push(mod); }
     if (own) { setWave(o, waveOf(spec.wave)); const u = clamp(spec.unison | 0, 1, 3), cents = 3 + 17 * spec.width; if (u > 1) { o.detune.value = -cents; for (let k = 1; k < u; k++) { const x = O('sine', f), xg = G(.6); setWave(x, waveOf(spec.wave)); x.detune.value = k === 1 ? cents : 0; x.connect(xg).connect(lp); extra.push(x); } } }

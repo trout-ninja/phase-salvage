@@ -46,18 +46,21 @@ export function setupLibrary({ api, extras, status }) {
         (open === i ? '<div class="plan-more"><button type="button" data-l="rename">Rename</button><button type="button" data-l="delete">Delete</button></div>' : '') + '</li>').join('') + '</ul>' : '<p class="tape-explain">No saved ' + K.noun + 's yet.</p>') +
       '<div class="lib-files"><button type="button" data-l="export">Back up all to a file</button><label>Bring back from a file<input type="file" accept=".json,application/json" data-l="import"></label></div>';
   }
+  // Saved: the sheet gets out of the way and says where the sound is.
+  const WHERE = { synth: 'It’s at the top of the sound menu.', drone: 'It’s at the top of the drone menu.', arp: 'It’s at the top of the arp menu.', dset: 'Find it under 💾, Drone set.', setup: 'Find it in Build → Song → Open.' };
+  const told = n => { dispatchEvent(new Event('phase-library')); box.close(); extras()?.nudge?.('Saved “' + n + '”. ' + WHERE[kind]); };
   const mark = (text, back = null) => { note = text; undo = back; status(text); };
   const store = (K, list, text, before) => { if (K.put(list) === false) { mark('This phone has no room to save it. Delete something, or back up to a file.'); return false; } mark(text, before ? () => K.put(before) : null); return true; };
   function show(which = kind) { kind = kinds[which] ? which : 'synth'; open = -1; undo = null; note = ''; name = fresh(kinds[kind]); draw(); if (!box.open) box.showModal(); box.scrollTop = 0; }
   box.addEventListener('input', e => { if (e.target.dataset.l === 'name') name = e.target.value; });
   box.addEventListener('submit', e => {
     e.preventDefault(); const K = kinds[kind], list = K.list(), wanted = (name.trim() || fresh(K)).slice(0, 60), final = copyName(wanted, list.map(v => v.name)), entry = { ...clone(K.now()), name: final, when: Date.now() }; delete entry.saved; if (kind === 'synth') entry.voiceOrigin = 'saved';
-    if (store(K, [entry, ...list], 'Saved “' + final + '”.' + (final !== wanted ? ' That name was taken, so I added a number.' : ''), list)) { K.saved(entry); name = fresh(K); } document.activeElement?.blur(); draw();
+    if (store(K, [entry, ...list], 'Saved “' + final + '”.' + (final !== wanted ? ' That name was taken, so I added a number.' : ''), list)) { K.saved(entry); name = fresh(K); told(final); } document.activeElement?.blur(); draw();
   });
   box.addEventListener('click', e => {
     if (e.target === box) { box.close(); return; } const b = e.target.closest('button[data-l]'); if (!b) return; const K = kinds[kind], list = K.list(), i = +(b.closest('li')?.dataset.i ?? -1), v = list[i];
     const act = { close: () => box.close(), tab: () => show(b.dataset.kind), more: () => { open = open === i ? -1 : i; }, undo: () => { undo?.(); mark('Undone.'); },
-      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(); fresh1 = { ...clone(K.now()), name: from, when: Date.now() }; delete fresh1.saved; if (kind === 'synth') fresh1.voiceOrigin = 'saved'; next.splice(at, 1); next.unshift(fresh1); store(K, next, 'Updated “' + from + '”.', list); },
+      update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(); fresh1 = { ...clone(K.now()), name: from, when: Date.now() }; delete fresh1.saved; if (kind === 'synth') fresh1.voiceOrigin = 'saved'; next.splice(at, 1); next.unshift(fresh1); if (store(K, next, 'Updated “' + from + '”.', list)) told(from); },
       load: () => { K.load(v); mark('Loaded “' + v.name + '”.'); name = fresh(K); },
       rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
       delete: () => { store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); open = -1; },

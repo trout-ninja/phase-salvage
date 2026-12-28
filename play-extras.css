@@ -674,3 +674,9 @@ body.pads-inkey #pads .pad:not(.inkey),body.pads-inkey .dkey:not(.inkey){display
 @media (orientation:portrait){.lv-top{gap:4px}.lv-top .lv-x{display:none}.lv-top :is(.v-synth,.lv-hold){flex-grow:1.5}}
 @media (orientation:landscape){.lv-top .lv-hold{flex:0 0 58px}.lv-extra .lv-leave{display:none}}
 @media (orientation:landscape) and (max-height:590px){.lv-sheet .lv-extra .lv-kn{grid-column:span 2}}
+
+/* v0.49: the arp, the sound, save and Hold on one line of Play. */
+.px-home{display:flex;gap:4px;flex:0 0 auto;min-width:0}.px-home:empty{display:none}.px-home>*{height:40px;min-height:40px;box-sizing:border-box}.px-home .dressed{flex:1 1 0}.px-home .px-arp,.px-row .px-arp{border-color:#b8b0ff}.px-home .px-arp b,.px-row .px-arp b{color:#ddd8ff}.px-home .px-keep{flex:0 0 40px;padding:0;font-size:17px}.px-home .px-latch{flex:0 0 58px;padding:0;font:700 14px system-ui,sans-serif}
+.px-latch.on{background:#ffb14a!important;color:#201204!important;border-color:#ffd08c!important}.px-row .px-arp{flex:0 0 138px}
+.px-home.in-row{flex:0 0 calc(100% - 24px)}.px-home.in-row>*{height:36px;min-height:36px}
+.px-row .px-home.in-row .px-arp{flex:1 1 0}.px-row .px-home.in-row .px-latch{flex:0 0 50px}
