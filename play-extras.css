@@ -680,3 +680,11 @@ body.pads-inkey #pads .pad:not(.inkey),body.pads-inkey .dkey:not(.inkey){display
 .px-latch.on{background:#ffb14a!important;color:#201204!important;border-color:#ffd08c!important}.px-row .px-arp{flex:0 0 138px}
 .px-home.in-row{flex:0 0 calc(100% - 24px)}.px-home.in-row>*{height:36px;min-height:36px}
 .px-row .px-home.in-row .px-arp{flex:1 1 0}.px-row .px-home.in-row .px-latch{flex:0 0 50px}
+
+/* v0.51: linked drones */
+.link-box{width:min(94vw,460px);max-height:92dvh;overflow-y:auto;box-sizing:border-box}.link-box h3{margin:14px 0 6px;font:700 15px system-ui,sans-serif;color:#efc98c}.link-row{display:flex;gap:6px}.link-row.wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.link-row button{flex:1 1 0;min-width:0;min-height:44px;padding:4px;font:600 14px/1.15 system-ui,sans-serif;white-space:normal}.link-row .on{background:#ffb14a;color:#201204;border-color:#ffd08c}
+.link-list{display:grid;gap:6px}.link-item{--c:#ffb14a;display:grid;grid-template-columns:minmax(0,1fr) 84px 128px;gap:8px;align-items:center;border-left:4px solid var(--c);padding-left:8px;min-height:44px}.link-item.c2{--c:#6cb8ff}.link-item.c3{--c:#ff93bd}.link-item.c4{--c:#e6dc6a}.link-item span{font:600 14px system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.link-item b{font:700 13px var(--mono);color:var(--c)}.link-item select{min-width:0;min-height:44px;font-size:16px}.link-item em{font:600 14px system-ui,sans-serif;color:#a9c4ba}
+.link-now{min-height:24px;margin:12px 0;font:700 16px system-ui,sans-serif;color:#8fe0b8}.link-box .px-line button{flex:1;min-height:46px}.px-now .px-link{flex:0 0 40px;min-width:40px;padding:0;font-size:16px}.px-link[hidden]{display:none}.link-open{width:100%;min-height:42px;font:600 14px system-ui,sans-serif;text-align:left;padding:0 12px}
+
+/* v0.51: both synth voices on one page. Green is voice 1, amber is voice 2. */
+.sy-duo{display:grid;gap:0;min-width:0;padding:4px 0 6px;border-bottom:1px solid #2a4540}.sy-duo .v2 b{color:#ffb14a}.sy-duo .v1 b{color:#8fe0b8}.sy-duo .v2 input{accent-color:#ffb14a}.sy-swap:has([aria-label="Sound of voice 1"]){border-color:#7ed3ab}.sy-swap:has([aria-label="Sound of voice 2"]){border-color:#ffb14a}.sy-pick.duo select{border-color:#7ed3ab}.sy-pick .v2{border-color:#ffb14a!important;color:#ffdca6}.sy-pick .v2[hidden]{display:none}
