@@ -1,7 +1,7 @@
 // Phase Salvage · what you are working on stays in memory while you play. It is written down in its own place, two seconds after
 // you change something and again when you leave, so nothing is lost if the phone closes the app without warning.
 // Saving a sound, a song or a take is separate, and still happens the moment you ask.
-const WORK = new Set(['phase:current-patch', 'phase:drones', 'phase:beats', 'phase:drone-split', 'phase:key-arp', 'phase:running', 'phase:view', 'phase:used', 'phase:pedal-slots', 'phase:drone-volume', 'phase:bass-volume', 'phase:left', 'phase:left-synth']);
+const WORK = new Set(['phase:current-patch', 'phase:drones', 'phase:beats', 'phase:drone-split', 'phase:key-arp', 'phase:running', 'phase:view', 'phase:used', 'phase:pedal-slots', 'phase:drone-volume', 'phase:bass-volume', 'phase:left', 'phase:left-synth', 'phase:kept']);
 const pending = new Map(), P = Storage.prototype, set = P.setItem, get = P.getItem, drop = P.removeItem, wipe = P.clear;
 let mine = null; try { mine = window.localStorage; } catch { /* private mode */ }
 if (mine) {
