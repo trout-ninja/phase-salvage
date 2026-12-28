@@ -325,7 +325,7 @@ function chordPad(midi){
   if(!extras?.chordActive())return false;
   return extras.chordZone(Math.floor((midi-gridBase())/12));
 }
-function startNote(id,midi){
+function startNote(id,midi,plain=false){
   if(recorder?.inputLocked?.())return;
   if(strikes.active('mute'))return;
   if(pushTimer)sendPatch();takeNextVoice();used('synth',refNow());extras?.keepPlayed();api.adjustments?.stop();
@@ -335,7 +335,7 @@ function startNote(id,midi){
     if(engine&&ctx.state==='running')begin();else audio().then(begin).catch(err=>status(err.message));
     if(!extras.chordWithBass())return;
   }
-  if(extras?.arpActive()&&!['synth','live'].includes(document.body.dataset.view)){
+  if(!plain&&extras?.arpActive()&&!['synth','live'].includes(document.body.dataset.view)){
     if(arpPads.has(id)){arpPads.delete(id);clearPad(id);}
     arpPads.add(id);light(id,midi);
     const begin=()=>{if(arpPads.has(id))extras.arpDown(id,midi);};
@@ -348,7 +348,7 @@ function startNote(id,midi){
   const play=e=>{
     if(held.get(id)!==entry)return;
     const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent,fresh:true};
-    e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck(id,entry.midi);
+    e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck(id,entry.midi);if(!/^kept/.test(id))extras?.synthPlayed?.(entry.midi);
   };
   if(engine && ctx.state==='running'){play(engine);return;}
   audio().then(play).catch(err=>{stopNote(id);status(err.message);});
@@ -369,17 +369,32 @@ function playArp(midi,at,length,fade=null,own=null,accent=false,soft=null){
 // Hold: what you tap goes on after you let go. The next tap takes over, and the same pad again stops it.
 const kept=new Set(),presses=new Map();let pressCount=0;
 function dropKept(){for(const id of [...kept])stopNote(id);}
-function keepOn(midi){const id='kept'+(++pressCount);startNote(id,midi);if(held.has(id))kept.add(id);}
+function keepOn(midi){const id='kept'+(++pressCount);startNote(id,midi,true);if(held.has(id))kept.add(id);}
+// A held synth and a held arp, side by side: each one stays where it is, or goes along with what you play on the other.
+const synthWay=()=>extras?.holdWays?.().synth||'stay';let synthHome=null;
+// The same note name as midi, in the octave nearest home.
+const nearHome=(home,midi)=>home+((midi-home)%12+18)%12-6;
+function carry(id,to){
+  const e=held.get(id);if(!e||e.midi===to)return;const sings=patch.layers.some(l=>l.enabled!==false&&(l.sustain??1)>.06);e.midi=to;light(id,to);if(!e.started)return;
+  if(sings){engine.slide(id,to);recordEvent({type:'slide',id,midi:to});return;}
+  engine.off(id);recordEvent({type:'off',id});const on={type:'on',id,midi:to,ghost:false,accent:false};engine.on(id,to,on);recordEvent(on);
+}
+// The arp went to this note, or stopped (null).
+function arpWent(midi){
+  if(synthWay()!=='follow')return;if(midi==null){dropKept();extras?.drawHold();api.liveFollow?.(null);return;}
+  const ids=[...kept].filter(id=>held.has(id));if(ids.length){const low=Math.min(...ids.map(id=>held.get(id).midi));synthHome??=low;const by=nearHome(synthHome,midi)-low;for(const id of ids)carry(id,held.get(id).midi+by);}
+  api.liveFollow?.(midi);
+}
 function pressPad(pointer,midi){
   liftPad(pointer);
-  if(kept.size&&![...held.keys(),...chordPads.keys()].some(id=>!kept.has(id))){
+  if(kept.size&&!(extras?.arpActive()&&synthWay()!=='turn')&&![...held.keys(),...chordPads.keys()].some(id=>!kept.has(id))){
     const on=new Set([...kept].map(id=>held.get(id)?.midi??chordPads.get(id))),same=on.size===1&&on.has(midi)&&!extras?.arpActive();dropKept();if(same){extras?.drawHold();return;}
   }
   const id='pad'+pointer+'-'+(++pressCount);presses.set(pointer,id);startNote(id,midi);
 }
 function liftPad(pointer){
   const id=presses.get(pointer);if(!id)return;presses.delete(pointer);
-  if(extras?.stage.latched()&&!arpPads.has(id)&&(held.has(id)||chordPads.has(id))){kept.add(id);extras.drawHold();}else stopNote(id);
+  if(extras?.stage.latched()&&!arpPads.has(id)&&(held.has(id)||chordPads.has(id))){if(!kept.size)synthHome=null;kept.add(id);extras.drawHold();}else stopNote(id);
 }
 function stopNote(id){
   kept.delete(id);
@@ -396,13 +411,13 @@ function moveNote(id,midi){
     startNote(id,midi);return;
   }
   entry.midi=midi;light(id,midi);
-  if(entry.started){engine.slide(id,midi);recordEvent({type:'slide',id,midi});extras?.noteStruck(id,midi);}
+  if(entry.started){engine.slide(id,midi);recordEvent({type:'slide',id,midi});extras?.noteStruck(id,midi);if(!kept.has(id))extras?.synthPlayed?.(midi);}
 }
-function releaseNotes(){
-  for(const id of [...new Set([...held.keys(),...chordPads.keys(),...arpPads])])stopNote(id);
+function releaseNotes(butHeld=false){
+  for(const id of [...new Set([...held.keys(),...chordPads.keys(),...arpPads])])if(!butHeld||!kept.has(id))stopNote(id);
 }
-function releaseInputs(){
-  releaseNotes();strikes.releaseFingers();
+function releaseInputs(butHeld=false){
+  releaseNotes(butHeld);strikes.releaseFingers();
 }
 function silence(){
   api.adjustments?.stop();
@@ -430,13 +445,15 @@ function gridBase(){
   return base;
 }
 let padsLift=0;
+let gridShift=0;
 function updateGrid(){
   const grid=$('#pads'),rows=padRange.rows,base=gridBase();
   if(rows===previousRows&&previousBase!=null&&base!==previousBase){
     // Transposed key change while a pad is held: the held note glides to its new pitch instead of cutting out.
-    const moved=base-previousBase;
+    // A note on Hold only moves with the key. Switching to the arp, or another octave of pads, leaves it alone.
+    const all=base-previousBase,key=shift-gridShift;
     for(const [id,entry] of held){
-      entry.midi+=moved;activeNotes.set(id,entry.midi);
+      const moved=kept.has(id)?key:all;if(!moved)continue;entry.midi+=moved;activeNotes.set(id,entry.midi);
       if(entry.started){engine?.slide(id,entry.midi);recordEvent({type:'slide',id,midi:entry.midi});}
     }
     previousBase=base;
@@ -444,12 +461,12 @@ function updateGrid(){
   }
   // An arp under your finger goes along when its octave changes.
   const lift=extras?.padLift?.()||0,by=lift-padsLift;padsLift=lift;
-  if(by&&rows===previousRows&&arpPads.size&&!held.size&&!chordPads.size){
+  if(by&&rows===previousRows&&arpPads.size&&![...held.keys()].some(id=>!kept.has(id))&&!chordPads.size){
     for(const id of arpPads)activeNotes.set(id,activeNotes.get(id)+by);previousBase=base;
     grid.setAttribute('aria-label',rows+' octave chromatic note grid, '+noteName(base)+' to '+noteName(base+rows*12-1));
   }
   if(base!==previousBase||rows!==previousRows){
-    releaseNotes();
+    releaseNotes(true);
     while(grid.children.length>12*rows)grid.lastElementChild.remove();
     while(grid.children.length<12*rows)grid.append(createPad(grid.children.length));
     grid.style.setProperty('--octave-rows',rows);
@@ -464,7 +481,7 @@ function updateGrid(){
     pad.classList.toggle('inkey',scales[selection.scale].includes(pc));
     const on=[...activeNotes.values()].includes(midi);pad.classList.toggle('down',on);pad.setAttribute('aria-pressed',String(on));
   });
-  padRange.showExtent(base);
+  padRange.showExtent(base);gridShift=shift;
 }
 function createPad(i){
   const pad=document.createElement('button');pad.type='button';pad.className='pad';
@@ -520,7 +537,10 @@ window.addEventListener('blur',releaseInputs);
 function show(name){
   if(name==='lab')name='song';
   if(!['play','live','song','synth','arp','drones','takes','learn','manual'].includes(name))return;
-  releaseInputs();
+  // A synth on Hold keeps going between Play and Build, so you can shape it while it sounds.
+  if(document.body.dataset.view==='live'&&name!=='live'&&extras?.stage.latched())for(const id of api.liveHands?.()||[])if(held.has(id)){if(!kept.size)synthHome=null;kept.add(id);}
+  releaseInputs(['play','live','song','synth','arp','drones'].includes(name));
+  if(name==='live')api.liveTake?.([...kept].filter(id=>held.has(id)).map(id=>[id,held.get(id).midi]),()=>kept.clear());
   currentView=name;document.body.dataset.view=name;document.querySelectorAll('.screen').forEach(p=>p.hidden=p.id!==name);
   document.querySelectorAll('[data-tab]').forEach(b=>{const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});
   {const on=['song','synth','arp','drones'].includes(name),b=$('#build-tab');b.classList.toggle('active',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
@@ -605,7 +625,8 @@ api.releaseArp=()=>{for(const id of [...arpPads])stopNote(id);};
 // Switch between synth and arp with fingers down: whatever is held carries straight on in the new mode.
 api.dropKept=dropKept;api.keptNow=()=>kept.size>0;
 // A held synth note goes over to the arp, unless an arp is running already.
-api.swapHeld=change=>{const on=[...kept].map(id=>held.get(id)?.midi).filter(m=>m!=null);dropKept();const down=[...new Set([...held.keys(),...arpPads])].map(id=>[id,activeNotes.get(id)]);down.forEach(([id])=>stopNote(id));change();for(const [id,m] of down)if(m!=null)startNote(id,m);if(on.length&&extras.arpActive()&&!extras.stage.arpHeld().length)for(const m of on){const id='kept'+(++pressCount);startNote(id,m);stopNote(id);}};
+api.arpWent=arpWent;api.carryNote=carry;api.nearHome=nearHome;api.keptNotes=()=>[...kept].map(id=>held.get(id)?.midi).filter(m=>m!=null);api.keepOn=keepOn;
+api.swapHeld=change=>{const turn=synthWay()==='turn',on=turn?api.keptNotes():[];if(turn)dropKept();const down=[...new Set([...held.keys(),...arpPads])].filter(id=>!kept.has(id)).map(id=>[id,activeNotes.get(id)]);down.forEach(([id])=>stopNote(id));change();for(const [id,m] of down)if(m!=null)startNote(id,m);if(on.length&&extras.arpActive()&&!extras.stage.arpHeld().length)for(const m of on){const id='kept'+(++pressCount);startNote(id,m);stopNote(id);}};
 // A new song starts clean. What you had is kept as a setup first.
 // from: the song that already keeps what you had, so no extra copy is needed.
 api.cleanSlate=(name,from)=>{
@@ -628,7 +649,7 @@ const takePlayback=setupTakePlayback(recorder,status);
 api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,ended(){try{localStorage.removeItem('phase:before-try');}catch{/* private mode */}undoer?.all();},songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.askPair=()=>extras?.askPair();api.audition=x=>{if(x&&!aud.on){extras.keepAll();beforeAud={at:document.body.dataset.view,desk:library.snapshot()};store('phase:before-try',beforeAud.desk);}aud.open(x);};let beforeAud=null;addEventListener('phase-tab',e=>{if(!aud.on||!beforeAud||e.detail===beforeAud.at)return;const was=beforeAud,name=aud.name;beforeAud=null;aud.settle();if(name)extras.nudge('“'+name+'” came along, with your changes.',[['↶ Go back to mine',()=>library.wear(clone(was.desk))]],15000);});api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
 {const session=setupSession({api,extras,clear:api.clearBench,blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>library.swap(s)});
   const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);
-  api.songButton=setupSongButton({recorder,extras,status});const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();
+  api.songButton=setupSongButton({recorder,extras,status,api});const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();
   const knobs=setupKnobs({tilesOf:v=>extras.tilesOf(v)});api.knobBar=knobs;api.regrid=updateGrid;api.arpKnobs=knobs.row({voices:()=>extras.barVoices(),name:barName,cls:'px-kn'});updateGrid();extras.placeKnobs(api.arpKnobs);const keyRow=setupKeyRow({api,recorder});{let all=read('phase:play-all',true);const show=()=>{const n=scales[selection.scale]?.length||12;document.body.classList.toggle('pads-inkey',!all&&n<12);document.body.style.setProperty('--key-notes',n);};const row=keyRow.row({all:()=>all,setAll:v=>{all=v;store('phase:play-all',all);releaseNotes();show();},cls:'px-keys'});addEventListener('phase-key',show);show();extras.placeKeys(row);}const stage=setupLive({knobs,keys:keyRow,recorder,host:$('#live'),api,kit:extras.stage,scales,noteName,read,store});api.drawLive=stage.draw;api.liveLights=stage.lights;api.startFresh=async()=>{await api.clearBench();build.go('song');};api.palette=setupPalette({api,extras,recorder,status});api.advise=setupAdvise({api,extras,recorder,status});addEventListener('phase-full',()=>extras.nudge('This phone has no room left for the app, so your latest changes can’t be kept.',[['🧹 Make room',()=>api.cleanOut()]],30000));api.goSong=()=>build.go('song');api.countOff=on=>extras.nudge('Count-in is off for this song.',[['Turn it on',on]],9000);}
 {const bar=document.createElement('div');bar.className='takes-bar';bar.innerHTML='<button type="button" class="tb-play">▶ Play</button><button type="button" class="tb-stop" aria-label="Stop">■ Stop</button><button type="button" class="tb-all" title="The whole song with your takes">▶ All</button><button type="button" class="tb-rec">● Rec</button><output></output>';
  const host=$('#takes'),b=k=>bar.querySelector('.tb-'+k),out=bar.querySelector('output');host.prepend(bar);const run=f=>async()=>{try{await f();}catch(e){status(e.message);}show2();},time=v=>Math.floor(v/60)+':'+String(Math.floor(v%60)).padStart(2,'0');

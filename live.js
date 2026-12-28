@@ -82,15 +82,19 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
   /* fingers */
   const num = v => v === 'arp' || v === 'synth' ? v : +v, keyAt = (x, y) => document.elementFromPoint(x, y)?.closest?.('.lv-key');
   /* Hold: what you tap on the arp or the synth goes on after you let go. The next tap takes over, and the same button again stops it. Drones stay on by themselves. */
-  const held = new Map(); let noteId = 0; const letGo = () => { for (const id of held.keys()) api.endNote(id); held.clear(); };
-  function hold() { kit.latch(); if (!kit.latched()) letGo(); api.status?.(kit.latched() ? 'Hold is on. The arp and synth keep going after you let go.' : 'Hold is off.'); draw(); }
+  const held = new Map(); let noteId = 0; let home = null;
+  api.liveFollow = m => { if (!held.size) return; if (m == null) { letGo(); controls(); lights(); return; } const low = Math.min(...held.values()); home ??= low; const by = api.nearHome(home, m) - low; for (const [id, n] of [...held]) { api.carryNote(id, n + by); held.set(id, n + by); } lights(); };
+  api.liveHands = () => { const l = [...held.keys()]; held.clear(); home = null; return l; };
+  api.liveTake = (l, done) => { for (const [id, m] of l) held.set(id, m); if (l.length) set.synth = true; done(); };
+  const letGo = () => { home = null; for (const id of held.keys()) api.endNote(id); held.clear(); };
+  function hold() { kit.latch(); if (!kit.latched()) letGo(); api.status?.(kit.latched() ? 'Hold is on. ' + ({ stay: 'Synth stays put', follow: 'Synth follows the arp', turn: 'Synth stays put' })[kit.ways().synth] + ', ' + (kit.ways().arp === 'follow' ? 'arp follows the synth.' : 'arp stays put.') : 'Hold is off.'); draw(); }
   function hit(id, v, m, slide = false) {
     const nid = slide ? fingers.get(id)?.nid : 'live-s' + ++noteId;
     if (v === 'synth' && !slide && held.size && ![...fingers.values()].some(f => f.v === 'synth')) { const same = held.size === 1 && [...held.values()][0] === m; letGo(); if (same) { controls(); lights(); return; } }
     fingers.set(id, { v, m, nid }); about(v); if (v === 'arp') kit.arpDown('live' + id, m, slide); else if (v === 'synth') slide ? api.slideNote(nid, m) : api.playNote(nid, m); else void kit.dronePad(v, m, set.go, list().filter(x => typeof x === 'number'), slide); lights();
   }
   let drops = false;
-  function lose(id) { const f = fingers.get(id); if (!f) return; fingers.delete(id); if (f.v === 'arp') kit.arpUp('live' + id); if (f.v === 'synth') { if (kit.latched() && !drops) { held.set(f.nid, f.m); controls(); } else api.endNote(f.nid); } lights(); }
+  function lose(id) { const f = fingers.get(id); if (!f) return; fingers.delete(id); if (f.v === 'arp') kit.arpUp('live' + id); if (f.v === 'synth') { if (kit.latched() && !drops) { if (!held.size) home = null; held.set(f.nid, f.m); controls(); } else api.endNote(f.nid); } lights(); }
   board.addEventListener('pointerdown', e => { const b = e.target.closest?.('.lv-key'); if (!b || e.pointerType === 'mouse' && e.button) return; e.preventDefault(); try { b.releasePointerCapture?.(e.pointerId); } catch { /* nothing held */ } hit(e.pointerId, num(b.closest('.lv-panel').dataset.v), +b.dataset.m); });
   addEventListener('pointermove', e => { const f = fingers.get(e.pointerId); if (!f) return; const b = keyAt(e.clientX, e.clientY); if (!b || num(b.closest('.lv-panel').dataset.v) !== f.v || +b.dataset.m === f.m) return; hit(e.pointerId, f.v, +b.dataset.m, true); });
   for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => lose(e.pointerId)); const drop = () => { drops = true; for (const id of [...fingers.keys()]) lose(id); drops = false; letGo(); }; addEventListener('blur', drop); document.addEventListener('visibilitychange', () => { if (document.hidden) drop(); });

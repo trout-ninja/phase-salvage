@@ -703,3 +703,7 @@ body.pads-inkey #pads .pad:not(.inkey),body.pads-inkey .dkey:not(.inkey){display
 
 /* v0.54 */
 .tempo-panel .tp-one{flex:1 1 140px;min-height:52px;font-weight:700;border-color:#ffbf66;color:#ffdca6}.tempo-panel .song-toggle{min-height:52px;border-color:#79d6a8;color:#a9efcc}.tempo-panel .song-toggle.on{background:#2c7f5d;color:#fff}
+
+/* v0.55 */
+.undo-line .held-chip{flex:0 0 auto;padding-inline:8px;border-color:#ffbf66;color:#ffdca6;white-space:nowrap}
+.hold-box>button{width:100%;min-height:46px}.hold-box h3{margin:6px 0 0}.hold-row{display:flex;flex-direction:column;gap:6px}.hold-row button{min-height:46px;text-align:left;padding-inline:14px}.hold-row button[aria-pressed=true]{border-color:#ffbf66;color:#ffdca6;background:#3a2b14}
