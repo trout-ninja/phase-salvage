@@ -97,7 +97,7 @@ function status(message) {
 // Everything meets here on its way to the speaker. Below 85% it passes untouched. Above that it bends instead of being chopped off.
 let masterIn=null;
 function masterOut(){
-  if(!masterIn){const N=8193,R=4,k=.85,curve=new Float32Array(N);for(let i=0;i<N;i++){const x=(i/(N-1)*2-1)*R,a=Math.abs(x);curve[i]=a<=k?x:Math.sign(x)*(k+(.99-k)*Math.tanh((a-k)/(.99-k)));}
+  if(!masterIn){const N=16385,R=8,k=.6,curve=new Float32Array(N);for(let i=0;i<N;i++){const x=(i/(N-1)*2-1)*R,a=Math.abs(x);curve[i]=a<=k?x:Math.sign(x)*(k+(.99-k)*Math.tanh((a-k)/(.99-k)));}
     masterIn=ctx.createGain();masterIn.gain.value=1/R;const guard=ctx.createWaveShaper();guard.curve=curve;masterIn.connect(guard).connect(ctx.destination);}
   return masterIn;
 }

@@ -9,7 +9,7 @@ import { songRefs, songPlace, fitsHere, fitSig, SONG } from './forsong.js';
 import { stamp, dated, whenText, newest, JUST } from './dates.js';
 import { accentsOf, barQuarters, signatureOf, signatureOptions } from './meter.js';
 import { makeDrone, droneFreq, DRONE_WAVES, ARP_SOUNDS } from './drone-engine.js';
-import { makePedal, makeEngine, setThin, makeFactoryPatch, presets, tailDuration, voiceFamilies, voiceFamily, isRetired, onShelf, markedName } from './engine.js';
+import { makePedal, makeEngine, setThin, setTame, setWet, wetNow, makeFactoryPatch, presets, tailDuration, voiceFamilies, voiceFamily, isRetired, onShelf, markedName } from './engine.js';
 import { picksOf, setPicks } from './picks.js';
 import { savedVoices, copyName, replaceVoices } from './voice-storage.js';
 import { heatUp } from './heat.js';
@@ -289,14 +289,20 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const bpm = () => clamp(Number(api.songTempo?.()) || 96, 30, 300);
 
   /* ---------- audio graph: everything here runs on the instrument's context ---------- */
-  let core = null, building = null;
+  let core = null, building = null, core0 = null, round = null;
+  // Taming: limiters, room for the synth, and turning drones down as you add more. Off, nothing is held back: what you set is what you hear.
+  // Either way everything meets at one soft ceiling (masterOut), so parts that are fine alone don't break up when they add together.
+  let tame = read('phase:tame', false) === true; setTame(tame); setWet(+read('phase:wet', 1) || 0);
+  function ceiling() { if (!core0 || !round) return; const { bus, limiter, master } = core0, end = api.masterOut(); for (const [a, b] of [[bus, limiter], [bus, round]]) try { a.disconnect(b); } catch { /* not joined */ } master.disconnect(); round.disconnect(); if (tame) { bus.connect(limiter); master.connect(end); } else bus.connect(round).connect(end); }
+  function setTaming(v) { tame = !!v; write('phase:tame', tame); setTame(tame); ceiling(); roomClear(); balance(); api.status?.(tame ? 'Taming is on: loud moments are pulled down for you.' : 'Taming is off. Nothing is held back.'); }
+  let wetLater = 0; function setWetness(v) { setWet(v); live.forEach((r, i) => { if (r) droneRefresh(i, .05); }); clearTimeout(wetLater); wetLater = setTimeout(() => write('phase:wet', wetNow()), 250); }
   async function sound() {
     if (core) { if (api.ctx()?.state !== 'running') await api.audio(); return core; }
     // Only ever one of these: a second one would leave takes listening to the wrong one.
     return building ||= buildSound().finally(() => { building = null; });
   }
   async function buildSound() {
-    await api.audio(); const ctx = api.ctx(); A.attach(ctx);
+    await api.audio(); const ctx = api.ctx(); A.attach(ctx); core0 = A.core; round = ctx.createGain(); round.gain.value = 1.04; ceiling();
     // Takes capture this before its level, so the Drone slider never changes a recording.
     const out = A.nodes.gain(1), loud = A.nodes.gain(api.droneVolume?.() ?? 1); out.connect(loud).connect(A.core.bus);
     const droneOut = A.nodes.gain(1);
@@ -317,7 +323,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   /* room for the synth */
   const fit = Object.assign({ room: .6, always: false }, read('phase:fit', {})), roomHeld = new Map(); let roomNote = 45;
   function roomMove(amount, midi, t) {
-    if (!core) return; const r = clamp(+fit.room || 0, 0, 1) * amount, f = 440 * 2 ** ((midi - 69) / 12), tc = amount ? .012 : .16, put = (p, v, c) => { p.cancelScheduledValues(t); p.setTargetAtTime(v, t, c); };
+    if (!core) return; const r = tame ? clamp(+fit.room || 0, 0, 1) * amount : 0, f = 440 * 2 ** ((midi - 69) / 12), tc = amount ? .012 : .16, put = (p, v, c) => { p.cancelScheduledValues(t); p.setTargetAtTime(v, t, c); };
     if (amount) { roomNote = midi; put(core.room.low.frequency, clamp(f * 1.7, 90, 320), .012); put(core.room.mid.frequency, clamp(f * 3.5, 220, 1400), .012); }
     /* only a low note needs the low end: a high arp leaves the drones' bass alone */ put(core.room.low.gain, -15 * r * clamp(1 - Math.log2(f / 110) / 1.2, 0, 1), tc); put(core.room.mid.gain, -8 * r, tc); put(core.room.top.gain, 2 * r, tc);
   }
@@ -504,7 +510,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   }
   // A sound with a long release, played fast, would stack dozens of notes and choke the phone. So a note rings for a few steps, not more.
   function cutTails(p, T) {
-    const on = p.layers.filter(l => l.enabled !== false), weight = on.reduce((n, l) => n + (l.unison || 1) + (l.subMix > 0 ? .5 : 0), 0), most = Math.max(.12, T * (lite() ? 2.5 : weight > 3 ? 3 : weight > 1.6 ? 5 : 8)); if (on.every(l => (l.release || 0) <= most)) return p;
+    const on = p.layers.filter(l => l.enabled !== false), weight = on.reduce((n, l) => n + (l.unison || 1) + (l.subMix > 0 ? .5 : 0), 0), most = Math.max(.12, T * (lite() ? 2.5 : weight > 3 ? 3 : weight > 1.6 ? 5 : 8) * (tame || lite() ? 1 : 2)); if (on.every(l => (l.release || 0) <= most)) return p;
     return { ...p, layers: p.layers.map(l => (l.release || 0) > most ? { ...l, release: +most.toFixed(3) } : l) };
   }
   // One extra synth for an arp. It is only built once an arp needs it.
@@ -582,7 +588,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const ordered = (notes, root) => [root, ...notes.filter((n, i) => n !== root || notes.indexOf(n) !== i)].slice(0, notes.includes(root) ? 5 : 1).concat(notes.includes(root) ? [] : notes).slice(0, 5);
   let hush = false, droneTouch = -1; const asked = [];
   // Several drones together get turned down a little, so they stay clear instead of piling up.
-  function balance() { const n = live.filter(Boolean).length; core?.droneOut.gain.setTargetAtTime(n > 3 ? .58 : n > 2 ? .68 : n > 1 ? .82 : 1, now(), .12); }
+  function balance() { const n = live.filter(Boolean).length; core?.droneOut.gain.setTargetAtTime(!tame ? .82 : n > 3 ? .58 : n > 2 ? .68 : n > 1 ? .82 : 1, now(), .12); }
   // Drones that follow your chords move to each chord's root, in their own octave, on the moment it changes.
   let rideNow = null;
   const thirdOf = v => v.iv.find(x => x === 3 || x === 4) ?? null;
@@ -2242,7 +2248,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       slider('Arp note length', .1, 1, .01, d.arp.gate, v => arp(a => a.gate = v), pct), slider('Arp volume', 0, 1, .01, d.arp.level, v => arp(a => a.level = v), pct),
 ); add(5, wakes('Reverb', 'space', 0, 1, .01, pct), dim(sl('Room size (s)', 'size', 1, 9, .5), !(d.space > 0), 'Turn Reverb up first'), wakes('Echo', 'echo', 0, 1, .01, pct), dim(choice('Echo time', DIVS.map(([t, v]) => [v, t]), d.echoDiv, v => upd(x => x.echoDiv = +v)), !(d.echo > 0), 'Turn Echo up first'),
       sl('Duck · dips under your synth notes', 'duck', 0, 1, .01, pct), ...(only ? [onlyNote()] : []), dim(sl('Swell in (s) · heard when it starts', 'swell', .01, 8, .01), only, heldOff), sl('Fade out (s) · the last note, arp note or pulse dies away when it stops', 'release', .05, 8, .01),
-      sect('Room for the synth', 'all drones'), slider('How far drones step back where your synth note is', 0, 1, .01, fit.room, v => setFit(() => { fit.room = v; }), pct), toggle('Keep the room all the time, not only while the synth plays', fit.always, v => setFit(() => { fit.always = v; })),
+      sect('Room for the synth', tame ? 'all drones' : 'only works with Taming on, in 🎚 Mix'), slider('How far drones step back where your synth note is', 0, 1, .01, fit.room, v => setFit(() => { fit.room = v; }), pct), toggle('Keep the room all the time, not only while the synth plays', fit.always, v => setFit(() => { fit.always = v; })),
 ); add(6, saver, after, button('Delete drone ' + (i + 1), () => { if (!confirm('Delete "' + d.name + '"?')) return; droneOff(i); drones[i] = null; if (split.sel === i) { split.sel = Math.max(0, drones.findIndex(Boolean)); if (split.on && !cur()) setSplit(false); } save(); renderLab(); renderRow(); drawKeys(); }, 'danger'));
     box.append(strip, bar, ...stepper('drone', S)); strip.wake(); box.addEventListener('pointerdown', e => { if (e.target.closest('input,select') && !strip.contains(e.target)) { strip.touch(true); addEventListener('pointerup', () => strip.touch(false), { once: true }); addEventListener('pointercancel', () => strip.touch(false), { once: true }); } }); return box;
   }
@@ -2449,7 +2455,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     buildStep() { const v = knobVoice(), l = barVoices(); if (typeof v === 'number' && drones[v] && l.includes(v)) { ui.sound = v; return 'drones'; } if (keyArp.on || document.body.dataset.view === 'live' && (keyArp.name || keyArpHeld.size)) { if (v === 'synth' && document.body.dataset.view === 'live') return 'synth'; arpWho = v === 'arp2' && secondOn() ? 2 : 1; return 'arp'; } return v === 'synth' ? 'synth' : null; },
     arpShown: () => keyArp.on, drawHold, placeKnobs(row) { const put = () => { if (wide.matches) knobHost.after(row); else (homeLine.parentNode === playLine.parentNode ? homeLine : playLine).after(row); }; wide.addEventListener('change', put); setTimeout(put, 0); },
     tilesOf(v) { return v === 'synth' ? [...(api.synthTiles?.() || []), { key: 'voice', name: 'Voice', text: () => api.getPatch().name, menu: synthMenu }] : v === 'arp' || v === 'arp2' ? arpTiles(v === 'arp2' ? 2 : 1) : droneTiles(v);
-    }, findSecond: () => findSecond().catch(e => api.status?.(e.message)), rankSecond: p => paint.rank(p), harmonySteps: () => harmonyOf(key().scale), paint, nudge, stage, patchOf: ref => patchOf(ref), lowGuard(on) { if (on == null) return lowOn ? lowTo || 'auto' : 'off'; lowOn = on !== 'off'; lowTo = +on || 0; write('phase:low-to', lowTo); api.regrid?.(); showLatched(); write('phase:low-guard', lowOn); live.forEach((r, i) => { if (r) void droneOn(i, lowOn ? r.root : null, true); }); api.drawLive?.(true); return lowOn; }, arpPage, mixRows, closeNudge() { clearTimeout(nudgeTimer); nudgeBox?.remove(); nudgeBox = null; }, arpChosen: () => !!keyArp.name || sig(keyArp) !== sig(ARP_BLANK), songFacts, freeSeat: () => { const i = [0, 1, 2].find(k => !drones[k]); return i ?? ui.sound; }, suggestSets, askPair: () => ask.open(true).catch(e => api.status?.(e.message)), askClaude: () => ask.open().catch(e => api.status?.(e.message)), droneArpFrom, seats: () => seen().map(i => drones[i] && [i, drones[i].name]).filter(Boolean), quality: q => { if (q) setQuality(q); return qual; },
+    }, findSecond: () => findSecond().catch(e => api.status?.(e.message)), rankSecond: p => paint.rank(p), harmonySteps: () => harmonyOf(key().scale), paint, nudge, stage, patchOf: ref => patchOf(ref), lowGuard(on) { if (on == null) return lowOn ? lowTo || 'auto' : 'off'; lowOn = on !== 'off'; lowTo = +on || 0; write('phase:low-to', lowTo); api.regrid?.(); showLatched(); write('phase:low-guard', lowOn); live.forEach((r, i) => { if (r) void droneOn(i, lowOn ? r.root : null, true); }); api.drawLive?.(true); return lowOn; }, arpPage, mixRows, taming: v => { if (v != null) setTaming(v); return tame; }, wetness: v => { if (v != null) setWetness(v); return wetNow(); }, closeNudge() { clearTimeout(nudgeTimer); nudgeBox?.remove(); nudgeBox = null; }, arpChosen: () => !!keyArp.name || sig(keyArp) !== sig(ARP_BLANK), songFacts, freeSeat: () => { const i = [0, 1, 2].find(k => !drones[k]); return i ?? ui.sound; }, suggestSets, askPair: () => ask.open(true).catch(e => api.status?.(e.message)), askClaude: () => ask.open().catch(e => api.status?.(e.message)), droneArpFrom, seats: () => seen().map(i => drones[i] && [i, drones[i].name]).filter(Boolean), quality: q => { if (q) setQuality(q); return qual; },
     letGo(when) {
       if (when === 'play' && setBefore) return;   // hearing a set over the song
       const mode = read('phase:let-go', 'never'); if (mode === 'never' || (when === 'rec' && mode !== 'both')) return; const had = live.some(Boolean) || arpRuns() || split.hold;

@@ -16,7 +16,7 @@ export function setupLoad({ api, extras }) {
     if (dead) { dead = 0; offs = []; asked = false; } return false;
   }
   // An earlier version could turn light mode on by mistake, so this one starts with it off, once.
-  try { if (!localStorage.getItem('phase:light-31')) { localStorage.setItem('phase:light-31', '1'); setTimeout(() => { if (extras()?.lite?.()) extras().setLight(false); }, 0); } } catch { /* private mode */ }
+  try { if (!localStorage.getItem('phase:light-65')) { localStorage.setItem('phase:light-65', '1'); setTimeout(() => { if (extras()?.lite?.()) extras().setLight(false); }, 0); } } catch { /* private mode */ }
   // Weights come from measuring each part: a plain drone, its reverb, one built-in synth, an arp.
   function parts() { const r = extras()?.loads?.(); if (!r) return []; const light = extras().lite(), out = []; if (api.heldCount?.()) { const p = api.getPatch(), on = p.layers.filter(l => l.enabled !== false); out.push(['Synth' + (on.length > 1 ? ' · voices A + B' : ''), on.reduce((a, l) => a + 2 + Math.min(light ? 3 : 7, l.unison || 1) * 1.4, 0)]); }
     out.push(...r.drones.map(d => [d.name + (d.layers ? ' · ' + d.layers + ' synth' + (d.layers > 1 ? 's' : '') : '') + (d.arp ? ' · arp' : ''), (light ? 2.5 : 3.5) + (d.wet ? 1.5 : 0) + d.layers * (light ? 2 : 3) + (d.arp ? 2 : 0)])); if (r.arp) out.push(['Arp', 7]); if (r.second && r.arp) out.push(['Second arp', 7]); if (r.fading) out.push(['Notes fading out', r.fading * 4]); return out; }
@@ -29,7 +29,8 @@ export function setupLoad({ api, extras }) {
     offs.push(t - c.currentTime); if (offs.length > 4) offs.shift(); recent = recent.filter(x => t - x < 8); if (skip) skip--; else if (offs.length === 4) { const lost = Math.min(offs[2], offs[3]) - Math.max(offs[0], offs[1]); if (lost > .012) { skip = 3; recent.push(t); log.push([new Date(), Math.round(lost * 1000), parts().map(x => x[0]).join(' + ') || 'nothing listed']); if (log.length > 40) log.shift(); } }
     const l = level(), lit = extras().lite(), show = l > 0 || lit, key = l + (lit ? 'L' : ''); if (chip.dataset.k !== key) { chip.dataset.k = key; chip.dataset.l = l; chip.textContent = (lit ? '🪶' : '') + '▮'.repeat(l + 1) + '▯'.repeat(3 - l); chip.setAttribute('aria-label', 'Load: ' + LEVELS[l] + '. See what is running'); } if (chip.hidden === show) chip.hidden = !show;
     let auto = true; try { auto = localStorage['phase:light-auto'] !== 'no'; } catch { /* private mode */ }
-    if (!told && auto && recent.length >= 2 && !extras().lite()) { told = true; extras().setLight(true); extras().nudge?.('Your phone was falling behind, so I switched to light mode.', [['See why', open], ['Put it back', () => { extras().setLight(false); try { localStorage['phase:light-auto'] = 'no'; } catch { /* private mode */ } api.status?.('Light mode is off, and it stays off until you turn it on.'); }]]); }
+    // It asks. Thinner sound is never switched on behind your back.
+    if (!told && auto && recent.length >= 2 && !extras().lite()) { told = true; extras().nudge?.('Your phone is falling behind. Light mode sounds thinner but runs easier.', [['Turn it on', () => extras().setLight(true)], ['Never ask', () => { try { localStorage['phase:light-auto'] = 'no'; } catch { /* private mode */ } }]], 15000); }
     // The smallest delay leaves no slack. If it stumbles, say so once and offer more.
     if (!offered && log.length >= 3 && recent.length && !steadyOn() && !box.open) { offered = true; extras().nudge?.('The sound is stumbling. Steadier sound gives your phone more room.', [['Turn it on', turnSteady], ['See why', open]], 20000); }
     if (box.open && !box.contains(document.activeElement?.closest?.('select'))) draw();
