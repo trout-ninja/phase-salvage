@@ -5,7 +5,11 @@ const read = k => { try { const v = JSON.parse(localStorage.getItem(k)); return 
 const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
 export const sigOf = x => { const { name, when, saved, voiceOrigin, bpm, tuning, on, latch, ...rest } = x || {}; return JSON.stringify(sorted(rest)); };
 const mark = s => { let h = 5381, g = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h = (h * 33 ^ c) >>> 0; g = (g * 31 + c) >>> 0; } return h.toString(36) + g.toString(36) + s.length; };
-let db = null, broken = false, all = new Map();
+let db = null, broken = false, all = new Map(); const onDisk = new Set();
+const idOf = (kind, item) => kind + '|' + (item.name || 'No name') + '|' + mark(sigOf(item));
+// Is this very sound written down in here? And can the vault take more?
+export const holds = (kind, item) => { const id = idOf(kind, item || {}); return onDisk.has(id) && all.has(id); };
+export const works = () => !!db && !broken;
 const tx = f => { if (!db) return Promise.resolve(false); return new Promise(done => { try { const t = db.transaction(STORE, 'readwrite'); f(t.objectStore(STORE)); t.oncomplete = () => done(true); t.onerror = t.onabort = () => done(false); } catch { done(false); } }); };
 // No database on this phone: the newest few still go in the ordinary storage.
 const plain = () => { if (!broken) return; try { localStorage.setItem('phase:kept', JSON.stringify(KINDS.flatMap(k => recents(k).slice(0, 15)))); } catch { /* full */ } };
@@ -13,7 +17,7 @@ export const recents = kind => [...all.values()].filter(x => x.kind === kind).so
 export const lost = (kind, name) => recents(kind).find(x => x.item.name === name)?.item || null;
 export function remember(kind, item, saved = false) {
   if (!item || !KINDS.includes(kind)) return; const name = item.name || 'No name', id = kind + '|' + name + '|' + mark(sigOf(item)), was = all.get(id), x = { id, kind, item: was ? was.item : JSON.parse(JSON.stringify(item)), when: Date.now(), saved: saved || !!was?.saved };
-  all.set(id, x); const gone = thin(kind, name); void tx(s => { s.put(x); gone.forEach(g => s.delete(g)); }); plain();
+  all.set(id, x); const gone = thin(kind, name); gone.forEach(g => onDisk.delete(g)); const done = tx(s => { s.put(x); gone.forEach(g => s.delete(g)); }).then(ok => { if (ok && all.has(id)) onDisk.add(id); return ok; }); plain(); return done;
 }
 // Too many of one name: the two closest in time become one. The newest 20 and anything you had saved always stay.
 function thin(kind, name) {
@@ -21,7 +25,7 @@ function thin(kind, name) {
   while (l.length > EACH) { let at = -1, gap = Infinity; for (let i = 20; i < l.length; i++) if (!l[i].saved && l[i - 1].when - l[i].when < gap) { gap = l[i - 1].when - l[i].when; at = i; } if (at < 0) break; cut(l[at]); l.splice(at, 1); }
   l = recents(kind); for (let i = l.length - 1; i >= 0 && l.length > MOST; i--) if (!l[i].saved) { cut(l[i]); l.splice(i, 1); } return out;
 }
-export function dropRecents(kind, test = () => true) { const ids = recents(kind).filter(test).map(x => x.id); ids.forEach(i => all.delete(i)); void tx(s => ids.forEach(i => s.delete(i))); plain(); }
+export function dropRecents(kind, test = () => true) { const ids = recents(kind).filter(test).map(x => x.id); ids.forEach(i => { all.delete(i); onDisk.delete(i); }); void tx(s => ids.forEach(i => s.delete(i))); plain(); }
 // Called just before a list of saved sounds is written: whatever is missing or different in the new one is kept.
 const LISTS = { 'phase-salvage:voices:v1': 'synth', 'phase:drone-presets': 'drone', 'phase:arp-presets': 'arp' };
 export function watch(key, was, now) {
@@ -40,7 +44,7 @@ export const ready = new Promise(done => {
       const old = ['phase:kept', 'phase:recent'].flatMap(read), left = ['phase:left', 'phase:left-arp', 'phase:left-synth'];
       for (const x of old) { const id = x.kind + '|' + (x.item.name || 'No name') + '|' + mark(sigOf(x.item)); if (!all.has(id)) all.set(id, { id, kind: x.kind, item: x.item, when: x.when || Date.now(), saved: false }); }
       left.forEach((k, i) => { try { for (const v of Object.values(JSON.parse(localStorage.getItem(k)) || {})) { const kind = ['drone', 'arp', 'synth'][i], id = kind + '|' + (v.name || 'No name') + '|' + mark(sigOf(v)); if (!all.has(id)) all.set(id, { id, kind, item: v, when: Date.now(), saved: false }); } } catch { /* nothing there */ } });
-      const ok = await tx(s => { for (const x of all.values()) s.put(x); }); if (ok && old.length) { localStorage.removeItem('phase:kept'); localStorage.removeItem('phase:recent'); }
+      const ok = await tx(s => { for (const x of all.values()) s.put(x); }); if (ok) for (const k of all.keys()) onDisk.add(k); if (ok && old.length) { localStorage.removeItem('phase:kept'); localStorage.removeItem('phase:recent'); }
       dispatchEvent(new Event('phase-vault')); done();
     };
   };

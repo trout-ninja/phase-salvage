@@ -1,6 +1,7 @@
 // Phase Salvage · Save & load: one sheet for synth sounds, drones and whole setups.
 import { stamp } from './dates.js';
 import { remember, clear as toTrash } from './tidy.js';
+import { works } from './vault.js';
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { makeFactoryPatch, presets, isRetired } from './engine.js';
 import { download } from './tape-tools.js';
@@ -64,7 +65,7 @@ export function setupLibrary({ api, extras, status }) {
       update: () => { const from = K.origin(), at = list.findIndex(x => x.name === from), next = list.slice(), fresh1 = { ...clone(K.now()), name: from, when: Date.now() }; delete fresh1.saved; if (kind === 'synth') fresh1.voiceOrigin = 'saved'; next.splice(at, 1); next.unshift(fresh1); if (store(K, next, 'Updated “' + from + '”.', list)) { if (kind === 'synth' || kind === 'drone' || kind === 'arp') remember(kind, { ...clone(list[at]), name: (from + ' · before update').slice(0, 60) }); told(from); } },
       load: () => { K.load(v); mark('Loaded “' + v.name + '”.'); name = fresh(K); },
       rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
-      delete: () => { open = -1; if (kind === 'synth' || kind === 'drone' || kind === 'arp') { const back = toTrash([[kind, v]]); if (!back) mark('This phone has no room for the trash, so nothing was deleted.'); else { mark('“' + v.name + '” is in the trash, in 📁 Sounds.', back); dispatchEvent(new Event('phase-library')); } } else store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); },
+      delete: async () => { open = -1; if (kind === 'synth' || kind === 'drone' || kind === 'arp') { if (works()) await remember(kind, v, true); const back = toTrash([[kind, v]]); if (!back) mark('This phone has no room for the trash, so nothing was deleted.'); else { mark('“' + v.name + '” is in the trash, in 📁 Sounds.', back); dispatchEvent(new Event('phase-library')); } } else store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); },
       export: () => { const all = Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])); download(new Blob([JSON.stringify({ format: 'phase-salvage-sounds', version: 1, ...all })], { type: 'application/json' }), 'Phase-Salvage-sounds.json'); mark('Backed up ' + Object.values(all).flat().length + ' saved sounds.'); } }[b.dataset.l];
     act?.(); if (box.open && b.dataset.l !== 'tab') draw();
   });
