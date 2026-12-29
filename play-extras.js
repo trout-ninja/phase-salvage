@@ -1182,7 +1182,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
       b.setAttribute('aria-pressed', String(on)); b.title = 'Chords: tap to turn the pads into chords · hold to edit in Build';
       longPress(b, () => openLab('chords')); chordBox.append(b);
     });
-    if (!split.on) droneBox.append(button('● Just play', () => void api.justPlay?.(), 'px-song px-just'));
+    if (!split.on) droneBox.append(button('● Free play', () => void api.justPlay?.(), 'px-song px-just'));
     if (activeChord >= 0 && chords[activeChord]?.seq?.on) chordBox.append(seqText);
     const click = button('♩ Click', () => beatsToggle('click'), 'px-beat' + (beatRun.click ? ' on' : '')); click.setAttribute('aria-pressed', String(beatRun.click));
     const beat = button('▦ ' + beats.name, () => beatsToggle('beat'), 'px-beat' + (beatRun.beat ? ' on' : '')); beat.setAttribute('aria-pressed', String(beatRun.beat));
