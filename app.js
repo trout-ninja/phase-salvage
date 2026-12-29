@@ -1,3 +1,4 @@
+import { setupPackages } from './package.js';
 import { SCALES, fillScales } from './scales.js';
 import './work.js';
 import './find.js';
@@ -652,7 +653,8 @@ api.harmonySteps=()=>extras.harmonySteps();api.rankSecond=p=>extras.rankSecond(p
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
 api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,ended(){try{localStorage.removeItem('phase:before-try');}catch{/* private mode */}undoer?.all();},songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.askPair=()=>extras?.askPair();api.audition=x=>{if(x&&!aud.on){extras.keepAll();beforeAud={at:document.body.dataset.view,desk:library.snapshot()};store('phase:before-try',beforeAud.desk);}aud.open(x);};let beforeAud=null;addEventListener('phase-tab',e=>{if(!aud.on||!beforeAud||e.detail===beforeAud.at)return;const was=beforeAud,name=aud.name;beforeAud=null;aud.settle();if(name)extras.nudge('“'+name+'” came along, with your changes.',[['↶ Go back to mine',()=>library.wear(clone(was.desk))]],15000);});api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
-{const session=setupSession({api,extras,clear:api.clearBench,blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>library.swap(s)});
+api.packages=setupPackages({api,extras,library,recorder:()=>recorder,status,blankPatch:()=>makeFactoryPatch('Round Bass',api.songTempo())});
+{const session=setupSession({api,extras,clear:()=>api.packages.clear(),blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>library.swap(s)});
   const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);
   api.songButton=setupSongButton({recorder,extras,status,api});const build=setupBuild({api,extras,recorder,status,sessions:session});$('#build-tab').onclick=()=>api.openBuild();
   const knobs=setupKnobs({tilesOf:v=>extras.tilesOf(v)});api.knobBar=knobs;api.regrid=updateGrid;api.arpKnobs=knobs.row({voices:()=>extras.barVoices(),name:barName,cls:'px-kn'});updateGrid();extras.placeKnobs(api.arpKnobs);const keyRow=setupKeyRow({api,recorder});{let all=read('phase:play-all',true);const show=()=>{const n=scales[selection.scale]?.length||12;document.body.classList.toggle('pads-inkey',!all&&n<12);document.body.style.setProperty('--key-notes',n);};const row=keyRow.row({all:()=>all,setAll:v=>{all=v;store('phase:play-all',all);releaseNotes();show();},cls:'px-keys'});addEventListener('phase-key',show);show();extras.placeKeys(row);}const stage=setupLive({knobs,keys:keyRow,recorder,host:$('#live'),api,kit:extras.stage,scales,noteName,read,store});api.drawLive=stage.draw;api.liveLights=stage.lights;api.startFresh=async()=>{await api.clearBench();build.go('song');};api.palette=setupPalette({api,extras,recorder,status});api.advise=setupAdvise({api,extras,recorder,status});addEventListener('phase-full',()=>extras.nudge('This phone has no room left for the app, so your latest changes can’t be kept.',[['🧹 Make room',()=>api.cleanOut()]],30000));api.goSong=()=>build.go('song');api.countOff=on=>extras.nudge('Count-in is off for this song.',[['Turn it on',on]],9000);}
@@ -685,10 +687,10 @@ $('#song-signature').onchange=e=>{try{recorder.setSignature(e.target.value);}cat
 const countChoice=$('#count-choice'),modeChoice=$('#record-mode'),modeReadout=$('#transport-mode-readout');
 $('#transport-settings').onclick=()=>{reflectSetup();$('#transport-setup-dialog').showModal();};
 countChoice.onchange=()=>recorder.setCountMode(countChoice.value);
-const earlyChoice=$('#early-choice'),overlapChoice=$('#overlap-choice'),afterChoice=$('#after-choice'),nextChoice=$('#next-choice'),countSound=$('#count-sound'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
+const earlyChoice=$('#early-choice'),overlapChoice=$('#overlap-choice'),afterChoice=$('#after-choice'),nextChoice=$('#next-choice'),countSound=$('#count-sound'),oldTakes=$('#old-takes'),rollChoice=$('#roll-choice'),repeatChoice=$('#repeat-count');
 function reflectSetup(){
   const t=recorder.trackInfo();
-  practiceChoice.value=String(t.practiceSpeed);afterChoice.value=t.after;nextChoice.value=t.next;earlyChoice.value=t.early;overlapChoice.value=t.overlap;countSound.value=t.countSound;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
+  practiceChoice.value=String(t.practiceSpeed);afterChoice.value=t.after;nextChoice.value=t.next;earlyChoice.value=t.early;overlapChoice.value=t.overlap;countSound.value=t.countSound;oldTakes.value=t.oldTakes;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
   for(const el of document.querySelectorAll('#transport-setup-dialog [data-for]'))el.hidden=el.dataset.for!==t.recordMode;
   $('#recording-note').textContent=t.recordMode==='cycle'?'Red: you are recording. Green: that take plays back with the song. '+(t.after==='go'?'It keeps cycling until you tap Accept or stop it.':'Then tap Retake or Accept.')
     :t.recordMode==='through'?'Records from B until you tap Stop or the song ends. With no song of yours loaded, it records whatever you play, for up to ten minutes.':t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
@@ -700,7 +702,7 @@ $('#hear-all').onclick=async()=>{try{await recorder.hearAll();}catch(err){status
 $('#open-replay').onclick=()=>{$('#review-dialog').close();try{recorder.openReplay();}catch(err){status(err.message);}};
 $('#skip-ahead').onclick=()=>recorder.skipAhead().catch(err=>status(err.message));
 const practiceChoice=$('#practice-speed');setupChange(practiceChoice,v=>recorder.setPractice(+v));
-setupChange(nextChoice,v=>recorder.setNext(v));setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));
+setupChange(nextChoice,v=>recorder.setNext(v));setupChange(afterChoice,v=>recorder.setAfter(v));setupChange(countSound,v=>recorder.setCountSound(v));setupChange(oldTakes,v=>recorder.setOldTakes(v));
 setupChange(rollChoice,v=>recorder.setRollFrom(v));setupChange(repeatChoice,v=>recorder.setRepeatCount(v));
 modeChoice.addEventListener('phase-mode',reflectSetup);
 // Song volume, beside the live slider.

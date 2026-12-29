@@ -95,5 +95,5 @@ export function setupLibrary({ api, extras, status }) {
   function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
   // A whole setup, put on without touching the saved list. Songs use it to bring their own sounds back.
   function wear(e) { api.setPatch({ ...clone(e.patch), bpm: api.songTempo?.() || e.patch.bpm }); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
-  return { swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
+  return { bring, lists: () => Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])), swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }
