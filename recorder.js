@@ -129,7 +129,7 @@ export function setupRecorder(root,api){
   const takeById=new Map();
   const getTake=id=>takeById.get(id)||(id&&decision?.take?.id===id?decision.take:undefined);
   // Recording choices that belong to the player rather than one song: remembered on this device.
-  const flowKey='phase:record-flow',modes=['through','loop','cycle','review'];
+  const flowKey='phase:record-flow',modes=['through','free','loop','cycle','review'];
   let flow={mode:'loop',after:'wait',count:'silent',next:'ask',early:'1',overlap:'blend'};
   try{const saved=JSON.parse(localStorage.getItem(flowKey)||'{}');if(saved&&typeof saved==='object')flow={...flow,...saved};}catch{}
   // The count-in used to be silent unless you asked for clicks. Now it clicks unless you ask for silence.
@@ -835,6 +835,8 @@ export function setupRecorder(root,api){
     if(free){await freeStop();return;}
     const now=performance.now();if(starting&&now-starting<4000)return;
     if(session?.record&&now-startedAt<900)return;
+    // Free play records what you play and nothing else, whatever song is open.
+    if(recordMode()==='free'&&!session?.record&&!decision&&!punch){cycle=null;starting=now;decisionChanged();try{await justPlay();}finally{starting=0;decisionChanged();}return;}
     if(recordMode()==='through'&&!session?.record&&!decision&&!cycle&&!punch){
       // No song of your own loaded: just record what you play.
       if(song.sourceKey==='demo'||keptRun()&&flow.old!=='play'){starting=now;decisionChanged();try{await justPlay();}finally{starting=0;decisionChanged();}return;}
@@ -881,7 +883,7 @@ export function setupRecorder(root,api){
       if(here&&held0.lapsed&&(redo||api.keepsOnRec?.()!==false))api.holdAgain?.(held0.h);
       held0={src:song.sourceKey,a:song.a,b:song.b,h:api.holding?.(),lapsed:false};
     }else if(!base&&!punch&&!resuming&&!(cycle?.run>0))letGoToPlay();
-    const fresh=record&&!base&&!punch,cycling=fresh&&recordMode()==='cycle',fixing=punch?.fix?punch:null,through=fresh&&recordMode()==='through',onePass=cycling||!!fixing||through||fresh&&recordMode()==='review';
+    const fresh=record&&!base&&!punch,cycling=fresh&&recordMode()==='cycle',fixing=punch?.fix?punch:null,through=fresh&&['through','free'].includes(recordMode()),onePass=cycling||!!fixing||through||fresh&&recordMode()==='review';
     const gap=song.breather&&!onePass?60/song.bpm*song.meter:0;
     // Lead-up: play the song from an earlier point, with the takes already chosen there, and arrive at A.
     const run=fresh?runOnce:null;runOnce=null;

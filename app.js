@@ -693,7 +693,7 @@ function reflectSetup(){
   practiceChoice.value=String(t.practiceSpeed);afterChoice.value=t.after;nextChoice.value=t.next;earlyChoice.value=t.early;overlapChoice.value=t.overlap;countSound.value=t.countSound;oldTakes.value=t.oldTakes;rollChoice.value=t.rollMode;repeatChoice.value=t.repeatCount;
   for(const el of document.querySelectorAll('#transport-setup-dialog [data-for]'))el.hidden=el.dataset.for!==t.recordMode;
   $('#recording-note').textContent=t.recordMode==='cycle'?'Red: you are recording. Green: that take plays back with the song. '+(t.after==='go'?'It keeps cycling until you tap Accept or stop it.':'Then tap Retake or Accept.')
-    :t.recordMode==='through'?'Records from B until you tap Stop or the song ends. With no song of yours loaded, it records whatever you play, for up to ten minutes.':t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
+    :t.recordMode==='free'?'● Rec records whatever you play, for up to ten minutes. No song and no old takes play, whatever is open.':t.recordMode==='through'?'Records from B until you tap Stop or the song ends. With no song of yours loaded, it records whatever you play, for up to ten minutes.':t.recordMode==='review'?'Records B to C once, plays it back, then asks Keep or Retake.':'Records B to C again and again. Each trip is a take.';
 }
 const setupChange=(select,change)=>select.onchange=()=>{try{change(select.value);}catch(err){status(err.message);}reflectSetup();};
 setupChange(earlyChoice,v=>recorder.setEarly(v));setupChange(overlapChoice,v=>recorder.setOverlap(v));$('#rate-hot').onclick=()=>recorder.rateTake(1);$('#rate-not').onclick=()=>recorder.rateTake(-1);
@@ -755,7 +755,7 @@ const lastView=read('phase:view','play').replace?.(/^lab$/,'song')||'play';show(
 function transportDisplay(){
   const t=recorder?.trackInfo?.();if(currentView!=='play'||!t)return;
   takePlayback.refresh();
-  const modeLabel=t.recordMode==='through'?'Non-stop ▾':t.recordMode==='cycle'?'Cycle ▾':t.recordMode==='review'?'One take ▾':'Loop ▾';
+  const modeLabel=t.recordMode==='free'?'Free play ▾':t.recordMode==='through'?'Non-stop ▾':t.recordMode==='cycle'?'Cycle ▾':t.recordMode==='review'?'One take ▾':'Loop ▾';
   if(modeReadout.textContent!==modeLabel)modeReadout.textContent=modeLabel;
   const trackLabel=$('#track-name'),name=t.free?'New song':(t.name||'Practice loop').replace(/\.(wav|mp3|m4a|aac|flac|ogg|aiff?)$/i,'');
   if(trackLabel.textContent!==name)trackLabel.textContent=name;
@@ -782,7 +782,7 @@ function transportDisplay(){
   if(scope.dataset.tone!==t.tone)scope.dataset.tone=t.tone;
   const banner=t.tone==='rec'?'● REC':t.tone==='play'?'▶ PLAYBACK':t.tone==='ready'?'GET READY':t.cycle==='wait'?'Your call ›':'Edit loop ›';
   if(action.textContent!==banner)action.textContent=banner;
-  const again=!t.free&&t.cycle==='wait'||t.cycle==='play',recText=t.free||t.recording&&t.recordMode==='through'?'Stop':t.starting?'Starting':again?'Retake':'Rec';
+  const again=!t.free&&t.cycle==='wait'||t.cycle==='play',recText=t.free||t.recording&&['through','free'].includes(t.recordMode)?'Stop':t.starting?'Starting':again?'Retake':'Rec';
   if($('#rec-label').textContent!==recText)$('#rec-label').textContent=recText;
   const okText=t.recordMode==='cycle'?'Accept':'Approve';
   if($('#approve-label').textContent!==okText){$('#approve-label').textContent=okText;$('#approve-short').textContent=okText==='Accept'?'Accept':'OK';$('#approve').setAttribute('aria-label',okText+' take');}
@@ -791,7 +791,7 @@ function transportDisplay(){
   if(playButton.textContent!==glyph)playButton.textContent=glyph;
   playLoop.drawOverview(t);
   if(countChoice.value!==t.countMode)countChoice.value=t.countMode;
-  const loopLength=$('#scope-time'),lengthLabel=t.recording&&t.recordMode==='through'&&!t.free?(s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'))((t.progress||0)*(t.b-t.a)):t.recording&&t.passNumber&&!t.free?((t.keeping?'★ ':'')+Math.round((t.progress||0)*100)+'%'):t.free?t.signature:t.b?('B–C  '+(t.b-t.a).toFixed(1)+' s'):'B–C';
+  const loopLength=$('#scope-time'),lengthLabel=t.recording&&['through','free'].includes(t.recordMode)&&!t.free?(s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0'))((t.progress||0)*(t.b-t.a)):t.recording&&t.passNumber&&!t.free?((t.keeping?'★ ':'')+Math.round((t.progress||0)*100)+'%'):t.free?t.signature:t.b?('B–C  '+(t.b-t.a).toFixed(1)+' s'):'B–C';
   if(loopLength.textContent!==lengthLabel)loopLength.textContent=lengthLabel;
 }
 transportDisplay();setInterval(transportDisplay,120);
