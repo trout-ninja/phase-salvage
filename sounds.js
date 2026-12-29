@@ -4,7 +4,8 @@ import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { picksOf, setPicks, refName } from './picks.js';
 import { stamp, whenText } from './dates.js';
 import { askSwitch } from './switch.js';
-import { byTime, safe, setLock, useOf, recents, dropRecents, sameSound } from './tidy.js';
+import { byTime, safe, setLock, useOf, recents, dropRecents, sameSound, remember, canGo } from './tidy.js';
+import { works } from './vault.js';
 import { searchBox, matches } from './find.js';
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
@@ -31,9 +32,9 @@ export function setupSounds({ api, extras }) {
   const at = () => playing.replace('…', '');
   function next(from = at()) { const list = order(), i = list.findIndex(x => x.ref === from), to = list[i + 1]; if (!to) { stop(); api.status('That’s all of them.'); draw(); return; } void play(to.ref); }
   function star(ref) { const list = picksOf(kind), on = list.includes(ref); setPicks(kind, on ? list.filter(r => r !== ref) : [...list, ref]); draw(); }
-  function toss(ref) {
-    const name = refName(ref), list = mine[kind].get(), item = list.find(v => v.name === name); if (!item) return; const after = order(), i = after.findIndex(x => x.ref === ref), to = after[i + 1], was = picksOf(kind), trash = read(TRASH, []);
-    if (!write(TRASH, [{ kind, item, when: Date.now() }, ...trash].slice(0, KEEP))) { api.status('This phone has no room for the trash, so nothing was tossed.'); return; } mine[kind].put(list.filter(v => v !== item)); setPicks(kind, was.filter(r => r !== ref));
+  async function toss(ref) {
+    const name = refName(ref), list = mine[kind].get(), item = list.find(v => v.name === name); if (!item) return; if (works()) await remember(kind, item, true); const after = order(), i = after.findIndex(x => x.ref === ref), to = after[i + 1], was = picksOf(kind), trash = read(TRASH, []);
+    if (!write(TRASH, [{ kind, item, when: Date.now() }, ...trash].slice(0, KEEP)) && !canGo([[kind, item]])) { api.status('This phone has no room for the trash, so nothing was tossed.'); return; } mine[kind].put(list.filter(v => v !== item)); setPicks(kind, was.filter(r => r !== ref));
     undo = { text: 'Tossed “' + name + '”.', back() { mine[kind].put(list); setPicks(kind, was); write(TRASH, trash); } }; changed(); if (at() === ref) { stop(); if (to) { void play(to.ref); return; } } draw();
   }
   function restore(i) { const trash = read(TRASH, []), t = trash[i]; if (!t) return; const list = mine[t.kind].get(), name = copyName(t.item.name, list.map(v => v.name)); if (mine[t.kind].put([{ ...t.item, name }, ...list]) === false) { api.status('This phone has no room to bring it back.'); return; } write(TRASH, trash.filter((_, j) => j !== i)); changed(); draw(); api.status('“' + name + '” is back.'); }
