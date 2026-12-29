@@ -1,3 +1,4 @@
+import { SCALES, fillScales } from './scales.js';
 import './work.js';
 import './find.js';
 import { VERSION } from './version.js';
@@ -65,10 +66,7 @@ function store(id, value) {
   catch { status('Storage is full. Export your project before closing.'); return false; }
 }
 const names = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
-const scales = {
-  minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11], dorian:[0,2,3,5,7,9,10],
-  mixolydian:[0,2,4,5,7,9,10], 'minor pentatonic':[0,3,5,7,10], blues:[0,3,5,6,7,10], chromatic:names.map((_,i)=>i)
-};
+const scales = SCALES;
 const noteName = n => names[((n%12)+12)%12] + (Math.floor(n/12)-1);
 let songTuning=clamp(Number(read('phase:tuning',0))||0,-100,100);
 let selection = read('phase:key',{root:4,scale:'minor'});
@@ -125,14 +123,14 @@ function bassOut(){
   return bassBus;
 }
 // Drones, chords and the beat have their own level, live and in the finished mix.
-let droneBus=null,droneLevel=Math.max(0,Math.min(1.5,Number(read('phase:drone-volume',1))));
+let droneBus=null,droneLevel=Math.max(0,Math.min(2,Number(read('phase:drone-volume',1))));
 if(!Number.isFinite(droneLevel))droneLevel=1;
 function droneOut(){
   if(!droneBus){droneBus=ctx.createGain();droneBus.gain.value=droneLevel;droneBus.connect(lowStage());}
   return droneBus;
 }
 function setDroneVolume(value){
-  droneLevel=Math.max(0,Math.min(1.5,value));extras?.setLevel?.(droneLevel);
+  droneLevel=Math.max(0,Math.min(2,value));extras?.setLevel?.(droneLevel);
   if(droneBus)droneBus.gain.setTargetAtTime(droneLevel,ctx.currentTime,.007);
   store('phase:drone-volume',droneLevel);
   window.dispatchEvent(new CustomEvent('phase-drone-volume',{detail:droneLevel}));
@@ -560,7 +558,7 @@ setupSynthScreen($('#synth-content'),api);
 for(const [btn,method] of [['#rec','quickRecord'],['#back-play','quickPlay'],['#keep','quickKeep'],['#approve','approve']])
   $(btn).onclick=async()=>{try{await recorder[method]();}catch(err){status(err.message)}};
 for(const [i,n] of names.entries())$('#key-root').add(new Option(n,i));
-for(const s of Object.keys(scales))$('#key-scale').add(new Option(s,s));
+fillScales($('#key-scale'));
 $('#key-root').onchange=$('#key-scale').onchange=()=>setKey({root:$('#key-root').value,scale:$('#key-scale').value});
 $('#transpose').onchange=e=>{transpose=e.target.checked;transposeOrigin=selection.root;shift=0;setKey(selection)};
 const savedKeys=setupSavedKeys({names,scales,keyLabel,selected:()=>selection,switchKey:setKey});
@@ -719,7 +717,7 @@ outBtn.onclick=()=>{setSpeaker(!onSpeaker);reflectOut();status(onSpeaker?'📱 P
 // Asked once: what you listen on decides how much bass comes out.
 if(read('phase:asked-ears',false)!==true)setTimeout(function ask(){if(document.querySelector('dialog[open],.px-nudge,.song-busy')||recorder?.trackInfo().recording){setTimeout(ask,4000);return;}store('phase:asked-ears',true);extras?.nudge?.('How do you listen? The phone speaker setting moves very low notes up.',[['🎧 Headphones',()=>{api.setSpeaker(false);status('🎧 Full bass is on.');}],['📱 Speaker',()=>api.setSpeaker(true)]],60000);},5000);
 const droneRail=document.createElement('label');droneRail.className='song-rail drone-rail';
-droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="150" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
+droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min="0" max="200" step="1" aria-label="Drone volume"><output></output>';levels.append(droneRail);
 const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
 droneRail.querySelector('input').oninput=e=>setDroneVolume(+e.target.value/100);window.addEventListener('phase-drone-volume',reflectDroneVolume);reflectDroneVolume();
 const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);const mix=setupMix({api,extras,recorder,range:padRange.oct});levels.prepend(mix.button);{const b=document.createElement('button');b.type='button';b.id='pal-btn';b.textContent='🎨';b.setAttribute('aria-label','Open the palette');b.onclick=()=>api.palette.toggle();mix.button.after(b);const w=document.createElement('button');w.type='button';w.id='ideas-btn';w.textContent='✨';w.setAttribute('aria-label','Ideas for whatever you are building');w.onclick=()=>api.advise.toggle();b.after(w);}{const go=document.createElement('button');go.type='button';go.id='to-build';go.textContent='🎛 Build ›';go.onclick=()=>api.openBuild();levels.append(go);}api.drawMix=mix.draw;api.mixOpen=()=>mix.toggle();api.patchOf=ref=>extras.patchOf(ref);api.padOct=padRange.oct;

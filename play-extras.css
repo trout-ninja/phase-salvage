@@ -758,3 +758,7 @@ body.salvage-on .px-nudge.whole{height:auto}body.salvage-on .px-nudge.whole span
 .pm-tools{display:grid;gap:6px}.pm-group>span{flex:0 0 auto;font:600 12px system-ui,sans-serif;color:#a9c4ba}.pm-group>span:empty{display:none}
 .pm-feel{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 14px}.pm-feel[hidden]{display:none}.pm-feel label{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 6px;font:600 13px system-ui,sans-serif;color:#a9c4ba}.pm-feel input{grid-column:1/-1;grid-row:2;width:100%;min-height:34px;margin:0;accent-color:#ffb14a;touch-action:pan-y}.pm-feel b{color:#ffbf66}
 @media (max-height:480px){.pm .pm-c{min-height:22px}.pm .pm-c.small{min-height:22px}.pm-tools{grid-template-columns:1fr 1fr}.pm-pads button{min-height:34px}.pm-ways>button,.pm-ways>select{flex:1 1 0}.pm.beat .pm-c{min-height:44px}}.pm.beat .pm-c{min-height:60px}
+
+/* A key with a longer scale name: note on top, scale under it. */
+.key-row .kr-key.two { display:flex; flex-direction:column; align-items:center; justify-content:center; line-height:1; padding-inline:0; }
+.key-row .kr-key.two small { display:block; font-size:10px; letter-spacing:-.2px; line-height:1.15; margin-top:2px; white-space:nowrap; }

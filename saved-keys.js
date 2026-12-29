@@ -1,7 +1,7 @@
+import { SHORT, fillScales } from './scales.js';
 // Continue using the original favorites bank so existing shortcuts keep their positions.
 const storageKey = 'phase:favorites';
 const starters = [{root:4, scale:'minor'}, {root:9, scale:'minor'}];
-const suffix = {minor:'m', major:'', dorian:' Dor', mixolydian:' Mix', 'minor pentatonic':' mPent', blues:' Bl', chromatic:' Chr'};
 const sameKey = (a, b) => a.root === b.root && a.scale === b.scale;
 
 export function setupSavedKeys({names, scales, keyLabel, selected, switchKey}) {
@@ -11,7 +11,7 @@ export function setupSavedKeys({names, scales, keyLabel, selected, switchKey}) {
   const editRoot = byId('edit-key-root'), editScale = byId('edit-key-scale');
   const editNotice = byId('edit-key-feedback'), apply = byId('edit-key-apply');
   for (const [root, name] of names.entries()) editRoot.add(new Option(name, root));
-  for (const scale of Object.keys(scales)) editScale.add(new Option(scale, scale));
+  fillScales(editScale);
 
   function load() {
     const raw = localStorage.getItem(storageKey);
@@ -63,7 +63,7 @@ export function setupSavedKeys({names, scales, keyLabel, selected, switchKey}) {
     page = Math.min(page, pages - 1);
     bar.replaceChildren();
     for (const key of keys.slice(page * size, (page + 1) * size)) {
-      const label = keyLabel(key), el = button(names[key.root] + suffix[key.scale]);
+      const label = keyLabel(key), el = button(names[key.root] + SHORT[key.scale]);
       el.dataset.key = label; el.title = label + ' · tap to switch, hold for a phrase';
       el.setAttribute('aria-label', el.title);
       el.onpointerdown = e => {
