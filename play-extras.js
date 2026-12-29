@@ -1,6 +1,7 @@
 // Play-screen extras: up to 4 drone buttons, up to 4 chord presets, pedal preset slots,
 // a metronome and a small kick/snare/hat beat machine. Sounds come from the Academy engine
 // (academy-engine.js, academy-pedals.js), attached to the instrument's own AudioContext.
+import { harmonyOf, homeThird, toneUp } from './scales.js';
 import { isString } from './textures.js';
 import { used, remember } from './tidy.js';
 import { lost } from './vault.js';
@@ -38,9 +39,6 @@ const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); retu
 const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const mtof = m => 440 * 2 ** ((m - 69) / 12);
 const noteName = m => NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
-// Harmony comes from a seven-note scale; pentatonic, blues and chromatic keys borrow the nearest one.
-const HARMONY = { minor: [0, 2, 3, 5, 7, 8, 10], major: [0, 2, 4, 5, 7, 9, 11], dorian: [0, 2, 3, 5, 7, 9, 10], mixolydian: [0, 2, 4, 5, 7, 9, 10] };
-const harmonyOf = scale => HARMONY[scale] || (/minor|blues/.test(scale) ? HARMONY.minor : HARMONY.major);
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 // One list of speeds for everything that keeps time: pulses, arps, chords and echoes.
 const DIVS = [['½ note', 2], ['¼ note', 1], ['dotted ⅛', .75], ['⅛', .5], ['⅛ triplet', 1 / 3], ['1/16', .25], ['1/16 triplet', 1 / 6], ['1/32', .125]];
@@ -550,7 +548,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     if (heldOnes.size > 40) heldOnes.clear(); heldOnes.set(id, out); return out;
   }
   // The third is the one that fits your key.
-  const upOf = (l, root) => l.up === 'third' ? (() => { const k = keyAt(root), sc = harmonyOf(k.scale), at = sc.indexOf(((root - k.root) % 12 + 12) % 12); return at < 0 || sc.length < 7 ? 3 : ((sc[(at + 2) % sc.length] - sc[at]) % 12 + 12) % 12; })() : +l.up || 0;
+  const upOf = (l, root) => l.up === 'third' ? (() => { const k = keyAt(root); return toneUp(k.scale, ((root - k.root) % 12 + 12) % 12, 2) ?? 3; })() : +l.up || 0;
   function strike(x, t) { if (x.id) x.synth.off(x.id, t, x.every ? .5 : Math.max(.25, blend)); x.id = 'ly' + (x.n = (x.n || 0) + 1); x.synth.on(x.id, x.note, {}, t); }
   function dropLayers(run) { for (const x of run.layers || []) if (x) { x.synth.dispose(); x.g.disconnect(); x.pan.disconnect(); } run.layers = []; }
   function setLayers(run, d, root, c = core.ctx, t = c.currentTime + .012) {
@@ -574,25 +572,25 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   let qual = ['min', 'maj'].includes(read('phase:quality', 'key')) ? read('phase:quality', 'key') : 'key';
   const keyAt = root => qual === 'key' ? key() : { root: ((root % 12) + 12) % 12, scale: qual === 'min' ? 'minor' : 'major' };
   const live = SEATS.map(() => null);   // running drones: {eng, notes, root}
-  const shiftOf = d => d.shift === 'third' ? qual === 'min' ? 3 : qual === 'maj' ? 4 : harmonyOf(key().scale)[2] : +d.shift || 0;
+  const shiftOf = d => d.shift === 'third' ? qual === 'min' ? 3 : qual === 'maj' ? 4 : homeThird(key().scale) : +d.shift || 0;
   const homeRoot = d => d.follow ? 12 * (d.octave + 1) + key().root + shiftOf(d) : d.note;
   // In a chord each drone sings one note of it. Its own fifths and thirds would blur the chord, so only its octaves stay.
   const inChord = i => i >= 0 && !!split.sung[i];
   function droneNotes(d, root, minor = null, seatNo = drones.indexOf(d)) {
     let v = DRONE_VOICINGS[d.voicing]?.[1]; if (inChord(seatNo)) return [...new Set([0, ...(Array.isArray(v) ? v : typeof v === 'string' ? [] : d.voices).filter(st => st % 12 === 0)])].sort((a, b) => a - b).map(st => root + st);
     if (typeof v === 'string') return chordIntervals(root, { type: v }).map((x, i) => root + (i && x < 5 && root < 45 ? x + 12 : x)).sort((a, b) => a - b);
-    const sc = harmonyOf(key().scale), minorKey = minor ?? (qual === 'key' ? sc[2] === 3 : qual === 'min');
+    const minorKey = minor ?? (qual === 'key' ? homeThird(key().scale) === 3 : qual === 'min');
     return (v || d.voices).map(st => root + (!v && d.third && (st === 3 || st === 4) ? (minorKey ? 3 : 4) : st));
   }
   // Root first: it carries the sub and the beating is measured from it.
   const ordered = (notes, root) => [root, ...notes.filter((n, i) => n !== root || notes.indexOf(n) !== i)].slice(0, notes.includes(root) ? 5 : 1).concat(notes.includes(root) ? [] : notes).slice(0, 5);
   let hush = false, droneTouch = -1; const asked = [];
   // Several drones together get turned down a little, so they stay clear instead of piling up.
-  function balance() { const n = live.filter(Boolean).length; core?.droneOut.gain.setTargetAtTime(!tame ? .82 : n > 3 ? .58 : n > 2 ? .68 : n > 1 ? .82 : 1, now(), .12); }
+  function balance() { const n = live.filter(Boolean).length; core?.droneOut.gain.setTargetAtTime(!tame ? 1.3 : n > 3 ? .58 : n > 2 ? .68 : n > 1 ? .82 : 1, now(), .12); }
   // Drones that follow your chords move to each chord's root, in their own octave, on the moment it changes.
   let rideNow = null;
   const thirdOf = v => v.iv.find(x => x === 3 || x === 4) ?? null;
-  const rideRoot = (d, v = rideNow) => 12 * (d.octave + 1) + ((v.root % 12) + 12) % 12 + (d.shift === 'third' ? thirdOf(v) ?? harmonyOf(key().scale)[2] : +d.shift || 0);
+  const rideRoot = (d, v = rideNow) => 12 * (d.octave + 1) + ((v.root % 12) + 12) % 12 + (d.shift === 'third' ? thirdOf(v) ?? homeThird(key().scale) : +d.shift || 0);
   // The one rule for where a drone goes: the note you gave it, or else the note its settings say. Every button that starts one asks here.
   const placedOn = i => { const d = drones[i], m = split.roots[i]; if (!d || m == null) return null; let r = m + (d.follow && Number.isInteger(split.octs[i]) ? 12 * (d.octave - split.octs[i]) : 0); while (r > 88) r -= 12; while (r < 24) r += 12; return r; };
   const noteFor = i => drones[i].ride && rideNow ? rideRoot(drones[i]) : placedOn(i) ?? homeRoot(drones[i]);
@@ -815,20 +813,20 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   let activeChord = -1, chordSyn = null, chordGate = null, lastVoicing = null;
   const chordHeld = new Map();   // pad id → {ids, notes}
   function chordIntervals(rootMidi, d, k = keyAt(rootMidi)) {
-    const sc = harmonyOf(k.scale), pc = ((rootMidi - k.root) % 12 + 12) % 12, deg = sc.indexOf(pc);
+    const pc = ((rootMidi - k.root) % 12 + 12) % 12;
     if (d.type === 'power') return [0, 7, 12];
     if (d.type === 'sus4') return [0, 5, 7];
     if (d.type === 'sus2') return [0, 2, 7];
-    if (deg < 0) return d.type === 'seventh' || d.type === 'ninth' ? [0, 4, 7, 10] : [0, 4, 7];
-    const at = i => sc[(deg + i) % 7] + 12 * Math.floor((deg + i) / 7), r = at(0);
+    if (toneUp(k.scale, pc, 0) == null) return d.type === 'seventh' || d.type === 'ninth' ? [0, 4, 7, 10] : [0, 4, 7];
     const take = d.type === 'seventh' ? [0, 2, 4, 6] : d.type === 'ninth' ? [0, 2, 4, 6, 8] : d.type === 'add9' ? [0, 2, 4, 8] : [0, 2, 4];
-    return take.map(i => at(i) - r);
+    return take.map(i => toneUp(k.scale, pc, i));
   }
   function chordName(rootMidi, iv) {
     const has = x => iv.includes(x), pc = ((rootMidi % 12) + 12) % 12;
     let s = has(3) && !has(4) ? 'm' : '';
     if (has(6) && !has(7) && has(3)) s = has(10) ? 'm7♭5' : has(9) ? '°7' : '°';
     else if (has(11)) s += 'maj7'; else if (has(10)) s += '7';
+    if (has(6) && !has(7) && has(4)) s += '♭5';
     if (has(14)) s = s.includes('7') ? s.replace('7', '9') : s + 'add9';
     if (iv.join() === '0,7,12') s = '5'; if (iv.join() === '0,5,7') s = 'sus4'; if (iv.join() === '0,2,7') s = 'sus2';
     return NAMES[pc] + s;
@@ -1208,7 +1206,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   const made = () => SEATS.filter(i => drones[i]);
   // The notes above the root, most telling first, so two drones still say which chord it is.
   function chordAbove(k, root) {
-    if (CHORDY[k]) return CHORDY[k]; const kk = keyAt(root), sc = harmonyOf(kk.scale), at = sc.indexOf((((root - kk.root) % 12) + 12) % 12), up = n => ((sc[(at + n) % sc.length] - sc[at]) % 12 + 12) % 12;
+    if (CHORDY[k]) return CHORDY[k]; const kk = keyAt(root), sc = harmonyOf(kk.scale), at = sc.indexOf((((root - kk.root) % 12) + 12) % 12), up = n => toneUp(kk.scale, sc[at], n);
     if (at < 0 || sc.length < 7) { const third = sc.includes((((root + 3 - kk.root) % 12) + 12) % 12) && !sc.includes((((root + 4 - kk.root) % 12) + 12) % 12) ? 3 : 4; return k === 'seventh' ? [third, 10] : [third, 7]; } return k === 'seventh' ? [up(2), up(6)] : [up(2), up(4)];
   }
   // Fit together. How far apart they stand is noted once, so the notes never wander while you play.
@@ -1242,7 +1240,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
   }
   let momentary = false; const qBtn = button('', null, 'q-switch'); qBtn.id = 'quality';
   // What a tap brings: first the opposite of what the song's key has, then the other, then back to the key.
-  const songMinor = () => harmonyOf(key().scale)[2] === 3, nextQual = () => { const flip = songMinor() ? 'maj' : 'min'; return qual === 'key' ? flip : qual === flip ? songMinor() ? 'min' : 'maj' : 'key'; }, opposite = () => qual === 'maj' || qual === 'key' && !songMinor() ? 'min' : 'maj';
+  const songMinor = () => homeThird(key().scale) === 3, nextQual = () => { const flip = songMinor() ? 'maj' : 'min'; return qual === 'key' ? flip : qual === flip ? songMinor() ? 'min' : 'maj' : 'key'; }, opposite = () => qual === 'maj' || qual === 'key' && !songMinor() ? 'min' : 'maj';
   function showQuality() { if (!qBtn.childElementCount) for (const [k, t] of [['min', 'MIN'], ['maj', 'MAJ']]) { const s = el('span', '', t); s.dataset.q = k; qBtn.append(s); } for (const s of qBtn.children) s.classList.toggle('on', s.dataset.q === qual); qBtn.classList.toggle('forced', qual !== 'key'); qBtn.setAttribute('aria-label', { key: 'Chords fit the key', min: 'Every chord is minor', maj: 'Every chord is major' }[qual] + '. Tap MIN or MAJ, tap again for the key, hold for a moment'); }
   { let from = null, was = 'key', at = 0; const up = e => { if (from !== e.pointerId) return; from = null; qBtn.classList.remove('down'); if (performance.now() - at > 260) { setQuality(was); momentary = false; return; } momentary = false; write('phase:quality', qual); api.status?.({ key: 'Chords fit your key again.', min: 'Every chord is minor now.', maj: 'Every chord is major now.' }[qual]); };
     qBtn.onpointerdown = e => { if (from != null || e.pointerType === 'mouse' && e.button) return; e.preventDefault(); try { qBtn.setPointerCapture(e.pointerId); } catch { /* already up */ } from = e.pointerId; at = performance.now(); was = qual; momentary = true; qBtn.classList.add('down'); const to = e.target.closest?.('[data-q]')?.dataset.q || opposite(); setQuality(to === qual ? 'key' : to); }; qBtn.onpointerup = qBtn.onpointercancel = up; qBtn.onclick = e => { if (e.detail === 0 && !e.pointerType) setQuality(nextQual()); };
@@ -1759,7 +1757,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     if (secondOn()) out.push({ name: 'Both arps', get: bothLevel, set: v => { setBoth(v); addEventListener('pointerup', mixAgain, { once: true }); } });
     if (secondOn()) out.push({ name: '2nd arp', get: () => keyArp.second.level ?? 1, set: v => arpSet(2, 'level', v), oct: arpsOct(() => keyArp.second.octave || 0, v => { keyArp.second.octave = v; }) });
     const many = made().length; for (const i of made()) { const c = QUICK.level[1], top = c.hi, shown = v => v; const d = drones[i], one = (n, f) => { const was = split.act; split.act = SEATS.map(j => j === i); const r = f(n); split.act = was; return r; }; ui.home ||= {}; const base = ui.home[i + d.name] ??= d.octave; out.push({ name: (i + 1) + ' ' + d.name, top, flat: .4, get: () => shown(+c.get(d)), set: v => { c.set(d, Math.min(top, v)); droneRefresh(i); ui.touched.add(i); clearTimeout(mixLater); mixLater = setTimeout(() => { save(); renderRow(); renderLab(); }, 250); }, oct: { at: () => d.octave - base, can: n => d.octave + n >= 1 && d.octave + n <= 4, move: n => { one(n, octaves); save(); renderRow(); renderLab(); } } }); }
-    if (many > 1) out.push({ name: 'All drones', get: () => api.droneVolume(), set: v => api.setDroneVolume(v) }); return out;
+    if (many > 1) out.push({ name: 'All drones', top: 2, get: () => api.droneVolume(), set: v => api.setDroneVolume(v) }); return out;
   }
   let mixLater = 0;
   function strip3(i) {
@@ -2025,7 +2023,7 @@ export function setupPlayExtras({ api, playArp, rowHost, labHost, slotsHost, tak
     draw(r) { const p = newPattern('Rolled ' + (1 + Math.floor(r() * 99))), at = () => Math.floor(r() * 5); p.n = r() < .5 ? 8 : 16; let last = 0; p.s.forEach((s, i) => { s.r = []; s.a = s.t = s.o = 0; if (i % 4 && r() < .3) return; last = clamp(last + at() - 2, 0, 4); s.r = [last]; s.a = +(i % 4 === 0); if (r() < .1) s.o = 1; }); if (p.n === 8) p.s.slice(8).forEach(s => { s.r = []; }); return p; },
     presets: kind => kind === 'drone' ? Object.keys(DRONE_PRESETS).filter(n => n !== 'Synth shadow' && !DRONE_PRESETS[n].layers).map(madeFrom) : kind === 'synth' ? presets.filter(v => !isRetired(v.name) && voiceFamily(v.name) !== 'Drums & effects').map(v => makeFactoryPatch(v.name, bpm())) : Object.keys(ARP_THEMES).filter(n => n !== 'Your own synth').map(themeArp),
     // The ready-made sounds, each also tried on other notes of the key.
-    suggestions(kind) { if (kind !== 'drone') return this.presets(kind); const sc = harmonyOf(key().scale), names = ['root', '2nd', '3rd', '4th', '5th', '6th', '7th']; return this.presets('drone').flatMap(d => sc.map((st, j) => ({ ...clone(d), shift: st, voicing: st && ['tanpura', 'cloud', 'seventh', 'triad'].includes(d.voicing) ? 'root' : d.voicing, name: (d.name + (j ? ' ' + names[j] : '')).slice(0, 18) }))); },
+    suggestions(kind) { if (kind !== 'drone') return this.presets(kind); const sc = harmonyOf(key().scale), names = ['root', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']; return this.presets('drone').flatMap(d => sc.map((st, j) => ({ ...clone(d), shift: st, voicing: st && ['tanpura', 'cloud', 'seventh', 'triad'].includes(d.voicing) ? 'root' : d.voicing, name: (d.name + (j ? ' ' + names[j] : '')).slice(0, 18) }))); },
     level: levelled, taste: () => read('phase:taste', {}), learn(liked, passed) { const t = read('phase:taste', {}); for (const x of liked) t[x] = clamp((t[x] || 0) + .25, -1, 1); for (const x of passed) if (!liked.includes(x)) t[x] = clamp((t[x] || 0) - .06, -1, 1); write('phase:taste', t); },
     wear(who, x, back = false) {
       if (who === 'synth') { if (x) { api.setPatch({ ...(back ? x : api.withSecond?.(x) || x), bpm: bpm() }); if (back) api.hear?.hush(); else phrase(); } return; }

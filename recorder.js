@@ -1,3 +1,4 @@
+import { homeThird } from './scales.js';
 import { writeDown } from './work.js';
 let noted=false;addEventListener('phase-rec-end',()=>{noted=false;});
 import {numberField} from './adjustment.js';
@@ -2742,7 +2743,7 @@ export function setupRecorder(root,api){
   function currentDemoTake(){
     const d=song.b-song.a,unit=Math.min(60/song.bpm,d/4),events=[];
     const key=fit?.analysis.keys[0],root=key?36+key.root:40;
-    [0,.5,1,1.85,3].forEach((step,i)=>{const t=unit*step,m=root+[0,0,key?.scale==='major'?4:3,5,7][i];if(t<d){events.push({type:'on',id:'fit'+i,t,midi:m},{type:'off',id:'fit'+i,t:Math.min(d,t+unit*.38)});}});
+    [0,.5,1,1.85,3].forEach((step,i)=>{const t=unit*step,m=root+[0,0,homeThird(key?.scale||'minor'),5,7][i];if(t<d){events.push({type:'on',id:'fit'+i,t,midi:m},{type:'off',id:'fit'+i,t:Math.min(d,t+unit*.38)});}});
     return {id:['guide',song.sourceKey,song.a,song.b,root,unit,key?.scale].join('/'),patch:clone(api.getPatch()),name:'Guide phrase',duration:d,start:song.a,sourceKey:song.sourceKey,events:sorted(events)};
   }
   function applyFit(){
@@ -2938,7 +2939,7 @@ export function setupRecorder(root,api){
       '<p>The song, your bass and your drones are on separate tracks. These are the same levels as on Play. What you hear here is what gets saved.</p>',
       '<label class="mix-row"><span>Song</span><input type="range" min="0" max="100" step="1" data-mix="song" aria-label="Song level"><output></output></label>',
       '<label class="mix-row mix-bass"><span>Bass</span><input type="range" min="0" max="150" step="1" data-mix="bass" aria-label="Bass level"><output></output></label>',
-      '<label class="mix-row mix-drone"><span>Drones</span><input type="range" min="0" max="150" step="1" data-mix="drone" aria-label="Drone level"><output></output></label>',
+      '<label class="mix-row mix-drone"><span>Drones</span><input type="range" min="0" max="200" step="1" data-mix="drone" aria-label="Drone level"><output></output></label>',
       '<div class="mix-player">'+btn('mix-play','▶ Play the mix')+'<input type="range" min="0" max="1" step=".01" value="0" data-mix-seek aria-label="Position in the mix"><output></output></div>',
       '<div class="mix-meter" aria-hidden="true"><i data-mix-live></i></div>',
       '<div class="mix-safe"><output data-mix-peak>Checking the level…</output>'+btn('mix-safe','Make it safe','hidden')+'</div>',
