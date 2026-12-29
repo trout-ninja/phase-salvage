@@ -3,7 +3,7 @@
 // a pulse gate, an arpeggiator, ducking under the synth, and its own echo and reverb.
 import { makeSpace } from './space.js';
 import { WAVES } from './waves.js';
-import { audible } from './engine.js';
+import { audible, wetNow } from './engine.js';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mtof = m => 440 * 2 ** ((m - 69) / 12);
 // Pure ratios, counted from the drone's root. A piano is a little off every one of them, which makes slow beating.
@@ -116,7 +116,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
     const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);
     to(level.gain, d.level * d.level * 1.15 * (1 - .12 * x)); to(body.gain, d.arp?.on && d.arp.only ? 0 : 1, .08); to(plucks.gain, d.arp?.level ?? .6);
     const size = Math.round(d.size * 2) / 2; room0 = size; if (size !== fx.size) { fx.verb.set({ decay: size * 1.11, big: Math.min(1.4, .7 + size * .06) }, !fx.size); fx.size = size; }
-    const wetness = d.space * (1 + .3 * x) * .75; to(verbSend.gain, wetness); fx.to(fx.wet.gain, wetness); fx.verbOn(wetness > 0); fx.echoOn(d.echo > 0); to(echoSend.gain, d.echo * .8); fx.to(fx.echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
+    const wetness = d.space * (1 + .3 * x) * .75 * wetNow(); to(verbSend.gain, wetness); fx.to(fx.wet.gain, wetness); fx.verbOn(wetness > 0); fx.echoOn(d.echo > 0); to(echoSend.gain, d.echo * .8 * wetNow()); fx.to(fx.echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
   }
   const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };
   function on(swell = spec.swell) { const t = at(); hold(env.gain, t); env.gain.setTargetAtTime(1, t, Math.max(.003, swell / 3.2)); }

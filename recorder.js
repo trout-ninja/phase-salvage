@@ -2367,7 +2367,7 @@ export function setupRecorder(root,api){
   async function mixFile(kind){
     const len=inputBuffer.length,rate=inputBuffer.sampleRate,head=wav(ctx.createBuffer(2,1,rate),0,1),bytes=new ArrayBuffer(44+len*4),d=new DataView(bytes);
     new Uint8Array(bytes).set(new Uint8Array(await head.arrayBuffer()).subarray(0,44));d.setUint32(4,36+len*4,true);d.setUint32(40,len*4,true);
-    const out=new Int16Array(bytes,44),to16=v=>{const x=v<-1?-1:v>1?1:v;return Math.round(x*(x<0?32768:32767));};
+    const out=new Int16Array(bytes,44),to16=v=>{const a=Math.abs(v);if(kind==='mix'&&a>.9)v=Math.sign(v)*(.9+.095*Math.tanh((a-.9)/.095));const x=v<-1?-1:v>1?1:v;return Math.round(x*(x<0?32768:32767));};
     await walkMix(kind,(l,r,n,start)=>{for(let i=0;i<n;i++){out[(start+i)*2]=to16(l[i]);out[(start+i)*2+1]=to16(r[i]);}});
     return new Blob([bytes],{type:'audio/wav'});
   }

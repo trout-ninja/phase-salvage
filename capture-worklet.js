@@ -1,4 +1,6 @@
 // Clock every PCM chunk from the render thread, on the same sample timeline as note events.
+// Below .7 nothing changes. Above it the top rounds off, so a loud moment never gets chopped flat.
+const round = v => { const a = v < 0 ? -v : v; if (!(a > .7)) return v || 0; const y = .7 + .295 * Math.tanh((a - .7) / .295); return v < 0 ? -y : y; };
 class PhaseTakeCapture extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -55,8 +57,8 @@ class PhaseTakeCapture extends AudioWorkletProcessor {
         this.firstFrame = currentFrame + i;
       }
       const pos = 2 * this.frameCount;
-      const l = Math.max(-1, Math.min(1, left?.[i] || 0));
-      const r = Math.max(-1, Math.min(1, right?.[i] || 0));
+      const l = round(left?.[i]);
+      const r = round(right?.[i]);
       this.pcm[pos] = Math.round(l * (l < 0 ? 32768 : 32767));
       this.pcm[pos+1] = Math.round(r * (r < 0 ? 32768 : 32767));
       if (++this.frameCount === this.blockFrames) this.flushBlock();

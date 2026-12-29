@@ -303,6 +303,10 @@ const freq=midi=>440*Math.pow(2,(midi-69)/12);
 // Below about 27 vibrations a second you don't hear a note, only separate thumps. Anything that low goes up by whole octaves.
 export const LOWEST_HZ=27.4;
 export const audible=hz=>{if(hz>0)while(hz<LOWEST_HZ)hz*=2;return hz;};
+// Two things that hold for every synth in the app. tamed: a limiter pulls the volume down when it gets loud. wet: how much of every reverb and echo you hear, 1 is as set.
+let tamed=false,wet=1;const rigs=new Set();
+export const setTame=v=>{tamed=!!v;rigs.forEach(r=>r.path());},setWet=v=>{wet=Math.min(4,Math.max(0,v));rigs.forEach(r=>r.wet());},wetNow=()=>wet;
+const soaked=l=>wet===1?l:l.map(x=>x.type==='reverb'?{...x,mix:Math.min(1,x.mix*wet)}:x.type==='delay'?{...x,mix:Math.min(1.5,x.mix*wet)}:x);
 const gainAt=(db)=>Math.pow(10,db/20);
 const shape=(v,fb='sine')=>Object.hasOwn(WAVES,v)&&!WAVES[v].tex?v:fb;
 // Mouth shapes: where the three loudest patches sit, in Hz.
@@ -528,7 +532,8 @@ function makePatchEngine(ctx,destination){
   const dummy=gain(ctx,0),bus=gain(ctx),main=gain(ctx),limit=ctx.createDynamicsCompressor();
   analyser.fftSize=4096;rawAnalyser.fftSize=4096;rawAnalyser.connect(dummy).connect(destination);
   limit.threshold.value=-3;limit.knee.value=2;limit.ratio.value=15;limit.attack.value=.002;limit.release.value=.075;
-  main.connect(limit).connect(analyser).connect(destination);
+  // A limiter also lifts what it lets through, so the way around it is lifted by the same 1.7 dB and both sound equally loud.
+  const around=gain(ctx,1.21);analyser.connect(destination);let way=null;const path=()=>{if(way===tamed)return;way=tamed;disconnect(main);if(tamed)main.connect(limit).connect(analyser);else main.connect(around).connect(analyser);};path();
   const splitter=ctx.createChannelSplitter(2), stereoAnalysers=[ctx.createAnalyser(),ctx.createAnalyser()];
   analyser.connect(splitter);
   stereoAnalysers.forEach((a,i)=>{a.fftSize=4096;splitter.connect(a,i);a.connect(dummy);});
@@ -550,10 +555,11 @@ function makePatchEngine(ctx,destination){
         if(i===1&&x.type==='delay'&&linked&&linked[d]){const {mode,sync,feedback,time}=linked[d++];return {...x,mode,sync,feedback,time};}
         return x;
       });
-      l.rack.set(pedals,t,p.bpm,reset);
+      l.rack.set(soaked(pedals),t,p.bpm,reset);
     });
-    finalRack.set(p.pedals,t,p.bpm,reset);settle(main.gain,p.volume,t);
+    finalRack.set(soaked(p.pedals),t,p.bpm,reset);settle(main.gain,p.volume,t);
   }
+  const rig={path,wet:()=>route(current,ctx.currentTime)};if(typeof ctx.startRendering!=='function')rigs.add(rig);
   // Rates that follow the tempo.
   const beats=v=>n(current.bpm,100)/60/v,talkRate=v=>clamp(beats(n(v.talkSync,1)),.02,30),morphRate=v=>clamp(beats(n(v.morphSync,1)),.02,30),lapRate=(v,lap)=>lap.buffer.length/ctx.sampleRate/Math.max(.02,lap.steps*clamp(n(v.pulseStep,.25),.04,4)/beats(1));
   const dirtIn=d=>(1+30*n(d)**2)/8,dirtOut=d=>1.05/(1+2.1*n(d)),sweepOf=v=>clamp(n(v.pw,.5),.05,.5)*.86*clamp(n(v.pwm),0,1)-0;
@@ -880,7 +886,7 @@ function makePatchEngine(ctx,destination){
     layers.forEach(l=>{l.rack.close(t);[l.sum,l.level,l.pan,l.meter].forEach(disconnect);});
     finalRack.close(t);timers.forEach(clearTimeout);timers.clear();
     garbage.forEach(f=>f());garbage.clear();
-    [main,bus,limit,analyser,dummy,rawAnalyser,splitter,...stereoAnalysers].forEach(disconnect);
+    rigs.delete(rig);[main,bus,limit,around,analyser,dummy,rawAnalyser,splitter,...stereoAnalysers].forEach(disconnect);
   }
   route(current,ctx.currentTime);
   return {on,off,ring,slide,mute,setPatch,sweep,analyser,rawAnalyser,stereoAnalysers,layerAnalysers:layers.map(l=>l.meter),dispose};
