@@ -1,19 +1,36 @@
 // Phase Salvage · every voice by itself. Each drone, each arp, the chords and the beat are recorded on their own track while a take runs, so each can be saved as its own WAV.
 const loaded = new WeakMap(), BYTES = 4;
 // parts: [{ key, name(), node }]. roll: only the last so many seconds are held, for a recorder that never stops.
-export async function createStems(ctx, parts, roll = 0) {
-  if (!ctx?.audioWorklet || typeof AudioWorkletNode !== 'function') return null; let node;
-  try { if (!loaded.has(ctx)) loaded.set(ctx, ctx.audioWorklet.addModule(new URL('./stem-worklet.js', import.meta.url))); await loaded.get(ctx); node = new AudioWorkletNode(ctx, 'phase-stems', { numberOfInputs: parts.length, numberOfOutputs: 1, channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] }); } catch { loaded.delete(ctx); return null; }
+// backup: skip the worklet and use the older recorder that every browser has. It takes over by itself when the worklet doesn't load or never answers.
+export async function createStems(ctx, parts, roll = 0, backup = false) {
+  if (!ctx) return null; let node = null;
+  if (!backup && ctx.audioWorklet && typeof AudioWorkletNode === 'function') try {
+    if (!loaded.has(ctx)) loaded.set(ctx, ctx.audioWorklet.addModule(new URL('./stem-worklet.js', import.meta.url))); await loaded.get(ctx); node = new AudioWorkletNode(ctx, 'phase-stems', { numberOfInputs: parts.length, numberOfOutputs: 1, channelCount: 2, channelCountMode: 'explicit', outputChannelCount: [2] });
+    const alive = await new Promise(done => { const t = setTimeout(() => done(false), 6000); node.port.onmessage = () => { clearTimeout(t); done(true); }; node.port.postMessage({ op: 'stop', session: 0, request: 0 }); }); if (!alive) node = null;
+  } catch { loaded.delete(ctx); node = null; }
+  if (!node && typeof ctx.createScriptProcessor !== 'function') return null;
   let session = 0, request = 0, running = false, dead = false; const tracks = parts.map(() => []), asked = new Map();
   // Finished stretches are handed to the phone as files, so a long take doesn't fill the memory.
   const pack = l => { let i = l.length, n = 0; while (i > 0 && l[i - 1].pcm) { i--; n += l[i].count; if (i && l[i - 1].frame + l[i - 1].count !== l[i].frame) break; } if (n < ctx.sampleRate * 2) return; const run = l.splice(i); l.push({ frame: run[0].frame, count: n, data: new Blob(run.map(x => x.pcm)) }); };
-  node.port.onmessage = ({ data }) => { if (data.op === 'ack') { asked.get(data.request)?.(true); asked.delete(data.request); return; } if (data.session !== session) return; const l = tracks[data.part], last = l.at(-1); if (last?.pcm && last.frame + last.count !== data.frame) { const run = []; while (l.length && l.at(-1).pcm) run.unshift(l.pop()); for (const x of run) { const y = l.at(-1); if (y?.bits && y.frame + y.count === x.frame) { y.bits.push(x.pcm); y.count += x.count; } else l.push({ frame: x.frame, count: x.count, bits: [x.pcm] }); } for (const x of l) if (x.bits) { x.data = new Blob(x.bits); delete x.bits; } } l.push({ frame: data.frame, count: data.count, pcm: data.pcm }); pack(l); if (roll) for (const x of tracks) while (x.length && x[0].frame + x[0].count < data.frame - roll * ctx.sampleRate) x.shift(); };
-  node.onprocessorerror = () => { dead = true; for (const f of asked.values()) f(false); asked.clear(); };
-  const send = (op, more = {}) => dead ? Promise.resolve(false) : new Promise(done => { const id = ++request, t = setTimeout(() => { asked.delete(id); done(false); }, 1500); asked.set(id, v => { clearTimeout(t); done(v); }); node.port.postMessage({ op, session, request: id, ...more }); });
-  let wired = false; const wire = on => { if (wired === on) return; wired = on; try { if (on) { parts.forEach((p, i) => p.node.connect(node, 0, i)); node.connect(ctx.destination); } else { parts.forEach(p => p.node.disconnect(node)); node.disconnect(); } } catch { /* already */ } };
+  const got = ({ data }) => { if (data.op === 'ack') { asked.get(data.request)?.(true); asked.delete(data.request); return; } if (data.session !== session) return; const l = tracks[data.part], last = l.at(-1); if (last?.pcm && last.frame + last.count !== data.frame) { const run = []; while (l.length && l.at(-1).pcm) run.unshift(l.pop()); for (const x of run) { const y = l.at(-1); if (y?.bits && y.frame + y.count === x.frame) { y.bits.push(x.pcm); y.count += x.count; } else l.push({ frame: x.frame, count: x.count, bits: [x.pcm] }); } for (const x of l) if (x.bits) { x.data = new Blob(x.bits); delete x.bits; } } l.push({ frame: data.frame, count: data.count, pcm: data.pcm }); pack(l); if (roll) for (const x of tracks) while (x.length && x[0].frame + x[0].count < data.frame - roll * ctx.sampleRate) x.shift(); };
+  // The older recorder: one small listener for each voice.
+  const N = 4096, soft = v => { const a = v < 0 ? -v : v; if (!(a > .7)) return v || 0; const y = .7 + .295 * Math.tanh((a - .7) / .295); return v < 0 ? -y : y; };
+  const ears = node ? [] : parts.map((p, i) => { const e = ctx.createScriptProcessor(N, 2, 1); let next = -1; e.reset = () => { next = -1; };
+    e.onaudioprocess = ({ inputBuffer: b }) => { if (!session) return; const at = Math.round(ctx.currentTime * ctx.sampleRate) - N, frame = next < 0 || at > next + N * 3 ? at : next; next = frame + N; const L = b.getChannelData(0), R = b.getChannelData(1), pcm = new Int16Array(N * 2); let loud = false; for (let k = 0; k < N; k++) { const l = pcm[k * 2] = Math.round(soft(L[k]) * 32767), r = pcm[k * 2 + 1] = Math.round(soft(R[k]) * 32767); if (l || r) loud = true; } if (loud) got({ data: { op: 'pcm', session, part: i, frame, count: N, pcm } }); }; return e; });
+  if (node) node.port.onmessage = got;
+  if (node) node.onprocessorerror = () => { dead = true; for (const f of asked.values()) f(false); asked.clear(); };
+  const send = (op, more = {}) => dead ? Promise.resolve(false) : !node ? new Promise(done => setTimeout(() => done(true), op === 'start' ? 0 : N / ctx.sampleRate * 2500)) : new Promise(done => { const id = ++request, t = setTimeout(() => { asked.delete(id); done(false); }, 1500); asked.set(id, v => { clearTimeout(t); done(v); }); node.port.postMessage({ op, session, request: id, ...more }); });
+  let wired = false; const wire = on => { if (wired === on) return; wired = on; if (!node) { parts.forEach((p, i) => { try { if (on) { ears[i].reset(); p.node.connect(ears[i]); ears[i].connect(ctx.destination); } else { p.node.disconnect(ears[i]); ears[i].disconnect(); } } catch { /* already */ } }); return; } try { if (on) { parts.forEach((p, i) => p.node.connect(node, 0, i)); node.connect(ctx.destination); } else { parts.forEach(p => p.node.disconnect(node)); node.disconnect(); } } catch { /* already */ } };
   return {
+    kind: node ? 'main' : 'backup',
     async start() { if (dead) return false; session++; tracks.forEach(l => { l.length = 0; }); wire(true); running = true; return send('start'); },
     async stop() { if (!running) return; running = false; const mine = session; await send('stop'); if (!running && mine === session) wire(false); },
+    // Everything together, for when the recorder that takes it all in one piece came back empty.
+    async mix(start, seconds) {
+      const m = await this.slice(start, seconds, true); if (!m) return null; const buf = ctx.createBuffer(2, m.frames, m.rate), L = buf.getChannelData(0), R = buf.getChannelData(1);
+      for (const p of m.parts) { const g = /^d\d/.test(p.key) ? 1.3 : 1; for (const b of p.bits) { const d = new Int16Array(await b.data.arrayBuffer()), at = Math.max(0, b.at); for (let i = 0, n = Math.min(b.n, m.frames - at); i < n; i++) { L[at + i] += d[i * 2] / 32767 * g; R[at + i] += d[i * 2 + 1] / 32767 * g; } } }
+      return buf;
+    },
     // keep: this run goes on and earlier parts of it may still be asked for.
     async slice(start, seconds, keep = false) {
       if (dead || !(seconds > 0)) return null; const rate = ctx.sampleRate, first = Math.round(start * rate), frames = Math.round(seconds * rate), end = Math.min(first + frames, Math.ceil(ctx.currentTime * rate)), names = parts.map(p => p.name()); await send('flush', { end });

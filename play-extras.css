@@ -773,3 +773,6 @@ body.salvage-on .px-nudge.whole{height:auto}body.salvage-on .px-nudge.whole span
 
 .pack-wipe{border-color:#ff8f7a!important;color:#ffb3a3!important}
 .pm-fit[hidden]{display:none}.pm-fit{align-items:center;gap:8px;margin:6px 0}.pm-fit span{flex:1;font-size:14px;line-height:1.3}.pm-fit button{min-height:44px}
+
+.in-take{margin:10px 0 0;color:#a9e6c4;font-size:15px;line-height:1.4}.in-take.missed{color:#ffb199;font-weight:700}
+.parts-of{margin:0 0 8px;color:#a9e6c4}.parts-newer{width:100%;min-height:48px;margin:0 0 12px;border-color:#ffbd61!important;color:#ffd9a0!important}
