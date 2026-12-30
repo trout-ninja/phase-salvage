@@ -1,4 +1,5 @@
 // Phase Salvage · Synth: one screen for the synth. Slide on the pad to play, move the sliders to shape the sound.
+import { orderNow } from './dates.js';
 import { WAVE_LIST } from './waves.js';
 import { makePedal, presets, PULSES, HOPS } from './engine.js';
 import { savedVoices, replaceVoices, copyName, saveVoiceDialog } from './voice-storage.js';
@@ -98,7 +99,7 @@ export function setupSynthScreen(host, api) {
   api.askVoices = () => { write('phase:voices-asked', false); if (here()) sync(); }; api.voicesAsked = answered;
   // An idea for the first voice leaves your second one alone.
   api.withSecond = p => { const now = api.getPatch(); if (!p?.layers || !isTwo(now) || isTwo(p)) return p; const q = clone(p); q.layers[1] = clone(now.layers[1]); return q; };
-  const swapSig = () => savedVoices('preset').length + '/' + savedVoices('layer').length + '/' + JSON.stringify(songRefs('synth'));
+  const swapSig = () => savedVoices('preset').length + '/' + savedVoices('layer').length + '/' + JSON.stringify([songRefs('synth'), orderNow()]);
   function drawTwo() {
     const p = api.getPatch(), on = isTwo(p), asking = !answered(); left.classList.toggle('asking', asking); left.classList.toggle('two', on); ask.hidden = !asking; for (const b of seg.children) { const yes = (b.dataset.n === '2') === on; b.classList.toggle('on', yes); b.setAttribute('aria-pressed', String(yes)); }
     const tab = tabs.querySelector('[data-k=two]'); if (tab) tab.hidden = !on; two.hidden = !on || !['knobs', 'all'].includes(ui.tab); aim.classList.toggle('off', !on); if (!on) return;

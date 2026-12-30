@@ -1,3 +1,4 @@
+import { orderNow } from './dates.js';
 import { setupPackages } from './package.js';
 import { SCALES, fillScales } from './scales.js';
 import './work.js';
@@ -148,7 +149,9 @@ async function audio(soft=false){
     if(!Context) throw Error('Web Audio is unavailable. Open this page in Safari or Chrome.');
     // Say this is music, so an iPhone plays it even with the ringer switched to silent (iOS 17 and later).
     try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch{/* older browsers */}
-    ctx=new Context({latencyHint:read('phase:steady',true)?.03:'interactive'});
+    // Light mode works out a third fewer points of sound every second, and keeps a little more in hand. Both are fixed when the sound starts.
+    const easy=read('phase:light',false)===true;
+    try{ctx=new Context(easy?{latencyHint:.05,sampleRate:32000}:{latencyHint:read('phase:steady',true)?.03:'interactive'});}catch{ctx=new Context();}
   }
   // Request resumption inside the initiating gesture on iOS.
   const ready=ctx.state!=='running'?ctx.resume():null;
@@ -255,7 +258,7 @@ api.adjustments = editPreviews(api, () => {
 addEventListener('phase-for-song',()=>setTimeout(()=>{if(document.activeElement?.tagName==='SELECT')return;updateVoicePicker();window.dispatchEvent(new CustomEvent('phase-history'));},0));
 function updateVoicePicker(){
   const picker=$('#voice'), saved=savedVoices();picker.querySelector('[data-now]')?.remove();
-  const signature=JSON.stringify([saved.map(v=>[v.name,v.when]),picksOf('synth'),songRefs('synth')]);
+  const signature=JSON.stringify([saved.map(v=>[v.name,v.when]),picksOf('synth'),songRefs('synth'),orderNow()]);
   if(picker.dataset.signature!==signature){
     picker.replaceChildren(...voiceOptions('f',saved),new Option('📁 Browse sounds…','browse'),new Option('💾 Save or load…','save'));picker.dataset.signature=signature;
   }
@@ -289,7 +292,7 @@ const refNow=()=>{const p=nextVoice||patch,s=savedVoices().some(v=>v.name===p.na
 // In Build, another sound only comes on once you say so.
 function saveNow(){const list=savedVoices(),name=copyName(patch.name||'My sound',[...list.map(v=>v.name),...presets.map(v=>v.name)]);if(replaceVoices([{...clone(patch),name,voiceOrigin:'saved',when:Date.now()},...list])===false){status('This phone has no room to save it.');return false;}status('Saved “'+name+'”.');return true;}
 async function sureSynth(to){if(!inBuild()||to===patch.name)return true;return askSwitch({what:'Switch the synth sound?',from:patch.name||'Your sound',to,save:library?.edited()?saveNow:null});}
-function pickVoice(ref){const name=ref.slice(2),v=ref[0]==='s'?savedVoices().find(x=>x.name===name):null;if(ref[0]==='s'&&!v){status('That sound is gone.');return;}wearVoice(v?{...clone(v),voiceOrigin:'saved'}:makeFactoryPatch(name,api.songTempo()));}
+function pickVoice(ref){const name=ref.slice(2),v=ref[0]==='s'?savedVoices().find(x=>x.name===name):null;if(ref[0]==='s'&&!v){status('That sound is gone.');return;}backTo(ref,()=>wearVoice(v?{...clone(v),voiceOrigin:'saved'}:makeFactoryPatch(name,api.songTempo())));}
 // ◂ and ▸ go through your picks. With none yet, they go through the whole menu.
 // ☆ beside the voice: the sound you have on goes to the top of the menu.
 function starNow(){
@@ -636,6 +639,7 @@ api.swapHeld=change=>{const turn=synthWay()==='turn',on=turn?api.keptNotes():[];
 // A new song starts clean. What you had is kept as a setup first.
 // from: the song that already keeps what you had, so no extra copy is needed.
 api.cleanSlate=(name,from)=>{
+  library.keepCombo();
   const kept=extras.isBlank()&&!library.edited()&&patch.name==='Round Bass'?null:from?library.snapshot():library.stash('Before '+String(name||'new song').replace(/\.[^.]+$/,'').slice(0,40));
   if(kept===false){status('This phone has no room to save your sounds, so nothing was reset.');return false;}
   releaseNotes();api.setJam(null);extras.blank();setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);api.askVoices?.();
@@ -643,6 +647,7 @@ api.cleanSlate=(name,from)=>{
 };
 // 🧹 An empty bench, with one tap to get everything back.
 api.clearBench=async()=>{
+  library.keepCombo();
   // Something here? Then it stays in its folder and you get a new one. An untouched folder is just wiped.
   const mine=library.snapshot();let slate=null;if(recorder&&!(recorder.emptyNow()&&extras.isBlank()&&!library.edited()&&patch.name==='Round Bass')&&!(recorder.emptyNow()&&/^Clean slate/.test(recorder.trackInfo().folder)))try{slate=await recorder.cleanFolder();}catch(e){status(e.message);return false;}
   const had=mine||library.snapshot(),name=read('phase:setup-name',''),left=extras.leftNow(),voices=leftVoices;releaseNotes();api.setJam(null);extras.blank();extras.setLeft({});leftVoices={};store('phase:left-synth',{});setPatch(makeFactoryPatch('Round Bass',api.songTempo()));setBassVolume(1);setDroneVolume(1);store('phase:setup-name','');api.askVoices?.();
@@ -652,7 +657,7 @@ extras=setupPlayExtras({api,playArp,rowHost:$('#play .transport'),labHost:api.la
 api.harmonySteps=()=>extras.harmonySteps();api.rankSecond=p=>extras.rankSecond(p);api.hear=setupHear({api,extras,recorder:{trackInfo:()=>recorder?.trackInfo()||{}}});
 recorder=setupRecorder($('#takes-content'),api);
 const takePlayback=setupTakePlayback(recorder,status);
-api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;const aud=setupAudition({status,ended(){try{localStorage.removeItem('phase:before-try');}catch{/* private mode */}undoer?.all();},songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.askPair=()=>extras?.askPair();api.audition=x=>{if(x&&!aud.on){extras.keepAll();beforeAud={at:document.body.dataset.view,desk:library.snapshot()};store('phase:before-try',beforeAud.desk);}aud.open(x);};let beforeAud=null;addEventListener('phase-tab',e=>{if(!aud.on||!beforeAud||e.detail===beforeAud.at)return;const was=beforeAud,name=aud.name;beforeAud=null;aud.settle();if(name)extras.nudge('“'+name+'” came along, with your changes.',[['↶ Go back to mine',()=>library.wear(clone(was.desk))]],15000);});api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
+api.pasteSound=setupPaste({api,extras:()=>extras,status});const soundsBox=setupSounds({api,extras,combos:()=>library.combos(),wearCombo:x=>library.wearCombo(x)});const tidy=setupTidy({api,extras:()=>extras,status,changed(){dispatchEvent(new Event('phase-library'));extras.soundsChanged();updateVoicePicker();}});api.cleanOut=tidy.open;const load=setupLoad({api,extras:()=>extras});api.loadPanel=load.open;api.lightOn=()=>!!extras?.lite?.();const aud=setupAudition({status,ended(){try{localStorage.removeItem('phase:before-try');}catch{/* private mode */}undoer?.all();},songOn:async()=>{try{const t=recorder.trackInfo();if(t.playing||t.songPlaying)recorder.stopAll();else await recorder.quickPlay();}catch(e){status(e.message);}}});api.saveSession=n=>{const e=library.stash(n);if(e)store('phase:setup-name',e.name);return e;};api.closeAudition=()=>aud.settle();api.suggestSets=what=>extras?.suggestSets(what);api.askClaude=()=>extras?.askClaude();api.askPair=()=>extras?.askPair();api.audition=x=>{if(x&&!aud.on){extras.keepAll();beforeAud={at:document.body.dataset.view,desk:library.snapshot()};store('phase:before-try',beforeAud.desk);}aud.open(x);};let beforeAud=null;addEventListener('phase-tab',e=>{if(!aud.on||!beforeAud||e.detail===beforeAud.at)return;const was=beforeAud,name=aud.name;beforeAud=null;aud.settle();if(name)extras.nudge('“'+name+'” came along, with your changes.',[['↶ Go back to mine',()=>library.wear(clone(was.desk))]],15000);});api.auditioning=()=>aud.on;api.soundEdited=()=>library.edited();api.dropAudition=()=>aud.drop();api.auditionMark=aud.mark;api.loadChip=load.chip;
 api.packages=setupPackages({api,extras,library,recorder:()=>recorder,status,blankPatch:()=>makeFactoryPatch('Round Bass',api.songTempo())});
 {const session=setupSession({api,extras,clear:()=>api.packages.clear(),blank:()=>extras.isBlank()&&!library.edited()&&patch.name==='Round Bass',wear:s=>library.swap(s)});
   const b=document.createElement('button');b.type='button';b.id='session-open';b.textContent='🗂';b.setAttribute('aria-label','Session: save it, clear the bench or open another');b.onclick=session.open;$('#save-sound').after(b);

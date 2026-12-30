@@ -1,6 +1,6 @@
 import { picksOf } from './picks.js';
 import { songRefs, SONG } from './forsong.js';
-import { dated, newest, JUST } from './dates.js';
+import { dated, newest, JUST, inOrder } from './dates.js';
 import { presets, voiceFamilies, onShelf, markedName } from './engine.js';
 
 // Use native option groups so iPhone pickers can show families while saved
@@ -16,7 +16,7 @@ export function voiceOptions(factoryPrefix, saved = [], savedPrefix = 's', saved
   if (saved.length) {
     const group = document.createElement('optgroup');
     group.label = savedGroup;
-    saved.forEach((voice, index) => {
+    inOrder(saved, 'synth').forEach(([voice, index]) => {
       const option = new Option(dated(voice), savedPrefix + index);
       option.dataset.savedName = voice.name; group.append(option);
     });

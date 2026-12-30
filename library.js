@@ -1,7 +1,7 @@
 // Phase Salvage · Save & load: one sheet for synth sounds, drones and whole setups.
-import { stamp } from './dates.js';
+import { stamp, inOrder } from './dates.js';
 import { remember, clear as toTrash } from './tidy.js';
-import { works } from './vault.js';
+import { works, recents } from './vault.js';
 import { savedVoices, replaceVoices, copyName } from './voice-storage.js';
 import { makeFactoryPatch, presets, isRetired } from './engine.js';
 import { download } from './tape-tools.js';
@@ -44,7 +44,7 @@ export function setupLibrary({ api, extras, status }) {
       (!now ? '<p class="tape-explain">' + K.none + '</p>' : (changed ? '<button type="button" class="tape-yes lib-update" data-l="update">Update “' + esc(known.name) + '”</button>' : known ? '<p class="lib-ok">✓ “' + esc(known.name) + '” is saved, with no changes since ' + stamp(known) + '.</p>' : '') +
         '<form class="lib-save"><input data-l="name" maxlength="60" enterkeyhint="done" autocomplete="off" aria-label="Name" value="' + esc(name) + '"><button type="submit"' + (changed ? '' : ' class="tape-yes"') + '>Save' + (known ? ' as new' : '') + '</button></form>') +
       '<p class="lib-note" role="status">' + esc(note) + (undo ? ' <button type="button" data-l="undo">↶ Undo</button>' : '') + '</p>' +
-      (list.length ? '<ul class="lib-list">' + list.map((v, i) => '<li data-i="' + i + '"' + (v.name === from ? ' class="on"' : '') + '><button type="button" data-l="load"><b>' + esc(v.name) + '</b><small>' + (v.name === from ? (changed ? 'in use · changed since' : 'in use') + ' · ' : '') + stamp(v) + '</small></button><button type="button" data-l="more" aria-expanded="' + (open === i) + '" aria-label="More for ' + esc(v.name) + '">⋯</button>' +
+      (list.length ? '<ul class="lib-list">' + inOrder(list, kind).map(([v, i]) => '<li data-i="' + i + '"' + (v.name === from ? ' class="on"' : '') + '><button type="button" data-l="load"><b>' + esc(v.name) + '</b><small>' + (v.name === from ? (changed ? 'in use · changed since' : 'in use') + ' · ' : '') + stamp(v) + '</small></button><button type="button" data-l="more" aria-expanded="' + (open === i) + '" aria-label="More for ' + esc(v.name) + '">⋯</button>' +
         (open === i ? '<div class="plan-more"><button type="button" data-l="rename">Rename</button><button type="button" data-l="delete">Delete</button></div>' : '') + '</li>').join('') + '</ul>' : '<p class="tape-explain">No saved ' + K.noun + 's yet.</p>') +
       '<div class="lib-files"><button type="button" data-l="export">Back up all to a file</button><label>Bring back from a file<input type="file" accept=".json,application/json" data-l="import"></label></div>';
   }
@@ -66,7 +66,7 @@ export function setupLibrary({ api, extras, status }) {
       load: () => { K.load(v); mark('Loaded “' + v.name + '”.'); name = fresh(K); },
       rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
       delete: async () => { open = -1; if (kind === 'synth' || kind === 'drone' || kind === 'arp') { if (works()) await remember(kind, v, true); const back = toTrash([[kind, v]]); if (!back) mark('This phone has no room for the trash, so nothing was deleted.'); else { mark('“' + v.name + '” is in the trash, in 📁 Sounds.', back); dispatchEvent(new Event('phase-library')); } } else store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); },
-      export: () => { const all = Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])); download(new Blob([JSON.stringify({ format: 'phase-salvage-sounds', version: 1, ...all })], { type: 'application/json' }), 'Phase-Salvage-sounds.json'); mark('Backed up ' + Object.values(all).flat().length + ' saved sounds.'); } }[b.dataset.l];
+      export: () => { const all = Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])); download(new Blob([JSON.stringify({ format: 'phase-salvage-sounds', version: 1, patterns: extras().allPatterns(), ...all })], { type: 'application/json' }), 'Phase-Salvage-sounds.json'); mark('Backed up ' + Object.values(all).flat().length + ' saved sounds.'); } }[b.dataset.l];
     act?.(); if (box.open && b.dataset.l !== 'tab') draw();
   });
   box.addEventListener('change', async e => {
@@ -76,24 +76,39 @@ export function setupLibrary({ api, extras, status }) {
     } catch { mark('That is not a Phase Salvage sounds file.'); } draw();
   });
   // Reads a sounds file and adds what is new to your lists. data: everything in it.
-  function bring(text) { const data = JSON.parse(text); if (data.format !== 'phase-salvage-sounds') throw 0; let n = 0;
+  function bring(text) { const data = JSON.parse(text); if (data.format !== 'phase-salvage-sounds') throw 0; let n = 0; extras().addPatterns(data.patterns);
       const good = { synth: v => Array.isArray(v?.layers) && v.layers.length === 2, drone: v => v && typeof v.wave === 'string' && v.osc && v.pulse, setup: v => v?.patch?.layers?.length === 2 && v.play, dset: v => Array.isArray(v?.drones), arp: v => v && typeof v.voice === 'string' && typeof v.pattern === 'string' };
       for (const [k, K] of Object.entries(kinds)) { const list = K.list(), add = []; for (const v of Array.isArray(data[k]) ? data[k] : []) { if (!good[k](v) || typeof v.name !== 'string') continue; const twin = list.find(x => x.name === v.name); if (twin && same(k, twin, v)) continue; add.push({ ...v, name: copyName(v.name.slice(0, 60), [...list, ...add].map(x => x.name)) }); } if (add.length && K.put([...add, ...list]) !== false) n += add.length; }
       return { n, data }; }
   // Go to another desk and back, and it is still the way you left it. A desk that was never saved is kept in the list.
   function leave(to) { const K = kinds.setup, name = K.origin(), from = K.list().find(v => v.name === name), L = read('phase:left-setup', {}); if (extras().isBlank()) return true; if (!from) return stash('Before ' + to) !== false; delete L[name]; const now = { ...clone(snapshot()), name }; if (!same('setup', from, now)) L[name] = now; const all = Object.keys(L); if (all.length > 5) delete L[all[0]]; return write('phase:left-setup', L); }
+  /* every whole combo is kept by itself: synth, drones, arps, patterns, key and levels together */
+  let keptSig = '', seenSig = '', keptAt = 0;
+  const comboName = x => { const k = x.play.keyArp || {}; return [x.patch.name, ...(x.play.drones || []).filter(Boolean).map(d => d.name), k.name, k.second?.name].filter(Boolean).join(' · ').slice(0, 120) || 'Combo'; };
+  const sigNow = x => bare({ patch: bare(x.patch), play: bare({ ...x.play, scenes: 0 }), settings: x.settings, levels: x.levels });
+  // now: just before something replaces it. Otherwise a combo is kept once it has stood still for a few seconds.
+  function keepCombo(now = true) {
+    try { if (extras().isBlank()) return; const x = snapshot(); { const t = JSON.stringify([x.play.keyArp, x.play.drones]); x.play = { ...x.play, scenes: undefined, patterns: x.play.patterns.filter(p => t.includes('"' + p.id + '"')) }; } const s = sigNow(x); if (s === keptSig) return; if (!now && (s !== seenSig || Date.now() - keptAt < 8000)) { seenSig = s; return; } keptSig = seenSig = s; keptAt = Date.now(); void remember('desk', { ...clone(x), name: comboName(x), desk: read('phase:setup-name', '') }); } catch { /* not ready yet */ }
+  }
+  setInterval(() => { if (!document.hidden && !document.querySelector('.drag')) keepCombo(false); }, 4000); document.addEventListener('visibilitychange', () => { if (document.hidden) keepCombo(); });
+  const combos = () => recents('desk');
+  // Puts a kept combo on. What you had is kept first.
+  function wearCombo(item) { keepCombo(); const back = clone(snapshot()); const parts = back.play.scenes; extras().blank(); wear({ ...item, play: { ...item.play, scenes: parts } }, true); write('phase:setup-name', item.desk || ''); return () => { keepCombo(); extras().blank(); wear(back, true); }; }
   function swap(e, fresh = false) {
+    keepCombo();
+    // The one you are on already? Then you want it as it was saved, and what you changed must not be lost.
+    if (!fresh && kinds.setup.origin() === e.name) { const had = clone(snapshot()), was = kinds.setup.list().find(v => v.name === e.name); if (was && !same('setup', was, had)) { extras().blank(); wear(e, true); status('“' + e.name + '” is back as you saved it.'); extras().nudge?.('“' + e.name + '” is back as you saved it. You had changed it.', [['↶ Bring my changes back', () => { keepCombo(); extras().blank(); wear(had, true); }]], 30000); return; } }
     const mine = !fresh && kinds.setup.origin() !== e.name && read('phase:left-setup', {})[e.name]; if (!fresh && leave(e.name) === false) { status('This phone has no room to keep your desk first, so nothing was changed.'); return; }
-    extras().blank(); wear(mine || e); write('phase:setup-name', e.name); status('“' + e.name + '” is on.'); if (mine) extras().nudge?.('“' + e.name + '” is back the way you left it.', [['↺ Start it fresh', () => { const L = read('phase:left-setup', {}); delete L[e.name]; write('phase:left-setup', L); swap(e, true); }]]);
+    extras().blank(); wear(mine || e, true); write('phase:setup-name', e.name); status('“' + e.name + '” is on.'); if (mine) extras().nudge?.('“' + e.name + '” is back the way you left it.', [['↺ Start it fresh', () => { const L = read('phase:left-setup', {}); delete L[e.name]; write('phase:left-setup', L); swap(e, true); }]]);
   }
   // A whole desk from a file, in one step. What you had is saved first.
   async function openFile(file) {
     let got; try { got = bring(await file.text()); } catch { return { say: 'That is not a Phase Salvage file.' }; } const s = got.data.setup?.[0]; if (!s?.patch || !s.play) return { say: got.n ? 'Added ' + got.n + ' sound' + (got.n > 1 ? 's' : '') + ' to your lists.' : 'Everything in that file is already here.' };
-    const listed = kinds.setup.list().some(v => v.name === kinds.setup.origin()), before = extras().isBlank() ? null : listed ? leave(s.name) && {} : stash('Before ' + s.name); if (before === false) return { say: 'This phone has no room to save your desk first, so nothing was changed.' }; const back = clone(snapshot()); extras().blank(); wear(s); write('phase:setup-name', s.name); return { name: s.name, kept: before?.name, back: () => { extras().blank(); wear(back); } };
+    const listed = kinds.setup.list().some(v => v.name === kinds.setup.origin()), before = (keepCombo(), extras().isBlank()) ? null : listed ? leave(s.name) && {} : stash('Before ' + s.name); if (before === false) return { say: 'This phone has no room to save your desk first, so nothing was changed.' }; const back = clone(snapshot()); extras().blank(); wear(s); write('phase:setup-name', s.name); return { name: s.name, kept: before?.name, back: () => { extras().blank(); wear(back); } };
   }
   // Keep a copy of everything without opening the sheet. False means the phone is out of room.
   function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
   // A whole setup, put on without touching the saved list. Songs use it to bring their own sounds back.
-  function wear(e) { api.setPatch({ ...clone(e.patch), bpm: api.songTempo?.() || e.patch.bpm }); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
-  return { bring, lists: () => Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])), swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
+  function wear(e, kept = false) { if (!kept) keepCombo(); api.setPatch({ ...clone(e.patch), bpm: api.songTempo?.() || e.patch.bpm }); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
+  return { keepCombo, combos, wearCombo, bring, lists: () => Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])), swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }
