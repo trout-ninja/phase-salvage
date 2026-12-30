@@ -22,6 +22,8 @@ export function setupUndo({ parts, skip, moved, rescue, settled = () => {} }) {
     if (busy || skip()) return; const now = json(k), was = last[k]; if (now === was) return; last[k] = now; parts[k].swapped?.(JSON.parse(was), JSON.parse(now));
     const t = performance.now(), top = back.at(-1); if (top?.part === k && t - stamp < JOIN) { top.after = now; top.when = Date.now(); if (top.before === now) back.pop(); } else { setTimeout(() => { try { parts[k].keep?.(JSON.parse(was)); } catch { /* an odd one */ } }, 300); back.push({ part: k, before: was, after: now, when: Date.now() }); if (back.length > MOST) back.shift(); } stamp = t; ahead.length = 0; later(); settled();
   }
+  // A change nobody made by hand: remembered, but not a step to undo.
+  const hush = k => { last[k] = json(k); };
   function wear(k, s) { busy = true; try { parts[k].put(JSON.parse(s)); } finally { busy = false; } last[k] = json(k); }
   function step(d) { const from = d < 0 ? back : ahead, to = d < 0 ? ahead : back, s = from.pop(); if (!s) { moved(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return false; } wear(s.part, d < 0 ? s.before : s.after); to.push(s); stamp = 0; draw(); moved((d < 0 ? 'Undid: ' : 'Put back: ') + say(s)); return true; }
   const later = () => { if (!soon) soon = setTimeout(() => { soon = 0; draw(); }, 120); };
@@ -38,5 +40,5 @@ export function setupUndo({ parts, skip, moved, rescue, settled = () => {} }) {
     sheet.replaceChildren(h, el('p', 'px-hint', back.length + ahead.length ? 'Newest first. Tap one to go back to just before it.' : 'Nothing has changed since you opened the app.'), ul, btn('🛟 Sounds I didn’t save', () => { sheet.close(); rescue(); }, 'tape-yes'), btn('Done', () => sheet.close())); ul.scrollTop = top;
   }
   function open() { list(); if (!sheet.open) sheet.showModal(); }
-  return { note, line, open, undo: () => step(-1), redo: () => step(1), canUndo: () => back.length > 0, canRedo: () => ahead.length > 0, newStep() { stamp = 0; }, all() { for (const k of Object.keys(parts)) note(k); } };
+  return { note, hush, line, open, undo: () => step(-1), redo: () => step(1), canUndo: () => back.length > 0, canRedo: () => ahead.length > 0, newStep() { stamp = 0; }, all() { for (const k of Object.keys(parts)) note(k); } };
 }

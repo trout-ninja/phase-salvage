@@ -260,7 +260,7 @@ const api = {
   view: name=>show(name),
   livePlay:e=>{if(!engine)return;if(e.type==='on')engine.on(e.id,e.midi,e);else if(e.type==='off')engine.off(e.id,undefined,e.fade);else if(e.type==='slide')engine.slide(e.id,e.midi);},
   subscribePatch:fn=>{patchSubs.add(fn);return ()=>patchSubs.delete(fn)},
-  undo:()=>undoer?.undo(), redo:()=>undoer?.redo(), undoLine:chip=>undoer?.line(chip)||document.createElement('span'), undoNote:k=>undoer?.note(k), undoList:()=>undoer?.open(),
+  undo:()=>undoer?.undo(), redo:()=>undoer?.redo(), undoLine:chip=>undoer?.line(chip)||document.createElement('span'), undoNote:k=>undoer?.note(k), undoHush:k=>undoer?.hush(k), undoList:()=>undoer?.open(),
   canUndo:()=>!!undoer?.canUndo(), canRedo:()=>!!undoer?.canRedo()
 };
 api.adjustments = editPreviews(api, () => {

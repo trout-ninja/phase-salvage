@@ -7,7 +7,10 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
   const btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; }, mark = (b, on) => { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', String(!!on)); return b; };
   let clockB = null; const bar2 = el('div', 'lv-bar2'), top = el('div', 'lv-top'), line = el('div', 'lv-line'), extra = el('div', 'lv-line lv-extra'), after = el('div', 'lv-line lv-after'), board = el('div', 'lv-board'), page = el('div', 'lv-page'), sheet = el('div', 'lv-sheet'), heads = el('div', 'lv-heads'); sheet.hidden = true; sheet.setAttribute('aria-label', 'Live menu'); sheet.setAttribute('role', 'group'); page.append(top, after);
   // One row of knobs. It is always about the voice you touched last. It sits in the menu, or above the buttons if you pin it.
-  const strip = knobs.row({ voices: () => { const l = list(); return kit.hasSecond() && l.includes('arp') ? l.flatMap(v => v === 'arp' ? ['arp', 'arp2'] : [v]) : l; }, name: barName, cls: 'lv-knobs' }), about = v => { if (!(v === 'arp' && knobs.voice() === 'arp2')) knobs.about(v); };
+  const strip = knobs.row({ voices: () => { const l = list(); return kit.hasSecond() && l.includes('arp') ? l.flatMap(v => v === 'arp' ? ['arp', 'arp2'] : [v]) : l; }, name: v => v === 'arp' && kit.hasSecond() ? 'Arp 1' : barName(v), cls: 'lv-knobs' }), about = v => { if (!(v === 'arp' && knobs.voice() === 'arp2')) knobs.about(v); };
+  // ✎ opens the pattern maker for the voice this row is about.
+  { const draw1 = btn('✎', () => kit.drawPattern(strip.voice()), 'lv-draw'); draw1.setAttribute('aria-label', 'Pattern maker'); strip.insertBefore(draw1, strip.lastChild); }
+  const maker = (v, who) => { const b = btn('✎ Pattern', () => kit.drawPattern(v), 'lv-make'); b.setAttribute('aria-label', 'Pattern maker for ' + who); return b; };
   const keyLine = keys.row({ all: () => !!set.all, setAll: v => { set.all = v; keep(); draw(); }, cls: 'lv-keyline' }); sheet.append(line, keyLine, strip, heads, extra); page.append(board, sheet); host.append(page); after.hidden = true; const pin = () => { if (set.pin && strip.parentNode !== page) page.insertBefore(strip, board); else if (!set.pin && strip.parentNode !== sheet) sheet.insertBefore(strip, heads); }; pin();
   /* recording, without leaving this page */
   const rec = btn('●', () => void tapRec(), 'lv-rec'); rec.setAttribute('aria-label', 'Record'); let was = false, busy = false;
@@ -38,7 +41,13 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
 
   /* room: every voice starts with two rows, then the rest is shared out while the buttons stay big */
   let sig = '', headSig = '';
-  const arpHead = () => { const h = el('div', 'lv-head v-arp'); h.append(kit.pickArpSet()); return h; };
+  // A second arp is an item of its own: what it is, then what it plays and how far it sits from arp 1.
+  function arp2Heads() {
+    const a = el('div', 'lv-head v-arp lv-arp2'), b = el('div', 'lv-head v-arp'), o = kit.arp2Octave(), go = n => () => { kit.arp2Move(n); draw(true); }, down = btn('−8', go(-1)), at = btn(o ? (o > 0 ? '+' : '−') + Math.abs(o) + ' oct' : 'same', go(null), 'lv-range'), up = btn('+8', go(1));
+    a.dataset.v = b.dataset.v = 'arp2'; down.disabled = o <= -3; up.disabled = o >= 3; down.setAttribute('aria-label', 'Arp 2 down an octave'); up.setAttribute('aria-label', 'Arp 2 up an octave'); at.setAttribute('aria-label', o ? 'Arp 2 is ' + Math.abs(o) + (o > 0 ? ' up' : ' down') + ' from arp 1. Tap for the same octave' : 'Arp 2 is in the same octave as arp 1');
+    a.append(kit.pickArp2Set(), maker('arp2', 'arp 2')); b.append(kit.pickArp2(), down, at, up); return [a, b];
+  }
+  const arpHead = () => { const h = el('div', 'lv-head v-arp'); h.append(kit.pickArpSet(), maker('arp', kit.hasSecond() ? 'arp 1' : 'the arp')); return h; };
   function plan(w, h) {
     const l = list(), wide = w > h, len = scale().steps.length, keysOf = l.filter(v => typeof v !== 'number'), dr = l.filter(v => typeof v === 'number');
     const cols = !wide || l.length < 2 ? [l] : keysOf.length && dr.length ? [dr, keysOf] : [l.slice(0, Math.ceil(l.length / 2)), l.slice(Math.ceil(l.length / 2))];
@@ -51,7 +60,7 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
   }
   function draw(force = false) {
     if (!here()) return; controls(); const r = board.getBoundingClientRect(); if (r.width < 40 || r.height < 40) return; const p = plan(r.width, r.height), now = JSON.stringify([p, scale(), DRONES.map(i => kit.drone(i)?.name), kit.follows(), api.padOct.at()]);
-    const menus = kit.menuSig(), fill = () => { headSig = menus; heads.replaceChildren(...p.cols.flat().flatMap(x => x.v === 'arp' ? [arpHead(), headOf(x)] : [headOf(x)])); }; if (now === sig && !force) { if (menus !== headSig && !heads.contains(document.activeElement)) fill(); lights(); return; } sig = now; board.classList.toggle('wide', p.wide && p.cols.length > 1); board.replaceChildren(...p.cols.map(c => { const col = el('div', 'lv-col'); col.append(...c.map(panel)); return col; })); fill(); lights();
+    const menus = kit.menuSig(), fill = () => { headSig = menus; heads.replaceChildren(...p.cols.flat().flatMap(x => x.v === 'arp' ? [arpHead(), headOf(x), ...(kit.hasSecond() ? arp2Heads() : [])] : [headOf(x)])); }; if (now === sig && !force) { if (menus !== headSig && !heads.contains(document.activeElement)) fill(); lights(); return; } sig = now; board.classList.toggle('wide', p.wide && p.cols.length > 1); board.replaceChildren(...p.cols.map(c => { const col = el('div', 'lv-col'); col.append(...c.map(panel)); return col; })); fill(); lights();
   }
   function panel({ v, per, rows, notes }) {
     const box = el('section', 'lv-panel v-' + v), keys = el('div', 'lv-keys'), { root } = scale(); box.style.flexGrow = rows; box.dataset.v = v; box.setAttribute('aria-label', name(v));
