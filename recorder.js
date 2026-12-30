@@ -1224,7 +1224,7 @@ export function setupRecorder(root,api){
       recent=recent.filter(v=>v.id!==t.id);
       if(!takeHistory.restoring)noteTake({kind:'keep',take:t});
       const sec=assignSection(t);
-      if(!approving&&!busyBoth)setTimeout(()=>offerBoth(t),700);
+      if(!approving&&!stackBusy)stackUp(t);
       status('Saved '+t.name+(sec?'. It is now the take for '+sec.name+'.':' on this device.')+' Tap Hear take to replay.');
     }).catch(error=>{
       if(owner!==song)return;
@@ -1300,17 +1300,19 @@ export function setupRecorder(root,api){
   const pickOf=r=>r.pick?song.takes.find(t=>t.id===r.pick&&ofTrack(t.sourceKey)):undefined;
   const picked=()=>orderedSections().map(r=>({r,take:pickOf(r)})).filter(x=>x.take);
   // A newly kept take files itself under its section; the first one kept there becomes the section's take.
-  // A second take in the same place used to wait in the list without a word. Now it asks: play them together, or swap.
-  let busyBoth=false;
-  function offerBoth(t){
-    if(!ofTrack(t.sourceKey)||session||free)return;const end=t.start+t.duration;if(!song.takes.includes(t)||song.regions.some(r=>r.bounced&&(r.pick===t.id||(r.layers||[]).some(v=>v.id===t.id))))return;
+  // Everything you keep plays. A take kept where the song already has one goes on top of it, without asking. If something is playing or recording, it waits its turn.
+  const stackWait=[];let stackBusy=false,stackTimer=0;
+  function stackUp(t){if(t&&!stackWait.includes(t))stackWait.push(t);clearTimeout(stackTimer);if(!stackWait.length)return;
+    stackTimer=setTimeout(()=>{if(stackBusy||approving||session||free){stackUp();return;}void stackNow(stackWait.shift(),song).finally(()=>stackUp());},700);}
+  async function stackNow(t,owner){
+    const inSong=x=>song.regions.some(r=>r.bounced&&(r.pick===x.id||(r.layers||[]).some(v=>v.id===x.id))),end=t.start+t.duration;
+    if(!song.takes.includes(t)||!ofTrack(t.sourceKey)||inSong(t))return;
     const there=picked().filter(({r,take})=>take.id!==t.id&&Math.min(end,r.b)-Math.max(t.start,r.a)>.3);if(!there.length)return;
-    const loose=there.filter(x=>!x.r.bounced),name='“'+there[0].take.name.split(' · ').slice(0,2).join(' · ')+'”'+(there.length>1?' and '+(there.length-1)+' more':'');
-    const both=async()=>{if(busyBoth||session||free){status('Stop first, then try again.');return;}busyBoth=true;
-      try{stopAudition();await whileBusy('Putting them together…',async()=>{for(const x of loose)await bounce(x.take,true,{quiet:true});await bounce(t,true,{quiet:true});});status('They play together now.');api.nudge?.('They all play together now.',[['▶ Hear it',()=>void quickPlay()],['↶ Undo',async()=>{for(let i=0;i<loose.length+1;i++)await undoBounce();status('Back to how it was.');}]],20000);}
-      catch(e){status(e.message);}finally{busyBoth=false;}};
-    const only=()=>{for(const x of loose)x.r.pick=null;ensureSection(t.start,end).pick=t.id;scheduleSave();renderSections();status('“'+t.name+'” is the one in the song now. The other is still in Takes.');};
-    api.nudge?.('Kept. That spot already plays '+name+'.',[[there.length>1?'➕ Play all':'➕ Play both',both],...(loose.length===there.length?[['Swap it',only]]:[])],30000);
+    const loose=there.filter(x=>!x.r.bounced),first=song.bounceHistory?.length||0;stackBusy=true;
+    try{stopAudition();await whileBusy('Adding it to the song…',async()=>{for(const x of loose)if(!inSong(x.take))await bounce(x.take,true,{quiet:true});await bounce(t,true,{quiet:true});});
+      const last=song.bounceHistory.length;status('Added. Everything you kept there plays together.');
+      api.nudge?.('Added. Everything you kept there plays together.',[['▶ Hear it',()=>void quickPlay()],['↶ Undo',async()=>{try{if(song!==owner||song.bounceHistory?.length!==last){status('The song has changed since then. Use ↶ Undo bounce in Takes.');return;}while(song.bounceHistory.length>first)await undoBounce();status('Taken back out. The take is still in Takes.');}catch(e){status(e.message);}}]],15000);}
+    catch(e){status(e.message);}finally{stackBusy=false;}
   }
   function assignSection(t){
     if(!ofTrack(t.sourceKey)||t.name.includes('· FX'))return null;
@@ -1586,13 +1588,13 @@ export function setupRecorder(root,api){
         '<label class="approve-pick">Take <select data-a="take">'+list.map((t,i)=>'<option value="'+i+'">'+(kept(t)?'★ ':'')+mark(t)+safe(t.name)+(t.id===latestPerformance?' (just played)':'')+(has.get(t.id)?' · with drones/chords/beat':'')+'</option>').join('')+'</select></label>'+
         '<p data-a="where"></p>'+
         '<label class="approve-extras"><input type="checkbox" data-a="extras"> Include the drones, chords and beat you played with it</label>'+
-        '<fieldset class="approve-swap" data-a="swap"><legend>This part already has bass</legend><label><input type="radio" name="swap" value="replace" checked> Replace it with this take</label><label><input type="radio" name="swap" value="add"> Add this take on top</label></fieldset>'+
+        '<fieldset class="approve-swap" data-a="swap"><legend>This part already has bass</legend><label><input type="radio" name="swap" value="replace"> Replace it with this take</label><label><input type="radio" name="swap" value="add" checked> Add this take on top</label></fieldset>'+
         '<p class="tape-explain">Its bass joins your bass track, and the original song stays untouched. Then you choose where to go next. ↶ Undo bounce in Takes → Sections can take it back.</p>'+
         '<div class="approve-actions"><button type="button" data-a="yes" class="tape-yes">Yes, create it</button><button type="button" data-a="no">No</button></div>';
       const pick=askDialog.querySelector('[data-a=take]'),box=askDialog.querySelector('[data-a=extras]'),where=askDialog.querySelector('[data-a=where]');
       const sync=()=>{const t=list[+pick.value];where.innerHTML='<b>'+safe(t.name)+'</b> ('+safe(sec(t))+', '+clock(t.start)+'–'+clock(t.start+t.duration)+') goes into the song as '+safe(name)+'.';
         box.disabled=!has.get(t.id);box.checked=has.get(t.id)&&song.withExtras!==false;box.parentElement.hidden=!has.get(t.id);
-        const r=sectionAt(t.start,t.start+t.duration),swap=askDialog.querySelector('[data-a=swap]');swap.hidden=!r?.bounced;const ok=!!r&&canReplace(r);swap.querySelector('[value=replace]').disabled=!ok;swap.querySelector(ok&&!t.droneOnly?'[value=replace]':'[value=add]').checked=true;};
+        const r=sectionAt(t.start,t.start+t.duration),swap=askDialog.querySelector('[data-a=swap]');swap.hidden=!r?.bounced;const ok=!!r&&canReplace(r);swap.querySelector('[value=replace]').disabled=!ok;swap.querySelector(ok&&layerList(r).some(v=>v.id===t.id)?'[value=replace]':'[value=add]').checked=true;};
       pick.onchange=sync;sync();
       const done=v=>{askDialog.close();resolve(v);};
       askDialog.querySelector('[data-a=yes]').onclick=()=>done({take:list[+pick.value],extras:box.checked,replace:!askDialog.querySelector('[data-a=swap]').hidden&&askDialog.querySelector('[value=replace]').checked});
@@ -2360,13 +2362,33 @@ export function setupRecorder(root,api){
   }
   /* ---------- every part as its own WAV ---------- */
   const PARTS={d0:'Drone 1',d1:'Drone 2',d2:'Drone 3',d3:'Drone 4',arp:'Arp 1',arp2:'Arp 2',chords:'Chords',beat:'Beat'},fileName=s=>String(s).normalize('NFC').replace(/[^\p{L}\p{N}._ -]+/gu,'').replace(/\s+/g,'-').slice(0,60);
+  // An arp on the synth's sound plays through the synth, but its notes say which they are. Each one can be made by itself.
+  const isArp=e=>/(^|:)arp\d/.test(String(e.id)),voicesIn=t=>{const on=(t.events||[]).filter(e=>e.type==='on');return [...(on.some(e=>!isArp(e))?['synth']:[]),...(on.some(isArp)?['arp']:[])];};
+  const onlyVoice=(t,k)=>({...t,events:t.events.filter(e=>!('id' in e)||e.id==null||isArp(e)===(k==='arp'))});
+  // Every stretch of synth or arp in the song, by voice. Null if a take that is in the song is gone from the device.
+  async function synthClips(){
+    const spots=[];
+    for(const r of song.regions.filter(r=>r.bounced)){const layers=layerList(r);if(!layers.length)return null;for(const v of layers){const t=song.takes.find(x=>x.id===v.id);if(!t)return null;spots.push({t,to:Number.isFinite(r.cutAt)?r.cutAt:Infinity});}}
+    const loose=picked().filter(x=>!x.r.bounced);for(const p of placements(loose,await takeBuffers(loose)))if(p.x.take.id)spots.push({t:p.x.take,to:p.end});
+    const out=[];
+    for(const {t,to} of spots){if(t.droneOnly)continue;const v=voicesIn(t),keys=v.length?v:['synth'],lead=await getLead(t),name=t.patch?.name||'';
+      const main=await getRendered(t);if(!v.length&&!audible(main))continue;
+      if(lead)out.push({key:keys[0],name,at:Math.max(0,t.start-lead.duration),len:Math.min(lead.duration,t.start),open:async()=>lead});
+      for(const k of keys)out.push({key:k,name,at:t.start,len:Math.max(.05,Math.min(main.duration,to-t.start)),open:keys.length>1?()=>render(onlyVoice(t,k)):()=>getRendered(t)});}
+    return out;
+  }
   // What there is to save. Takes from before each voice had its own track come out together, in one more file.
   async function partList(){
     await ready();const rate=inputBuffer.sampleRate,frames=inputBuffer.length,base=fileName((folderName()||'song').replace(/\.[^.]+$/,''))||'song',tracks=new Map(),old=[],list=[];
-    for(const c of await mixDrones()){const m=await stemsAt(c.stems);if(!m){old.push(c);continue;}for(const p of m.parts){const t=tracks.get(p.key)||{names:new Set(),clips:[]};tracks.set(p.key,t);if(p.name)t.names.add(p.name);t.clips.push({at:c.at,len:Math.min(c.len,m.frames/m.rate),rate:m.rate,bits:p.bits});}}
-    for(const [k,label] of Object.entries(PARTS)){const t=tracks.get(k);if(!t)continue;const say=[...t.names].slice(0,2).join(' + ');list.push({label,say,file:base+'_'+fileName(label+(say?' '+say:''))+'.wav',make:()=>trackWav(t.clips,rate,frames,()=>slp(0))});}
+    // The same sound in the same slot shares a file. A different sound, or the same one played over itself, gets its own.
+    const add=(key,label,name,clip,more={})=>{const all=tracks.get(key)||tracks.set(key,[]).get(key);let t=all.find(x=>x.name===name&&!x.clips.some(c=>c.at<clip.at+clip.len-.02&&c.at+c.len>clip.at+.02));if(!t)all.push(t={label,name,clips:[],...more});t.clips.push(clip);};
+    for(const c of await mixDrones()){const m=await stemsAt(c.stems);if(!m){old.push(c);continue;}for(const p of m.parts)add(p.key,PARTS[p.key]||p.key,p.name||'',{at:c.at,len:Math.min(c.len,m.frames/m.rate),rate:m.rate,bits:p.bits});}
+    const notes=await synthClips();if(notes)for(const c of notes)add(c.key,c.key==='synth'?'Synth':'Arp 1',c.name,c);
+    const used=new Set();
+    for(const k of [...Object.keys(PARTS),'synth']){const all=(tracks.get(k)||[]);all.forEach((t,i)=>{let file=base+'_'+fileName(t.label+(t.name?' '+t.name:'')),n=1;const stem=file;while(used.has(file))file=stem+'-'+(++n);used.add(file);
+      list.push({label:t.label+(all.length>1?' · '+(i+1):''),say:t.name,file:file+'.wav',make:async()=>{const clips=[];for(const c of t.clips)clips.push(c.open?{at:c.at,len:c.len,buf:await c.open()}:c);return trackWav(clips,rate,frames,()=>slp(0));}});});}
     if(old.length)list.push({label:'Older drones and arps',say:'recorded together, before v0.63',file:base+'_Older-drones-together.wav',make:()=>trackWav(old,rate,frames,()=>slp(0))});
-    const syn=(await mixBass()).buf;if(syn&&audible(syn))list.push({label:'Synth',say:'the synth, and any arp using its sound',file:base+'_Synth.wav',make:()=>mixFile('bass')});
+    const syn=notes?null:(await mixBass()).buf;if(syn&&audible(syn))list.push({label:'Synth',say:'the synth, and any arp using its sound',file:base+'_Synth.wav',make:()=>mixFile('bass')});
     if(!song.made)list.push({label:'Your recording',say:'the song by itself',file:base+'_Recording.wav',make:()=>mixFile('song')});
     return {list,base,old:old.length};
   }
@@ -2382,7 +2404,7 @@ export function setupRecorder(root,api){
     d.addEventListener('close',()=>{d.remove();if(partsDialog===d)partsDialog=null;});document.body.append(d);d.showModal();
   }
   // A free play or an idea, before it is a song.
-  async function ideaParts(s,name,bass,drone=null){const rate=ctx.sampleRate,frames=Math.ceil((s.duration+1.5)*rate),base=fileName(name)||'Idea',list=[];for(const [k,label] of Object.entries(PARTS)){const p=s.stems?.parts.find(x=>x.key===k);if(p)list.push({label,say:p.name,file:base+'_'+fileName(label+(p.name?' '+p.name:''))+'.wav',make:()=>trackWav([{at:0,len:s.stems.frames/s.stems.rate,rate:s.stems.rate,bits:p.bits}],rate,frames,()=>slp(0))});}const old=!s.stems&&!!drone;if(old)list.push({label:'Drones and arps together',say:'recorded before each had its own track',file:base+'_Drones-together.wav',make:()=>trackWav([{at:0,len:drone.duration,buf:drone}],rate,frames,()=>slp(0))});if(bass&&audible(bass))list.push({label:'Synth',say:'the synth, and any arp using its sound',file:base+'_Synth.wav',make:()=>trackWav([{at:0,len:bass.duration,buf:bass}],rate,frames,()=>slp(0))});return {list,base,old};}
+  async function ideaParts(s,name,bass,drone=null){const rate=ctx.sampleRate,frames=Math.ceil((s.duration+1.5)*rate),base=fileName(name)||'Idea',list=[];for(const [k,label] of Object.entries(PARTS)){const p=s.stems?.parts.find(x=>x.key===k);if(p)list.push({label,say:p.name,file:base+'_'+fileName(label+(p.name?' '+p.name:''))+'.wav',make:()=>trackWav([{at:0,len:s.stems.frames/s.stems.rate,rate:s.stems.rate,bits:p.bits}],rate,frames,()=>slp(0))});}const old=!s.stems&&!!drone;if(old)list.push({label:'Drones and arps together',say:'recorded before each had its own track',file:base+'_Drones-together.wav',make:()=>trackWav([{at:0,len:drone.duration,buf:drone}],rate,frames,()=>slp(0))});if(bass&&audible(bass)){const v=voicesIn(s),keys=v.length?v:['synth'];for(const k of keys)list.push({label:k==='arp'?'Arp 1':'Synth',say:s.patch?.name||'',file:base+(k==='arp'?'_Arp-1-synth-sound.wav':'_Synth.wav'),make:async()=>{const buf=keys.length>1?await render(onlyVoice(s,k)):bass;return trackWav([{at:0,len:buf.duration,buf}],rate,frames,()=>slp(0));}});}return {list,base,old};}
   async function saveMix(kind){
     status('Making the file…');const peak=kind==='mix'?await measureMix():null;
     if(kind==='drone'&&!(await mixDrones()).length)throw Error('There are no drones in the song yet. Accept a take with “Include the drones” ticked.');
