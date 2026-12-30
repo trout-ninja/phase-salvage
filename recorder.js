@@ -610,6 +610,9 @@ export function setupRecorder(root,api){
       }
       await store('delete','rescue').catch(()=>{});for(const x of got.list||[])await store('delete','rescue-bit:'+x.n).catch(()=>{});
     }
+    await store('delete','sketch-deleted').catch(()=>{});   // older versions held on to runs you had deleted
+    // Sound that belongs to takes you removed last time. Their undo is gone, so it can go too.
+    if(song.trash?.length){const used=droneKept(),gone=song.trash.filter(id=>![...song.takes,...recent].some(t=>t.id===id||t.stems===id)&&!used.has(id));delete song.trash;await deleteAudio(gone).catch(()=>{});scheduleSave();}
     const run=await store('get','sketch').catch(()=>null);
     // A run left in the old single slot joins the list too.
     if(run&&!run.open&&!run.filed&&(run.events?.length||run.chunks?.length))await fileRun(run).catch(()=>{});
@@ -626,6 +629,7 @@ export function setupRecorder(root,api){
     return t;
   }
   function finishPass(partial=false,end=0){
+    if(session?.dropping)return;   // you asked for this one to go
     if(!session||!liveCurrent)return;
     let t=liveCurrent;liveCurrent=null;
     for(const id of playbackRefs)liveEngine?.off(id);playbackRefs.clear();
@@ -665,24 +669,32 @@ export function setupRecorder(root,api){
     session.lastPlayed=t.id;
     if(session.record)reviewChoice='';
     delete t.from;
-    if(t.droneOnly){const keepIt=session.keepNext;session.keepNext=false;void Promise.resolve(extrasPassAudio.get(t.id)).then(sound=>{if(!sound){saverClear(t.id);return;}addRecent(t);if(keepIt)keep(t);});renderTakes();return;}
+    if(t.droneOnly){const keepIt=session.keepNext,run=session;session.keepNext=false;const filed=Promise.resolve(extrasPassAudio.get(t.id)).then(sound=>{if(!sound){saverClear(t.id);return;}addRecent(t);(run.made||=[]).push(t.id);if(keepIt)return keep(t);}).catch(()=>{});filing=Promise.all([filing,filed]);renderTakes();return;}
+    (session.made||=[]).push(t.id);
     addRecent(t);
     if(session.keepNext){session.keepNext=false;keep(t);}
     renderTakes();
   }
   /* ---------- ⌫ on Play: step back through what you recorded, newest first ---------- */
+  let filing=Promise.resolve();   // takes that are only drones are filed a moment after you stop
   const logStep=s=>{song.steps=[...(Array.isArray(song.steps)?song.steps:[]),s].slice(-30);scheduleSave();decisionChanged();};
   const findTake=id=>recent.find(t=>t.id===id)||song.takes.find(t=>t.id===id);
   const stepWorks=s=>s.k==='bounce'?(song.bounceHistory?.length||0)===s.n&&s.n>0:s.k==='carry'?!!findTake(s.cut)&&!song.regions.find(r=>r.pick===s.cut)?.bounced:!!findTake(s.id);
   const lastStep=()=>(Array.isArray(song.steps)?song.steps:[]).findLast?.(stepWorks)||[...(song.steps||[])].reverse().find(stepWorks)||null;
-  const stepName=()=>{if(session?.record&&!session.fix)return 'this recording';const s=lastStep();if(!s)return '';return s.k==='bounce'?'the last accepted take':s.k==='carry'?'the cut at '+clock(s.x):findTake(s.id).name;};
+  const stepName=()=>{if(free||session?.record&&!session.fix)return 'this recording';const s=lastStep();if(!s)return '';return s.k==='bounce'?'the last accepted take':s.k==='carry'?'the cut at '+clock(s.x):findTake(s.id).name;};
   async function undoLast(){
-    if(free){await freeStop();return;}
-    // While it records, this throws the recording away.
-    if(session?.record&&!session.fix){const s=session;if(liveCurrent){liveCurrent.events=[];if(s.onePass||s.passStart===s.origin)liveCurrent=null;}stop();stopAudition();cycle=null;decisionChanged();status('Stopped, and that recording is gone. Tap ● Rec to go again.');return;}
-    stop();stopAudition();const s=lastStep();if(!s){status('There is no recording to undo.');return;}
+    // While it records, this throws the recording away: nothing of it is saved.
+    if(free){freeDrop();return;}
+    if(session?.record&&!session.fix){
+      const s=session,id=liveCurrent?.id;s.dropping=true;s.keepNext=false;stop();stopAudition();cycle=null;saverClear(id);saverClear();
+      // A loop that went round files every trip. Those belong to this recording too, except the ones you kept.
+      await Promise.race([filing,slp(4000)]);const made=(s.made||[]).map(x=>recent.find(t=>t.id===x)).filter(t=>t&&!song.takes.some(v=>v.id===t.id));for(const t of made)await removeTake(t);
+      song.steps=(song.steps||[]).filter(x=>!made.some(t=>t.id===x.id));scheduleSave();decisionChanged();status('Deleted. Nothing from that recording was saved.');
+      if(made.length)api.nudge?.('Deleted that recording'+(made.length>1?', all '+made.length+' trips round the loop':'')+'.',[['↶ Bring it back',()=>void (async()=>{for(const t of made.slice().reverse()){await undoTake();logStep({k:'rec',id:t.id,a:song.a,b:song.b});}})().catch(e=>status(e.message))]],9000);return;
+    }
+    stop();stopAudition();await Promise.race([filing,slp(4000)]);const s=lastStep();if(!s){status('There is no recording to undo.');return;}
     song.steps=song.steps.slice(0,song.steps.lastIndexOf(s));const again=['● Record it again',()=>void tapRecord().catch(e=>status(e.message))];
-    if(s.k==='bounce'){await undoBounce();api.nudge?.('Took the last accepted take back out of the song. The take itself is still in Takes.',[again],7000);}
+    if(s.k==='bounce'){const id=song.regions.find(r=>r.id===song.bounceHistory.at(-1)?.section)?.pick,t=findTake(id);if(t){await removeTake(t);api.nudge?.('Deleted '+t.name+', and took it out of the song.',[again,['↶ Bring it back',()=>void undoTake().catch(e=>status(e.message))]],9000);}else{await undoBounce();api.nudge?.('Took the last accepted take back out of the song.',[again],7000);}}
     else if(s.k==='carry'){
       await removeTake(findTake(s.cut));const here=sectionAt(s.a,s.x);if(here&&(here.pick===s.cut||!here.pick)){if(s.pick)here.pick=s.pick;else delete here.pick;}
       // The empty stretch after the cut goes, and the whole one comes back.
@@ -1262,11 +1274,32 @@ export function setupRecorder(root,api){
     await queueWrite(()=>store('delete','audio:'+t.id)).catch(()=>{});await queueWrite(()=>store('delete','lead:'+t.id)).catch(()=>{});
     return true;
   }
+  async function takeOutOfSong(t){
+    await ready();stop();stopAudition();const last=(song.bounceHistory||[]).at(-1),top=last&&song.regions.find(r=>r.id===last.section);
+    // The newest one steps back exactly to how the song was.
+    if(top?.pick===t.id&&!last.gone){try{await undoBounce(true);if(!inSong(t))return;}catch{/* taken out by sound instead */}}
+    const origin=originalKey(song),rate=inputBuffer.sampleRate,rows=song.regions.filter(r=>r.bounced&&layerList(r).some(v=>v.id===t.id)),old=[song.sourceKey,...(song.bounceHistory||[]).map(h=>h.sourceKey)].filter(k=>k&&k!==origin);
+    const lists=new Map(rows.map(r=>[r,layerList(r)])),left=song.regions.some(r=>r.bounced&&(lists.get(r)||layerList(r)).some(v=>v.id!==t.id));let key=origin,mixed=null;
+    if(left&&bassBuffer){
+      const part=await takePart(t,lists.get(rows[0]).find(v=>v.id===t.id)?.extras),n=bassBuffer.numberOfChannels;mixed=ctx.createBuffer(n,bassBuffer.length,bassBuffer.sampleRate);
+      for(let c=0;c<n;c++){const d=mixed.getChannelData(c);d.set(bassBuffer.getChannelData(c));addPart(d,c,part,-1,rows[0].cutAt);await slp(0);}
+      key=UID();const blob=await wavSliced(mixed,()=>slp(0));await queueWrite(()=>store('put','bass:'+key,blob));
+    }
+    for(const r of rows){const rest=lists.get(r).filter(v=>v.id!==t.id);if(rest.length){r.layers=rest;r.pick=rest.at(-1).id;}else{r.bounced=false;delete r.pick;delete r.layers;delete r.cutAt;}}
+    // Earlier mixes still have it in them, so they go too.
+    song.lineage=[...new Set([origin,...(song.lineage||[]),song.sourceKey])].filter(k=>k!==key);song.bounceHistory=[];song.under=null;underBuffer=null;song.origKey=origin;song.sourceKey=key;bassBuffer=mixed;if(!left)song.bounces=0;delete song.bounceLevel;
+    if(song.made)overview=songShape();await loadDrones();await flushSave();for(const k of old)await queueWrite(()=>store('delete','bass:'+k)).catch(()=>{});renderSections();renderFolders();draw();
+  }
   async function removeTake(t){
     if(!t)throw Error('Choose a take to remove.');
-    const wasKept=song.takes.some(v=>v.id===t.id);
-    if(wasKept)await unkeep(t);
-    noteTake({kind:'remove',take:t,wasKept,live:livePassAudio.get(t.id)});
+    const wasKept=song.takes.some(v=>v.id===t.id),wasIn=inSong(t);
+    const sound=t.extras?await Promise.resolve(extrasBlobOf(t)).catch(()=>null):null,parts=sound?await stemsAt(t.stems):null;   // held in memory, only for ↶ Undo
+    // Its sound was mixed into the song when you accepted it, so that comes out first.
+    if(wasIn)await takeOutOfSong(t);
+    // A free play you kept as a song is also on the 💡 list. That copy goes with it, once no other part of it is in use.
+    let idea=null;const other=x=>x.id!==t.id&&x.idea===t.idea;if(t.idea&&!song.takes.some(other)){idea=await store('get','idea:'+t.idea).catch(()=>null);if(idea){idea.filed={id:t.idea,name:idea.filed?.name||'Free play'};await eraseRun(idea);}}
+    if(wasKept)await unkeep(t);song.trash=[...new Set([...(song.trash||[]),t.id])];scheduleSave();
+    noteTake({kind:'remove',take:t,wasKept,idea,sound,parts,live:livePassAudio.get(t.id)});
     recent=recent.filter(v=>v.id!==t.id);if(focused===t.id)focused='';if(reviewChoice===t.id)reviewChoice='';if(latestPerformance===t.id)latestPerformance='';
     renderTakes();status('Removed '+t.name+'. ↶ Undo brings it back.');
   }
@@ -1277,10 +1310,12 @@ export function setupRecorder(root,api){
     try{
       if(step.kind==='keep'){await unkeep(t);if(!recent.some(v=>v.id===t.id))recent.unshift(t);status('Undo: '+t.name+' is back in Recent, not kept.');}
       else{
+        song.trash=(song.trash||[]).filter(id=>id!==t.id);if(step.idea)await fileRun(step.idea).then(()=>{t.idea=step.idea.filed.id;}).catch(()=>{});
         if(step.live)livePassAudio.set(t.id,step.live);
         if(step.kind==='remove'&&step.wasKept){await keep(t);status('Undo: '+t.name+' is kept again.');}
         else{if(!recent.some(v=>v.id===t.id))recent.unshift(t);status('Undo: '+t.name+' is back in Recent. Tap ★ Keep to save it.');}
       }
+      if(step.sound){t.extras=true;await queueWrite(async()=>{await store('put','extras:'+t.id,step.sound);if(step.parts&&t.stems)await store('put','stems:'+t.stems,step.parts);}).catch(()=>{});}
       focused=t.id;reviewChoice=t.id;renderTakes();
     }finally{takeHistory.restoring=false;}
     return true;
@@ -1806,8 +1841,8 @@ export function setupRecorder(root,api){
   }
   // Every finished run goes on the 💡 list right away, so nothing depends on which button you tap next.
   async function fileRun(sketch){
-    const list=await store('get','ideas').catch(()=>null)||[],n=list.reduce((m,x)=>Math.max(m,+/^Free play (\d+)$/.exec(x.name)?.[1]||0),0)+1,id=UID(),name='Free play '+n;sketch.filed={id,name};
-    await store('put','idea:'+id,sketch);await store('put','ideas',[{id,name,when:Date.now(),length:sketch.duration,notes:sketch.events.filter(e=>e.type==='on').length,sound:!!sketch.chunks?.length,run:true},...list]);await store('put','sketch',sketch);
+    const list=await store('get','ideas').catch(()=>null)||[],n=list.reduce((m,x)=>Math.max(m,+/^Free play (\d+)$/.exec(x.name)?.[1]||0),0)+1,{id,name}=sketch.filed||{id:UID(),name:'Free play '+n};sketch.filed={id,name};
+    await store('put','idea:'+id,sketch);await store('put','ideas',[{id,name,when:Date.now(),length:sketch.duration,notes:sketch.events.filter(e=>e.type==='on').length,sound:!!sketch.chunks?.length,run:true},...list.filter(x=>x.id!==id)]);await store('put','sketch',sketch);
   }
   async function unfileRun(sketch){const id=sketch.filed?.id;if(!id)return;const list=await store('get','ideas').catch(()=>null)||[];await store('put','ideas',list.filter(x=>x.id!==id));await store('delete','idea:'+id);}
   const planBar=()=>60/plan.sketch.bpm*plan.sketch.meter,kept=()=>plan.parts.filter(p=>!p.drop);
@@ -1823,17 +1858,27 @@ export function setupRecorder(root,api){
   const inTake=()=>{const s=plan.sketch,have=Object.keys(PARTS).filter(k=>s.stems?.parts.some(p=>p.key===k)).map(k=>PARTS[k]),v=voicesIn(s);if(v.includes('arp')&&!have.includes('Arp 1'))have.push('Arp 1');if(v.includes('synth'))have.push('Synth');if(!s.stems&&s.chunks.length)have.unshift('Drones and arps, in one piece');
     return '<p class="in-take'+(s.missed?' missed':'')+'">'+(s.missed?'⚠ Your drones and arps did NOT get recorded. Only: ':'✓ Recorded: ')+safe(have.join(' · ')||'nothing')+'</p>';};
   const canStack=()=>!!plan?.whole&&keptRun();
-  const readyText=()=>(plan?.sketch.filed?'It’s already saved under 💡 as '+plan.sketch.filed.name+'. ':'')+(canStack()?'Keep adds it to “'+folderName()+'”, playing along with everything already in there.':'Keep makes it a song of its own, in one piece. The next run you keep goes on top of it.')+' Delete starts a new take right away with the same sounds, drones and tempo.';
+  const readyText=()=>(plan?.sketch.filed?'It’s already saved under 💡 as '+plan.sketch.filed.name+'. ':'')+(canStack()?'Keep adds it to “'+folderName()+'”, playing along with everything already in there.':'Keep makes it a song of its own, in one piece. The next run you keep goes on top of it.')+' Delete erases it.';
   // The bar line after the last thing you were still holding, so a long last note isn't cut.
   function ringsTo(){const s=plan.sketch,bar=planBar(),held=new Set();let end=0;for(const e of s.events){if(e.type==='on')held.add(e.id);if(e.type==='off'&&held.delete(e.id))end=Math.max(end,e.t);if(e.type==='mute'){if(held.size)end=Math.max(end,e.t);held.clear();}}if(held.size)end=s.duration;return Math.ceil((Math.min(end,s.duration)-bar*.06)/bar);}
   function wholeRun(){const p=plan.parts,notes=p.reduce((n,x)=>n+(x.notes||0),0);plan.whole=true;plan.parts=[{from:Math.min(...p.map(x=>x.from)),to:Math.max(ringsTo(),...p.map(x=>x.to)),times:1,drop:false,name:'Free play',notes}];getReady(plan);}
   // Make the sound in the background, so ▶ and Keep don't have to wait.
   function getReady(mine){void (async()=>{for(const p of [...mine.parts]){if(plan!==mine||!mine.parts.includes(p))return;await partSound(p).catch(()=>{});if(plan===mine&&mine.whole){mine.ready=true;const typing=planDialog.contains(document.activeElement)&&document.activeElement.matches('input'),x=planDialog.querySelector('.tape-explain');if(typing&&x)x.textContent=readyText();else drawPlan();}await slp(30);}})();}
   // Throw the run away and start recording again with the same sounds, drones and tempo.
-  async function againFresh(){
-    const {sketch}=plan,how={bpm:sketch.bpm,meter:sketch.meter,note:sketch.note,click:sketch.click??true},on=sketch.running;closePlan();
-    await saverDo(async()=>{await store('put','sketch-deleted',sketch);await store('delete','sketch');await unfileRun(sketch);});
-    await openAudio();if(on)await api.bringBack?.(on);await freeStart(how);
+  const freeHow=s=>({bpm:s.bpm,meter:s.meter,note:s.note,click:s.click??true});
+  const eraseRun=sketch=>saverDo(async()=>{await unfileRun(sketch);const last=await store('get','sketch').catch(()=>null);if(!last||last.when===sketch.when||last.filed?.id&&last.filed.id===sketch.filed?.id)await store('delete','sketch');});
+  async function goAgain(sketch){await openAudio();if(sketch.running)await api.bringBack?.(sketch.running);await freeStart(freeHow(sketch));}
+  async function againFresh(){const {sketch}=plan;closePlan();await eraseRun(sketch);await goAgain(sketch);}
+  // Delete means delete: it leaves the list, the last-run slot and the phone. Only this message can still bring it back.
+  async function binRun(){
+    const {sketch}=plan,name=sketch.filed?.name||'that run';closePlan();await eraseRun(sketch);status('Deleted '+name+'.');
+    api.nudge?.('Deleted '+(sketch.filed?'“'+name+'”':name)+'.',[['↶ Bring it back',()=>void fileRun(sketch).then(()=>openPlan(sketch)).catch(e=>status(e.message))],['● Go again',()=>void goAgain(sketch).catch(e=>status(e.message))]],15000);
+  }
+  // Undo while a run is still going: stop, and keep nothing.
+  function freeDrop(){
+    const run=free;if(!run)return;clearInterval(run.timer);free=null;startRequest++;if(api.endSinglePass)api.endSinglePass();else liveEngine?.mute();
+    for(const s of sourceNodes){try{s.stop();}catch{}}sourceNodes.clear();api.showCount?.('');q('[data-clock]').textContent='STOP';api.stopLiveCapture?.();
+    if(run.wrote)saverDo(()=>store('delete','sketch'));decisionChanged();status('Deleted. Nothing from that run was saved.');api.nudge?.('Deleted. Nothing from that run was saved.',[['● Go again',()=>void openAudio().then(()=>freeStart({bpm:run.bpm,meter:run.meter,note:run.note,click:run.click})).catch(e=>status(e.message))]],7000);
   }
   function closePlan(){planStop();planDialog.close();plan=null;}
   planDialog.addEventListener('cancel',e=>{e.preventDefault();closePlan();status('Your take is saved. Find it under 💡 Free play and ideas in Takes.');});
@@ -1842,7 +1887,7 @@ export function setupRecorder(root,api){
     if(plan.whole){
       const p=plan.parts[0],on=plan.playing!=null;
       planDialog.innerHTML='<h2 class="free-title" tabindex="-1" autofocus>Your take <small>'+(p.to-p.from)+' bars · '+clock((p.to-p.from)*planBar())+'</small></h2><label class="plan-name">Name <input maxlength="60" data-p="name" value="'+safe(plan.name)+'"></label>'+
-        inTake()+'<div class="one-take"><button type="button" data-p="all">'+(on?'■ Stop':'▶ Hear it')+'</button><button type="button" class="tape-yes" data-p="'+(canStack()?'stack':'build')+'">★ Keep</button><button type="button" class="one-wavs" data-p="wavs">🎚 A WAV for every voice</button><button type="button" class="one-bin" data-p="fresh">🗑 Delete and go again</button></div>'+
+        inTake()+'<div class="one-take"><button type="button" data-p="all">'+(on?'■ Stop':'▶ Hear it')+'</button><button type="button" class="tape-yes" data-p="'+(canStack()?'stack':'build')+'">★ Keep</button><button type="button" class="one-wavs" data-p="wavs">🎚 A WAV for every voice</button><button type="button" class="one-bin" data-p="bin">🗑 Delete</button><button type="button" class="one-bin" data-p="fresh">🗑 ● Delete, go again</button></div>'+
         '<p class="tape-explain">'+(plan.ready?safe(readyText()):'Getting your take ready… <b data-pct>'+(plan.pct||0)+'%</b>. You can already keep it or go again.')+'</p>'+
         '<div class="approve-actions">'+(canStack()?'<button type="button" data-p="build">★ Keep as a new song</button>':'')+'<button type="button" data-p="cut">✂ Cut into parts instead</button><button type="button" data-p="close">Decide later</button></div>';
       return;
@@ -1853,7 +1898,7 @@ export function setupRecorder(root,api){
         '<button type="button" data-p="drop">'+(p.drop?'Put back':'Drop')+'</button><button type="button" data-p="edit" aria-expanded="'+(plan.open===i)+'" aria-label="More for part '+safe(p.name)+'">⋯</button>'+
         (plan.open===i?'<div class="plan-more"><button type="button" data-p="up"'+(i?'':' disabled')+'>↑ Earlier</button><button type="button" data-p="down"'+(i<plan.parts.length-1?'':' disabled')+'>↓ Later</button><button type="button" data-p="split"'+(p.to-p.from>1?'':' disabled')+'>Split in half</button><button type="button" data-p="join"'+(plan.parts[i+1]?.from===p.to?'':' disabled')+'>Join with next</button><button type="button" data-p="copy">Copy</button></div>':'')+'</li>').join('')+'</ol>'+
       '<p class="tape-explain">Tap ▶ to hear a part. Nothing here changes your run, and it stays saved until you make another.</p>'+
-      '<div class="approve-actions"><button type="button" class="tape-yes" data-p="build"'+(bars?'':' disabled')+'>Build the song</button><button type="button" data-p="all">'+(plan.playing==='all'?'■ Stop':'▶ Hear it all')+'</button><button type="button" data-p="one">Back to one take</button><button type="button" data-p="close">Close</button></div>';
+      '<div class="approve-actions"><button type="button" class="tape-yes" data-p="build"'+(bars?'':' disabled')+'>Build the song</button><button type="button" data-p="all">'+(plan.playing==='all'?'■ Stop':'▶ Hear it all')+'</button><button type="button" data-p="one">Back to one take</button><button type="button" class="one-bin" data-p="bin">🗑 Delete</button><button type="button" data-p="close">Close</button></div>';
     planDialog.scrollTop=top;
   }
   planDialog.addEventListener('input',e=>{if(e.target.dataset.p==='name'&&plan)plan.name=e.target.value;});
@@ -1861,8 +1906,8 @@ export function setupRecorder(root,api){
     const b=e.target.closest('button[data-p]');if(!b||!plan||b.disabled)return;const i=+b.closest('li')?.dataset.i,p=plan.parts[i],list=plan.parts,rename=()=>nameParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,list);
     const act={play:()=>plan.playing===i?planStop():void planPlay([p],i),all:()=>plan.playing==='all'?planStop():void planPlay(kept().flatMap(x=>Array(x.times).fill(x)),'all'),less:()=>p.times--,more:()=>p.times++,drop:()=>{p.drop=!p.drop;},edit:()=>{plan.open=plan.open===i?-1:i;},
       up:()=>{list.splice(i-1,0,...list.splice(i,1));plan.open=i-1;},down:()=>{list.splice(i+1,0,...list.splice(i,1));plan.open=i+1;},split:()=>{const mid=p.from+Math.ceil((p.to-p.from)/2);list.splice(i+1,0,{...p,from:mid});p.to=mid;rename();},join:()=>{p.to=list[i+1].to;list.splice(i+1,1);rename();},copy:()=>{list.splice(i+1,0,{...p,times:1});rename();},
-      close:()=>{closePlan();status('Your take is saved. It’s in Takes, under 💡 Free play and ideas.');},fresh:()=>{againFresh().catch(x=>status(x.message));},cut:()=>{plan.whole=false;plan.parts=cutParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,plan.sketch.chunks);getReady(plan);},one:()=>wholeRun(),wavs:()=>void runWavs().catch(x=>status(x.message)),stack:()=>void stackRun().catch(x=>status(x.message)),build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
-    if(!act)return;if(!['play','all','close','fresh','build','stack','edit'].includes(b.dataset.p))planStop();act();if(plan&&!['build','stack','wavs'].includes(b.dataset.p))drawPlan();
+      close:()=>{closePlan();status('Your take is saved. It’s in Takes, under 💡 Free play and ideas.');},fresh:()=>{againFresh().catch(x=>status(x.message));},bin:()=>{binRun().catch(x=>status(x.message));},cut:()=>{plan.whole=false;plan.parts=cutParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,plan.sketch.chunks);getReady(plan);},one:()=>wholeRun(),wavs:()=>void runWavs().catch(x=>status(x.message)),stack:()=>void stackRun().catch(x=>status(x.message)),build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
+    if(!act)return;if(!['play','all','close','fresh','bin','build','stack','edit'].includes(b.dataset.p))planStop();act();if(plan&&!['build','stack','wavs'].includes(b.dataset.p))drawPlan();
   });
   // One part as a take, starting at zero, with the sound that was set when it was played.
   function partTake(p){
@@ -1897,7 +1942,7 @@ export function setupRecorder(root,api){
     await whileBusy('Adding it to '+folderName()+'…',async()=>{
       await ready();const s=await partSound(p),length=s.take.duration,origin=originalKey(song),n=song.takes.length+1;
       if(length>trackLength+.01){const blob=silentFile(length,folderName()),buf=await decodeBlob(blob);await queueWrite(()=>store('put','source:'+origin,blob));backingBlob=blob;inputBuffer=buf;trackLength=buf.duration;song.duration=trackLength;zoomStart=0;zoomEnd=trackLength;}
-      const t={...clone(s.take),id:UID(),name:'Free play · run '+n,start:0,sourceKey:origin},writes=[['audio:'+t.id,wav(s.bass,0,audibleFrames(s.bass,length))]];
+      const t={...clone(s.take),id:UID(),name:'Free play · run '+n,start:0,sourceKey:origin,...(sketch.filed?{idea:sketch.filed.id}:{})},writes=[['audio:'+t.id,wav(s.bass,0,audibleFrames(s.bass,length))]];
       if(s.drone){t.extras=true;writes.push(['extras:'+t.id,wav(s.drone)]);const m=cutStems(sketch.stems,p.from*planBar(),length);if(m){t.stems=t.id;writes.push(['stems:'+t.id,m]);}}
       await queueWrite(()=>store('batch',writes));song.takes.push(t);
       try{await bounce(t,true,{quiet:true});}catch(e){song.takes=song.takes.filter(x=>x!==t);throw e;}
@@ -1916,7 +1961,7 @@ export function setupRecorder(root,api){
       song.bpm=sketch.bpm;song.meter=sketch.meter;song.note=sketch.note===8?8:4;song.gridSource='hand';song.downbeat=0;song.made=true;song.snap='bar';
       const rate=inputBuffer.sampleRate,len=inputBuffer.length,mixed=ctx.createBuffer(2,len,rate),origin=song.sourceKey,writes=[],wavs=new Map();let at=0;
       for(let k=0;k<list.length;k++){const {p,n}=list[k],s=sounds[k],length=s.take.duration,label=p.name+(p.times>1?' ('+(n+1)+')':''),r=ensureSection(at,at+length,label);r.part=true;
-        {const t={...clone(s.take),id:UID(),name:label+' · first run',start:at,sourceKey:origin};song.takes.push(t);r.pick=t.id;r.bounced=true;r.layers=[{id:t.id,extras:false,...(s.drone?{drone:{at,len:length,...(sketch.stems?{stems:t.id}:{})}}:{})}];
+        {const t={...clone(s.take),id:UID(),name:label+' · first run',start:at,sourceKey:origin,...(sketch.filed?{idea:sketch.filed.id}:{})};song.takes.push(t);r.pick=t.id;r.bounced=true;r.layers=[{id:t.id,extras:false,...(s.drone?{drone:{at,len:length,...(sketch.stems?{stems:t.id}:{})}}:{})}];
           if(!wavs.has(s))wavs.set(s,{bass:wav(s.bass,0,audibleFrames(s.bass,t.duration)),drone:s.drone?wav(s.drone):null});const w=wavs.get(s);writes.push(['audio:'+t.id,w.bass]);if(w.drone){t.extras=true;writes.push(['extras:'+t.id,w.drone]);const m=cutStems(sketch.stems,p.from*bar,length);if(m){t.stems=t.id;writes.push(['stems:'+t.id,m]);}}
           renders.set(t.id,Promise.resolve(s.bass));const part=await takePart(t,false);for(let c=0;c<2;c++)addPart(mixed.getChannelData(c),c,part,1);renders.delete(t.id);}
         at+=length;await slp(0);}
@@ -2030,7 +2075,7 @@ export function setupRecorder(root,api){
     const act={close:closeIdeas,play:()=>playIdea(id),more:()=>{ideas.open=ideas.open===id?'':id;drawIdeas();},
       rename:async()=>{const n=prompt('New name',x.name)?.trim().slice(0,60);if(!n)return;x.name=n;await saveIdeas();drawIdeas();},
       delete:async()=>{if(!confirm('Delete "'+x.name+'"? This cannot be undone.'))return;stopIdea();ideas.list=ideas.list.filter(v=>v!==x);await saveIdeas();await store('delete','idea:'+id);drawIdeas();},
-      song:async()=>{const s=await store('get','idea:'+id);if(!s)throw Error('That idea could not be read on this device.');if(session)stop();closeIdeas();await openAudio();openPlan(s);if(plan){plan.name=x.name;drawPlan();}},
+      song:async()=>{const s=await store('get','idea:'+id);if(!s)throw Error('That idea could not be read on this device.');if(session)stop();closeIdeas();await openAudio();s.filed={id:x.id,name:x.name};openPlan(s);if(plan){plan.name=x.name;drawPlan();}},
       wav:async()=>{const {s,bass,drone}=await whileBusy('Making a WAV…',()=>ideaSound(id)),rate=ctx.sampleRate,Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext,oc=new Offline(2,Math.ceil((s.duration+1.5)*rate),rate);for(const buf of [bass,drone])if(buf){const n=oc.createBufferSource();n.buffer=buf;n.connect(oc.destination);n.start();}download(wav(await oc.startRendering()),x.name+'.wav');},
       parts:async()=>{const {s,bass,drone}=await whileBusy('Finding every part…',()=>ideaSound(id));await openParts(await ideaParts(s,x.name,bass,drone));},
       here:()=>ideaHere(id,x)}[b.dataset.i];
