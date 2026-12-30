@@ -37,16 +37,27 @@ function tanhCurve() {
 
 // Slow movement only needs working out once per block of sound.
 function calm(p) { try { p.automationRate = 'k-rate'; } catch { /* an older phone does it the long way */ } }
+// Light mode: one reverb that every drone plays into, as big as the biggest any of them asks for. Reverbs are the heaviest part of a drone.
+let hall = null, sharing = false;
+export const setShared = v => { sharing = !!v; };
+function sharedHall(ctx, dest) {
+  if (hall?.ctx === ctx && hall.dest === dest) return hall;
+  const verb = makeSpace(ctx, { level: .47, damp: 3600 }), asks = new Map(); let off = 0, on = false, size = 0;
+  return hall = { ctx, dest, verb, ask(who, want) {
+    if (want) asks.set(who, want); else asks.delete(who); const top = Math.max(0, ...asks.values());
+    if (top) { clearTimeout(off); off = 0; if (!on) { on = true; verb.output.connect(dest); } if (top !== size) { verb.set({ decay: top * 1.11, big: Math.min(1.4, .7 + top * .06) }, !size); size = top; } }
+    else if (on && !off) off = setTimeout(() => { off = 0; on = false; try { verb.output.disconnect(dest); } catch { /* gone */ } }, (size + .5) * 1000); } };
+}
 // The reverb and echo of one drone. When its note hands over, the next note moves into the same room, so rooms never pile up.
 function makeRoom(ctx, dest) {
   const G = v => { const g = ctx.createGain(); g.gain.value = v; return g; }, F = (type, f, q) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; calm(b.detune); return b; };
-  const low = F('highpass', 140, .5), verb = makeSpace(ctx, { level: .47, damp: 3600 }), echo = ctx.createDelay(4), back = G(.48), tone = F('lowpass', 2600, .4), wet = G(0), nodes = [low, echo, back, tone, wet], heading = new Map(); let timer = 0;
+  const low = F('highpass', 140, .5), big = sharing && typeof ctx.startRendering !== 'function' ? sharedHall(ctx, dest) : null, verb = big ? big.verb : makeSpace(ctx, { level: .47, damp: 3600 }), echo = ctx.createDelay(4), back = G(.48), tone = F('lowpass', 2600, .4), wet = G(0), nodes = [low, echo, back, tone, wet], heading = new Map(); let timer = 0;
   low.connect(verb.input); echo.connect(tone).connect(back).connect(echo); tone.connect(wet).connect(low);
   // A reverb or an echo that is turned all the way down comes off the line, so it costs nothing.
   const plug = (node, tail) => { let on = false, off = 0; return want => { clearTimeout(off); if (want === on) return; if (want) { node.connect(dest); on = true; } else off = setTimeout(() => { on = false; if (!x.dead) node.disconnect(dest); }, tail() * 1000); }; };
   const x = { low, verb, echo, wet, users: 0, size: 0, dead: false, to(p, v, tc = .04) { if (heading.get(p) === v) return; heading.set(p, v); p.setTargetAtTime(v, ctx.currentTime, tc); },
-    verbOn: null, echoOn: null, join() { clearTimeout(timer); x.users++; }, leave(wait = 0) { if (--x.users > 0 || x.dead) return; const end = () => { if (x.users > 0) return; x.dead = true; for (const n of nodes) n.disconnect(); verb.dispose(); }; if (wait > 0) timer = setTimeout(end, wait * 1000); else end(); } };
-  x.verbOn = plug(verb.output, () => (x.size || 3) + .5); x.echoOn = plug(tone, () => 6);
+    verbOn: null, echoOn: null, join() { clearTimeout(timer); x.users++; }, leave(wait = 0) { if (--x.users > 0 || x.dead) return; const end = () => { if (x.users > 0) return; x.dead = true; for (const n of nodes) n.disconnect(); if (big) big.ask(x, 0); else verb.dispose(); }; if (wait > 0) timer = setTimeout(end, wait * 1000); else end(); } };
+  x.shared = !!big; let wants = false; x.verbOn = big ? on => { wants = on; if (!x.dead) big.ask(x, on ? x.size || 3 : 0); } : plug(verb.output, () => (x.size || 3) + .5); x.setSize = s => { const first = !x.size; x.size = s; if (big) { if (wants) big.ask(x, s); } else verb.set({ decay: s * 1.11, big: Math.min(1.4, .7 + s * .06) }, first); }; x.echoOn = plug(tone, () => 6);
   return x;
 }
 export function makeDrone(ctx, dest, setWave, tempo, share = null) {
@@ -115,7 +126,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
     to(lCut.gain, o.type === 'filter' ? depth * 2400 : 0); to(lPitch.gain, o.type === 'vibrato' ? depth * 60 : 0); to(lAmp.gain, o.type === 'tremolo' ? depth / 2 : 0); to(trem.gain, o.type === 'tremolo' ? 1 - depth / 2 : 1); to(lPan.gain, o.type === 'pan' ? depth : 0);
     const wander = clamp(d.wander * (1 + .6 * x), 0, 1.6); to(wCut.gain, wander * 850); to(wA.gain, wander * 9); to(wB.gain, wander * 9); to(w1.frequency, .06 + .16 * wander); to(w2.frequency, .097 + .27 * wander);
     to(level.gain, d.level * d.level * 1.15 * (1 - .12 * x)); to(body.gain, d.arp?.on && d.arp.only ? 0 : 1, .08); to(plucks.gain, d.arp?.level ?? .6);
-    const size = Math.round(d.size * 2) / 2; room0 = size; if (size !== fx.size) { fx.verb.set({ decay: size * 1.11, big: Math.min(1.4, .7 + size * .06) }, !fx.size); fx.size = size; }
+    const size = Math.round(d.size * 2) / 2; room0 = size; if (size !== fx.size) fx.setSize(size);
     const wetness = d.space * (1 + .3 * x) * .75 * wetNow(); to(verbSend.gain, wetness); fx.to(fx.wet.gain, wetness); fx.verbOn(wetness > 0); fx.echoOn(d.echo > 0); to(echoSend.gain, d.echo * .8 * wetNow()); fx.to(fx.echo.delayTime, clamp(60 / tempo() * d.echoDiv, .02, 3.9), .08);
   }
   const hold = (p, t) => { if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t); else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); } };

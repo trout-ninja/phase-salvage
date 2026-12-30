@@ -4,9 +4,9 @@
 import { watch, holds, ready } from './vault.js';
 const WORK = new Set(['phase:current-patch', 'phase:drones', 'phase:beats', 'phase:drone-split', 'phase:key-arp', 'phase:running', 'phase:view', 'phase:used', 'phase:pedal-slots', 'phase:drone-volume', 'phase:bass-volume', 'phase:left', 'phase:left-synth', 'phase:kept']);
 const pending = new Map(), P = Storage.prototype, set = P.setItem, get = P.getItem, drop = P.removeItem, wipe = P.clear;
-let mine = null; try { mine = window.localStorage; } catch { /* private mode */ }
+let ended = false, mine = null; try { mine = window.localStorage; } catch { /* private mode */ }
 if (mine) {
-  P.setItem = function (k, v) { if (this !== mine) return set.call(this, k, v); v = String(v); if (WORK.has(k) && !out) { pending.set(k, v); soon(); return; } pending.delete(k); const was = get.call(this, k); if (was === v || was === lean(k, v)) return; watch(k, was, v); put(k, v); };
+  P.setItem = function (k, v) { if (this !== mine) return set.call(this, k, v); if (ended) return; v = String(v); if (WORK.has(k) && !out) { pending.set(k, v); soon(); return; } pending.delete(k); const was = get.call(this, k); if (was === v || was === lean(k, v)) return; watch(k, was, v); put(k, v); };
   P.getItem = function (k) { return this === mine && pending.has(k) ? pending.get(k) : get.call(this, k); };
   P.removeItem = function (k) { if (this === mine) pending.delete(k); return drop.call(this, k); };
   P.clear = function () { if (this === mine) pending.clear(); return wipe.call(this); };
@@ -27,7 +27,9 @@ if (mine) ready.then(() => { try { for (const k of Object.keys(mine)) { const v 
 // Never in the middle of a touch: a write must not disturb what you hear.
 let timer = 0, first = 0, touch = 0, full = false; const count = e => { touch = e.touches.length; }; for (const t of ['touchstart', 'touchend', 'touchcancel']) addEventListener(t, count, { capture: true, passive: true });
 function soon() { const t = performance.now(); first ||= t; clearTimeout(timer); timer = setTimeout(() => { if (touch > 0 && performance.now() - first < 9000) { soon(); return; } first = 0; writeDown(); }, t - first > 5000 ? 250 : 2000); }
-export function writeDown() { for (const [k, v] of pending) { try { if (get.call(mine, k) !== lean(k, v)) put(k, v); pending.delete(k); full = false; } catch { if (!full) { full = true; dispatchEvent(new Event('phase-full')); } } } }
+// Deletes everything this app wrote on the phone, and writes nothing more until it opens again. Other pages on the same site are left alone.
+export function wipeAll(keep = () => false) { ended = true; pending.clear(); for (const k of Object.keys(mine || {})) if (k.startsWith('phase') && !keep(k)) drop.call(mine, k); }
+export function writeDown() { if (ended) return; for (const [k, v] of pending) { try { if (get.call(mine, k) !== lean(k, v)) put(k, v); pending.delete(k); full = false; } catch { if (!full) { full = true; dispatchEvent(new Event('phase-full')); } } } }
 // On the way out, whatever the app still hands over goes straight through.
 let out = false; const leave = () => { out = true; writeDown(); }, back = () => { if (!document.hidden) out = false; };
 document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); else back(); });

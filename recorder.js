@@ -1224,6 +1224,7 @@ export function setupRecorder(root,api){
       recent=recent.filter(v=>v.id!==t.id);
       if(!takeHistory.restoring)noteTake({kind:'keep',take:t});
       const sec=assignSection(t);
+      if(!approving&&!busyBoth)setTimeout(()=>offerBoth(t),700);
       status('Saved '+t.name+(sec?'. It is now the take for '+sec.name+'.':' on this device.')+' Tap Hear take to replay.');
     }).catch(error=>{
       if(owner!==song)return;
@@ -1299,6 +1300,18 @@ export function setupRecorder(root,api){
   const pickOf=r=>r.pick?song.takes.find(t=>t.id===r.pick&&ofTrack(t.sourceKey)):undefined;
   const picked=()=>orderedSections().map(r=>({r,take:pickOf(r)})).filter(x=>x.take);
   // A newly kept take files itself under its section; the first one kept there becomes the section's take.
+  // A second take in the same place used to wait in the list without a word. Now it asks: play them together, or swap.
+  let busyBoth=false;
+  function offerBoth(t){
+    if(!ofTrack(t.sourceKey)||session||free)return;const end=t.start+t.duration;if(!song.takes.includes(t)||song.regions.some(r=>r.bounced&&(r.pick===t.id||(r.layers||[]).some(v=>v.id===t.id))))return;
+    const there=picked().filter(({r,take})=>take.id!==t.id&&Math.min(end,r.b)-Math.max(t.start,r.a)>.3);if(!there.length)return;
+    const loose=there.filter(x=>!x.r.bounced),name='“'+there[0].take.name.split(' · ').slice(0,2).join(' · ')+'”'+(there.length>1?' and '+(there.length-1)+' more':'');
+    const both=async()=>{if(busyBoth||session||free){status('Stop first, then try again.');return;}busyBoth=true;
+      try{stopAudition();await whileBusy('Putting them together…',async()=>{for(const x of loose)await bounce(x.take,true,{quiet:true});await bounce(t,true,{quiet:true});});status('They play together now.');api.nudge?.('They all play together now.',[['▶ Hear it',()=>void quickPlay()],['↶ Undo',async()=>{for(let i=0;i<loose.length+1;i++)await undoBounce();status('Back to how it was.');}]],20000);}
+      catch(e){status(e.message);}finally{busyBoth=false;}};
+    const only=()=>{for(const x of loose)x.r.pick=null;ensureSection(t.start,end).pick=t.id;scheduleSave();renderSections();status('“'+t.name+'” is the one in the song now. The other is still in Takes.');};
+    api.nudge?.('Kept. That spot already plays '+name+'.',[[there.length>1?'➕ Play all':'➕ Play both',both],...(loose.length===there.length?[['Swap it',only]]:[])],30000);
+  }
   function assignSection(t){
     if(!ofTrack(t.sourceKey)||t.name.includes('· FX'))return null;
     const r=ensureSection(t.start,t.start+t.duration);let chosen=null;
@@ -3256,6 +3269,6 @@ export function setupRecorder(root,api){
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},
     songTap:()=>ctx?backingDestination():null,setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),justPlay,quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setOldTakes:v=>{flow.old=v==='play'?'play':'quiet';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},
-    setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength,demo:song.sourceKey==='demo'}),importSong,packProject,openProject:project=>restoreProject({project}),clearTakes:clearFolder,dropSong,takeCount:()=>song.takes.length+recent.length,cleanFolder,leaveClean,emptyNow,learnSong,songList,openSongId:switchFolder,
+    setSongVolume,songVolume:guitarLevel,playLiveTake,approve,takeList,stopTransport:()=>stop(),trackInfo:()=>({...state(),duration:trackLength,demo:song.sourceKey==='demo'}),importSong,packProject,openProject:project=>restoreProject({project}),clearTakes:clearFolder,async letGo(){stop();stopAudition();clearTimeout(saveTimer);storageReady=false;await pendingBackup;},dropSong,takeCount:()=>song.takes.length+recent.length,cleanFolder,leaveClean,emptyNow,learnSong,songList,openSongId:switchFolder,
     undoLoop:()=>stepRegion(-1),redoLoop:()=>stepRegion(1),undoTake,canUndoLoop:()=>regionHistory.undo.some(s=>s.key===song.sourceKey)};
 }
