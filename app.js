@@ -713,9 +713,7 @@ modeChoice.addEventListener('phase-mode',reflectSetup);
 // Song volume, beside the live slider.
 const songRail=document.createElement('label');songRail.className='song-rail';
 songRail.innerHTML='<span>Song</span><input id="song-volume" type="range" min="0" max="100" step="1" aria-label="Song volume"><output></output>';
-const bassRail=document.createElement('label');bassRail.className='song-rail bass-rail';
-bassRail.innerHTML='<span>Bass</span><input id="bass-volume" type="range" min="0" max="150" step="1" aria-label="Bass listening volume"><output></output>';
-const levels=document.createElement('div');levels.className='levels';levels.append(songRail,bassRail);
+const levels=document.createElement('div');levels.className='levels';levels.append(songRail);
 api.onSpeaker=()=>onSpeaker;api.setSpeaker=on=>{setSpeaker(on);reflectOut();window.dispatchEvent(new CustomEvent('phase-speaker'));};
 // On the Home Screen iOS makes the page shorter than the screen but still asks for room under it. That room is already there.
 {const fitScreen=()=>document.documentElement.classList.toggle('short-view',!!navigator.standalone&&innerHeight>innerWidth&&screen.height-innerHeight>20);fitScreen();addEventListener('resize',fitScreen);}
@@ -728,10 +726,6 @@ droneRail.innerHTML='<span>Drone</span><input id="drone-volume" type="range" min
 const reflectDroneVolume=()=>{const v=Math.round(droneLevel*100),e=droneRail.querySelector('input');if(+e.value!==v)e.value=v;droneRail.querySelector('output').textContent=v+'%';};
 droneRail.querySelector('input').oninput=e=>setDroneVolume(+e.target.value/100);window.addEventListener('phase-drone-volume',reflectDroneVolume);reflectDroneVolume();
 const rails=document.createElement('div');rails.className='rails';$('#expression-rail').before(rails);rails.append($('#expression-rail'),levels);const mix=setupMix({api,extras,recorder,range:padRange.oct});levels.prepend(mix.button);{const b=document.createElement('button');b.type='button';b.id='pal-btn';b.textContent='🎨';b.setAttribute('aria-label','Open the palette');b.onclick=()=>api.palette.toggle();mix.button.after(b);const w=document.createElement('button');w.type='button';w.id='ideas-btn';w.textContent='✨';w.setAttribute('aria-label','Ideas for whatever you are building');w.onclick=()=>api.advise.toggle();b.after(w);}{const go=document.createElement('button');go.type='button';go.id='to-build';go.textContent='🎛 Build ›';go.onclick=()=>api.openBuild();levels.append(go);}api.drawMix=mix.draw;api.mixOpen=()=>mix.toggle();api.patchOf=ref=>extras.patchOf(ref);api.padOct=padRange.oct;
-const bassSlider=bassRail.querySelector('input'),bassReadout=bassRail.querySelector('output');
-function reflectBassVolume(){const v=Math.round(bassLevel*100);if(+bassSlider.value!==v)bassSlider.value=v;bassReadout.textContent=v+'%';}
-bassSlider.oninput=()=>setBassVolume(+bassSlider.value/100);
-window.addEventListener('phase-bass-volume',reflectBassVolume);reflectBassVolume();
 const songSlider=songRail.querySelector('input'),songReadout=songRail.querySelector('output');
 function reflectSongVolume(){const v=Math.round(recorder.songVolume()*100);if(+songSlider.value!==v)songSlider.value=v;songReadout.textContent=v+'%';}
 songSlider.oninput=()=>recorder.setSongVolume(+songSlider.value/100);

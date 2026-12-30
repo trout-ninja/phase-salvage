@@ -472,7 +472,7 @@ export function setupRecorder(root,api){
   let backingBus;
   const guitarLevel=()=>Number(q('[data-backing-gain]').value);
   /* ---------- bass level per part ---------- */
-  const partSteps=()=>orderedSections().filter(r=>r.bounced||pickOf(r)).map(r=>({at:r.a,level:Number.isFinite(r.bassLevel)?r.bassLevel:1}));
+  const partSteps=()=>orderedSections().filter(r=>r.bounced||pickOf(r)).map(r=>({at:r.a,level:1}));
   function partLevelAt(t,steps=partSteps()){let level=1;for(const s of steps)if(s.at<=t+.001)level=s.level;return level;}
   function partLevels(when,offset,length,repeat){
     const g=ctx.createGain(),steps=partSteps();g.connect(takeDestination());
@@ -827,7 +827,7 @@ export function setupRecorder(root,api){
     await freeStart({...sig,bpm:tempo*(sig.note===8?2:1),click:set.click!==false});
   }
   // Everything here came from one kept free play. Recording again means a new run, not that one playing underneath.
-  const keptRun=()=>{const l=song.made?song.regions.filter(r=>r.bounced):[];return l.length===1&&/ · first run$/.test(song.takes.find(t=>t.id===l[0].pick)?.name||'');};
+  const keptRun=()=>{const l=song.made?song.regions.filter(r=>r.bounced):[];if(!l.length)return false;const named=r=>song.takes.find(t=>t.id===r.pick)?.name||'';return l.length===1&&/ · first run$/.test(named(l[0]))||l.every(r=>/^Free play.* · (first run|run \d+)$/.test(named(r)));};
   // Earlier takes that sound anywhere in the stretch about to be recorded.
   const takesAhead=()=>song.regions.some(r=>r.bounced&&r.b>song.a+.02&&r.a<song.b-.02);
   let toldQuiet='';
@@ -1821,7 +1821,8 @@ export function setupRecorder(root,api){
     wholeRun();
     drawPlan();if(!planDialog.open)planDialog.showModal();settleTaps(planDialog);
   }
-  const readyText=()=>(plan?.sketch.filed?'It’s already saved under 💡 as '+plan.sketch.filed.name+'. ':'')+'Keep makes it a song of its own, in one piece. Delete starts a new take right away with the same sounds, drones and tempo.';
+  const canStack=()=>!!plan?.whole&&keptRun();
+  const readyText=()=>(plan?.sketch.filed?'It’s already saved under 💡 as '+plan.sketch.filed.name+'. ':'')+(canStack()?'Keep adds it to “'+folderName()+'”, playing along with everything already in there.':'Keep makes it a song of its own, in one piece. The next run you keep goes on top of it.')+' Delete starts a new take right away with the same sounds, drones and tempo.';
   // The bar line after the last thing you were still holding, so a long last note isn't cut.
   function ringsTo(){const s=plan.sketch,bar=planBar(),held=new Set();let end=0;for(const e of s.events){if(e.type==='on')held.add(e.id);if(e.type==='off'&&held.delete(e.id))end=Math.max(end,e.t);if(e.type==='mute'){if(held.size)end=Math.max(end,e.t);held.clear();}}if(held.size)end=s.duration;return Math.ceil((Math.min(end,s.duration)-bar*.06)/bar);}
   function wholeRun(){const p=plan.parts,notes=p.reduce((n,x)=>n+(x.notes||0),0);plan.whole=true;plan.parts=[{from:Math.min(...p.map(x=>x.from)),to:Math.max(ringsTo(),...p.map(x=>x.to)),times:1,drop:false,name:'Free play',notes}];getReady(plan);}
@@ -1840,9 +1841,9 @@ export function setupRecorder(root,api){
     if(plan.whole){
       const p=plan.parts[0],on=plan.playing!=null;
       planDialog.innerHTML='<h2 class="free-title" tabindex="-1" autofocus>Your take <small>'+(p.to-p.from)+' bars · '+clock((p.to-p.from)*planBar())+'</small></h2><label class="plan-name">Name <input maxlength="60" data-p="name" value="'+safe(plan.name)+'"></label>'+
-        '<div class="one-take"><button type="button" data-p="all">'+(on?'■ Stop':'▶ Hear it')+'</button><button type="button" class="tape-yes" data-p="build">★ Keep</button><button type="button" class="one-bin" data-p="fresh">🗑 Delete and go again</button></div>'+
+        '<div class="one-take"><button type="button" data-p="all">'+(on?'■ Stop':'▶ Hear it')+'</button><button type="button" class="tape-yes" data-p="'+(canStack()?'stack':'build')+'">★ Keep</button><button type="button" class="one-wavs" data-p="wavs">🎚 A WAV for every voice</button><button type="button" class="one-bin" data-p="fresh">🗑 Delete and go again</button></div>'+
         '<p class="tape-explain">'+(plan.ready?safe(readyText()):'Getting your take ready… <b data-pct>'+(plan.pct||0)+'%</b>. You can already keep it or go again.')+'</p>'+
-        '<div class="approve-actions"><button type="button" data-p="cut">✂ Cut into parts instead</button><button type="button" data-p="close">Decide later</button></div>';
+        '<div class="approve-actions">'+(canStack()?'<button type="button" data-p="build">★ Keep as a new song</button>':'')+'<button type="button" data-p="cut">✂ Cut into parts instead</button><button type="button" data-p="close">Decide later</button></div>';
       return;
     }
     planDialog.innerHTML='<h2>Your song <small>'+bars+' bars · '+clock(bars*planBar())+'</small></h2><label class="plan-name">Name <input maxlength="60" data-p="name" value="'+safe(plan.name)+'"></label>'+
@@ -1859,8 +1860,8 @@ export function setupRecorder(root,api){
     const b=e.target.closest('button[data-p]');if(!b||!plan||b.disabled)return;const i=+b.closest('li')?.dataset.i,p=plan.parts[i],list=plan.parts,rename=()=>nameParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,list);
     const act={play:()=>plan.playing===i?planStop():void planPlay([p],i),all:()=>plan.playing==='all'?planStop():void planPlay(kept().flatMap(x=>Array(x.times).fill(x)),'all'),less:()=>p.times--,more:()=>p.times++,drop:()=>{p.drop=!p.drop;},edit:()=>{plan.open=plan.open===i?-1:i;},
       up:()=>{list.splice(i-1,0,...list.splice(i,1));plan.open=i-1;},down:()=>{list.splice(i+1,0,...list.splice(i,1));plan.open=i+1;},split:()=>{const mid=p.from+Math.ceil((p.to-p.from)/2);list.splice(i+1,0,{...p,from:mid});p.to=mid;rename();},join:()=>{p.to=list[i+1].to;list.splice(i+1,1);rename();},copy:()=>{list.splice(i+1,0,{...p,times:1});rename();},
-      close:()=>{closePlan();status('Your take is saved. It’s in Takes, under 💡 Free play and ideas.');},fresh:()=>{againFresh().catch(x=>status(x.message));},cut:()=>{plan.whole=false;plan.parts=cutParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,plan.sketch.chunks);getReady(plan);},one:()=>wholeRun(),build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
-    if(!act)return;if(!['play','all','close','fresh','build','edit'].includes(b.dataset.p))planStop();act();if(plan&&b.dataset.p!=='build')drawPlan();
+      close:()=>{closePlan();status('Your take is saved. It’s in Takes, under 💡 Free play and ideas.');},fresh:()=>{againFresh().catch(x=>status(x.message));},cut:()=>{plan.whole=false;plan.parts=cutParts(plan.sketch.events,planBar(),plan.sketch.meter,plan.sketch.bars,plan.sketch.chunks);getReady(plan);},one:()=>wholeRun(),wavs:()=>void runWavs().catch(x=>status(x.message)),stack:()=>void stackRun().catch(x=>status(x.message)),build:()=>void buildSong().catch(x=>status(x.message))}[b.dataset.p];
+    if(!act)return;if(!['play','all','close','fresh','build','stack','edit'].includes(b.dataset.p))planStop();act();if(plan&&!['build','stack','wavs'].includes(b.dataset.p))drawPlan();
   });
   // One part as a take, starting at zero, with the sound that was set when it was played.
   function partTake(p){
@@ -1886,6 +1887,24 @@ export function setupRecorder(root,api){
         if(s.bass)mine.nodes.push(source(s.bass,at,0,s.bass.duration,1,false,false));if(s.drone)mine.nodes.push(source(s.drone,at,0,s.drone.duration,1,false,'drone'));at+=s.take.duration;}
       mine.timer=setTimeout(()=>{if(plan===mine&&mine.run===run){planStop();drawPlan();}},Math.max(0,(at-ctx.currentTime)*1000)+150);
     }catch(error){if(plan===mine){planStop();drawPlan();}status(error.message);}
+  }
+  // Every voice of this run, before you decide anything.
+  async function runWavs(){const mine=plan,s=mine.sketch,x=await whileBusy('Finding every part…',()=>partSound(mine.parts[0]));if(plan!==mine)return;const p=mine.parts[0],bar=planBar(),run={...s,events:x.take.events,patch:x.take.patch,duration:x.take.duration,stems:cutStems(s.stems,p.from*bar,x.take.duration)};await openParts(await ideaParts(run,(mine.name||'').trim()||'Free play',x.bass,x.drone));}
+  // The next run goes on top of the one that is open, so voices recorded one at a time end up in one song. It gets longer if it has to.
+  async function stackRun(){
+    planStop();const mine=plan,{sketch}=mine,p=mine.parts[0],had=song.bounceHistory?.length||0,owner=song;if(session||free)throw Error('Stop first, then try again.');
+    await whileBusy('Adding it to '+folderName()+'…',async()=>{
+      await ready();const s=await partSound(p),length=s.take.duration,origin=originalKey(song),n=song.takes.length+1;
+      if(length>trackLength+.01){const blob=silentFile(length,folderName()),buf=await decodeBlob(blob);await queueWrite(()=>store('put','source:'+origin,blob));backingBlob=blob;inputBuffer=buf;trackLength=buf.duration;song.duration=trackLength;zoomStart=0;zoomEnd=trackLength;}
+      const t={...clone(s.take),id:UID(),name:'Free play · run '+n,start:0,sourceKey:origin},writes=[['audio:'+t.id,wav(s.bass,0,audibleFrames(s.bass,length))]];
+      if(s.drone){t.extras=true;writes.push(['extras:'+t.id,wav(s.drone)]);const m=cutStems(sketch.stems,p.from*planBar(),length);if(m){t.stems=t.id;writes.push(['stems:'+t.id,m]);}}
+      await queueWrite(()=>store('batch',writes));song.takes.push(t);
+      try{await bounce(t,true,{quiet:true});}catch(e){song.takes=song.takes.filter(x=>x!==t);throw e;}
+      setRegion(0,trackLength);await flushSave();refreshInputs();renderSections();renderTakes();renderFolders();draw();
+    });
+    planDialog.close();if(plan===mine)plan=null;toPlay();decisionChanged();const now=song.bounceHistory.length;
+    status('Added to “'+folderName()+'”. It all plays together.');
+    api.nudge?.('Added to “'+folderName()+'”. It all plays together.',[['▶ Hear it',()=>void quickPlay()],['🎚 WAVs',()=>void openParts().catch(e=>status(e.message))],['↶ Undo',()=>void (async()=>{if(song!==owner||song.bounceHistory?.length!==now){status('The song has changed since then. Use ↶ Undo bounce in Takes.');return;}while(song.bounceHistory.length>had)await undoBounce();status('Taken back out. The run is still under 💡.');})().catch(e=>status(e.message))]],20000);
   }
   async function buildSong(){
     planStop();const mine=plan,{sketch}=mine,bar=planBar(),name=(mine.name||'').trim()||'My song',list=kept().flatMap(p=>Array.from({length:p.times},(_,n)=>({p,n})));if(!list.length)return;
@@ -2325,11 +2344,8 @@ export function setupRecorder(root,api){
   function showMix(){
     if(!q('[data-mix=song]'))return;showCut();
     const v=mixLevels(),set=(k,x)=>{const e=q('[data-mix='+k+']');e.value=Math.round(x*100);e.nextElementSibling.textContent=Math.round(x*100)+'%';};
-    set('song',v.song);set('bass',v.bass);set('drone',v.drone);set('trim',v.trim);
-    const list=orderedSections().filter(r=>r.bounced||pickOf(r)),box=q('[data-mix-parts]'),sig=list.map(r=>r.id+r.name).join('|');
-    if(box.dataset.sig!==sig){box.dataset.sig=sig;
-      box.innerHTML=list.length?list.map(r=>'<label class="mix-row"><button type="button" data-r="mix-from" data-at="'+r.a+'" aria-label="Play the mix from '+safe(r.name)+'">▶</button><span>'+safe(r.name)+'</span><input type="range" min="0" max="200" step="1" data-mix-part="'+r.id+'" aria-label="Bass level in '+safe(r.name)+'"><output></output></label>').join(''):'<p>No bass in the song yet. Accept a take and its part appears here.</p>';}
-    for(const e of box.querySelectorAll('[data-mix-part]')){const r=song.regions.find(x=>x.id===e.dataset.mixPart),n=Math.round((Number.isFinite(r?.bassLevel)?r.bassLevel:1)*100);e.value=n;e.nextElementSibling.textContent=n+'%';}
+    set('song',v.song);set('drone',v.drone);set('trim',v.trim);
+    const list=orderedSections().filter(r=>r.bounced||pickOf(r));
     const waiting=list.filter(r=>!r.bounced).length;q('[data-mix-note]').textContent=waiting?waiting+' part'+(waiting>1?'s use a kept take':' uses a kept take')+' you haven’t accepted yet. '+(waiting>1?'They are':'It is')+' included.':'';
   }
   function stopMix(){
@@ -2411,8 +2427,8 @@ export function setupRecorder(root,api){
     if(kind==='bass'&&!(await mixBass()).buf)throw Error('There is no bass in the song yet. Accept a take first.');
     if(peak>.995&&!confirm('This mix is too loud in places and will distort. Save it anyway? Tap Cancel, then Make it safe, to fix it.')){status('Not saved.');return;}
     const file=await mixFile(kind),base=(folderName()||'song').replace(/\.[^.]+$/,'').replace(/[^\w.\- ]+/g,'-');
-    download(file,base+{mix:'_final-mix',bass:'_bass-only',drone:'_drones-only',song:'_song-only'}[kind]+'.wav');
-    status({mix:'Saved the final mix.',bass:'Saved the bass by itself, at its level in the mix.',drone:'Saved the drones, chords and beat together, at their level in the mix.',song:'Saved the song without your bass, at its level in the mix.'}[kind]);
+    download(file,base+{mix:'_final-mix',bass:'_synth-only',drone:'_drones-only',song:'_song-only'}[kind]+'.wav');
+    status({mix:'Saved the final mix.',bass:'Saved the synth by itself, at its level in the mix.',drone:'Saved the drones, chords and beat together, at their level in the mix.',song:'Saved the song without your bass, at its level in the mix.'}[kind]);
   }
   async function mixFile(kind){
     const len=inputBuffer.length,rate=inputBuffer.sampleRate,head=wav(ctx.createBuffer(2,1,rate),0,1),bytes=new ArrayBuffer(44+len*4),d=new DataView(bytes);
@@ -2990,9 +3006,8 @@ export function setupRecorder(root,api){
       row('<label>Keep earlier versions <select data-set="keepBounces"><option value="2">last 2</option><option value="5">last 5</option><option value="all">all</option></select></label>'),
       '<p class="tape-explain">✓ Approve mixes the take you are happy with into the song as NAME-take-01, -02… and moves the loop on to the next part. Repeat until the end of the song.</p>'],true)+
     cat('mix','Final mix <small>levels and saving</small>',[
-      '<p>The song, your bass and your drones are on separate tracks. These are the same levels as on Play. What you hear here is what gets saved.</p>',
+      '<p>The song, your synth and your drones are on separate tracks. The synth’s own volume is in 🎚 Mix. What you hear here is what gets saved.</p>',
       '<label class="mix-row"><span>Song</span><input type="range" min="0" max="100" step="1" data-mix="song" aria-label="Song level"><output></output></label>',
-      '<label class="mix-row mix-bass"><span>Bass</span><input type="range" min="0" max="150" step="1" data-mix="bass" aria-label="Bass level"><output></output></label>',
       '<label class="mix-row mix-drone"><span>Drones</span><input type="range" min="0" max="200" step="1" data-mix="drone" aria-label="Drone level"><output></output></label>',
       '<div class="mix-player">'+btn('mix-play','▶ Play the mix')+'<input type="range" min="0" max="1" step=".01" value="0" data-mix-seek aria-label="Position in the mix"><output></output></div>',
       '<div class="mix-meter" aria-hidden="true"><i data-mix-live></i></div>',
@@ -3000,10 +3015,10 @@ export function setupRecorder(root,api){
       '<div class="cut-box"><h4>✂ Final cut <small>fits the bass into your recording</small></h4>'+row(btn('cut-hear','🎧 Listen and set it for me','class="tape-yes"'))+'<p data-cut-say>Smooth and Clear are worked out from your song and your bass. Nothing here changes your takes.</p>'+
         '<div class="cut-flip" role="group" aria-label="Compare">'+btn('cut-off','Before','aria-pressed="true"')+btn('cut-on','After','aria-pressed="false"')+'</div>'+
         [['smooth','Smooth','evens it out, takes the edge off, same room'],['clear','Clear','gives the bass and the song their own space'],['glue','Glue','one light touch over everything']].map(([k,n,s])=>'<label class="mix-row cut-row"><span>'+n+'<small>'+s+'</small></span><input type="range" min="0" max="100" step="1" data-cut="'+k+'" aria-label="'+n+'"><output></output></label>').join('')+'</div>',
-      '<h4>Bass level in each part</h4><div data-mix-parts></div><p data-mix-note></p>',
+      '<p data-mix-note></p>',
       '<label class="mix-row"><span>Overall</span><input type="range" min="5" max="400" step="1" data-mix="trim" aria-label="Overall level"><output></output></label>',
       row(btn('mix-save','Save the final mix','class="tape-yes"'),btn('mix-parts','🎚 Every part, its own WAV')),
-      row(btn('mix-save-bass','Bass only'),btn('mix-save-drone','Drones together'),btn('mix-save-song','Song only'))])+
+      row(btn('mix-save-bass','Synth only'),btn('mix-save-drone','Drones together'),btn('mix-save-song','Song only'))])+
     cat('setup','Loop &amp; recording setup',[
       row(number('a','B · seconds','.001',0,86400),number('b','C · seconds','.001',0,86400),
       '<label>Snap <select data-set="snap"><option value="free">Free</option><option value="beat">Beat</option><option value="bar">Bar</option><option value="section">Section</option></select></label>'),
@@ -3264,10 +3279,8 @@ export function setupRecorder(root,api){
   root.addEventListener('input',e=>{
     const el=e.target;
     if(el.dataset.mix==='song')setSongVolume(+el.value/100);
-    else if(el.dataset.mix==='bass')api.setBassVolume?.(+el.value/100);
     else if(el.dataset.mix==='drone')api.setDroneVolume?.(+el.value/100);
     else if(el.dataset.mix==='trim'){song.mixTrim=+el.value/100;scheduleSave();mixChanged();}
-    else if(el.dataset.mixPart){const r=song.regions.find(x=>x.id===el.dataset.mixPart);if(r){r.bassLevel=+el.value/100;scheduleSave();mixChanged();}}
     else if('mixSeek' in el.dataset){el.dataset.held='1';el.nextElementSibling.textContent=clock(+el.value)+' / '+clock(trackLength);}
   });
   q('[data-mix-seek]').addEventListener('change',e=>{delete e.target.dataset.held;mix.at=+e.target.value;if(mix.player)void playMix(mix.at).catch(error=>status(error.message));else seekView();});

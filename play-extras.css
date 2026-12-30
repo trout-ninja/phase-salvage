@@ -356,7 +356,7 @@ button.dkey.down.w2{background:#c4e6ff;box-shadow:inset 0 0 0 2px #3f9be0,0 0 16
 .sp-note{margin:5px 2px 0;height:2.6em;overflow:hidden;font-size:13px;line-height:1.3;color:#c9ded7}.sp.big .sp-note{height:auto;min-height:2.6em}.sp.shut .sp-line,.sp.shut .sp-note{display:none}.sp.shut .sp-head{margin:0}
 @media(orientation:landscape) and (max-height:590px){.sp-line{height:58px}.sp.big .sp-line{height:44vh}.sp-note{height:1.3em;white-space:nowrap;text-overflow:ellipsis}}
 .px-at{opacity:.8;font:600 11px var(--mono)}
-.one-take{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 10px}.one-take button{min-height:56px;font-size:17px}.one-take .one-bin{grid-column:1/-1;border-color:#8a4a3a;color:#ffc2ae}
+.one-take{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0 10px}.one-take button{min-height:56px;font-size:17px}.one-take .one-wavs{grid-column:1/-1}.one-take .one-bin{grid-column:1/-1;border-color:#8a4a3a;color:#ffc2ae}
 
 .tape-recipes button[aria-pressed=true]{color:#20170a!important}.heard-song{padding:10px 12px;border-left:3px solid #6fcfa8;background:#132b28;line-height:1.45}
 
