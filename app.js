@@ -41,6 +41,7 @@ import { setupPlayLoop } from './play-loop.js';
 import { makeEngine, presets, isRetired, defaultPatch, makeFactoryPatch, pedalDefs } from './engine.js';
 import { setupRecorder } from './recorder.js';
 import { setupLearn } from './learn.js';
+import { lockPatch } from './onbeat.js';
 import { setupPlayExtras } from './play-extras.js';
 import { setupSalvage } from './salvage-fx.js';
 import { setupGuide } from './quick-guide.js';
@@ -187,7 +188,8 @@ function sendPatch(){clearTimeout(pushTimer);pushTimer=0;pushedAt=performance.no
 function pushPatch(){const as=patch.name+patch.layers.map(l=>l.name+l.enabled+l.waveform).join(),wait=25-(performance.now()-pushedAt);if(as!==pushedAs||wait<=0){pushedAs=as;sendPatch();}else if(!pushTimer)pushTimer=setTimeout(sendPatch,wait);}
 function setPatch(next){
   if(!next || !Array.isArray(next.layers) || next.layers.length!==2) return;
-  patch=clone(next);patch.tuning=songTuning;undoer?.note('synth');
+  // One tempo for everything: whatever a sound was saved at, it runs at the tempo you are in.
+  patch=lockPatch(clone(next),+next.bpm||100);patch.bpm=masterTempo(+next.bpm||100);patch.tuning=songTuning;undoer?.note('synth');
   // While moves run they add their own values on top a moment later.
   if(!movingPatch)pushPatch();
   clearTimeout(persistTimer);persistTimer=setTimeout(()=>store('phase:current-patch',patch),250);
@@ -203,7 +205,8 @@ function movePatch(next){
 }
 let jam=read('phase:jam-tempo',null);if(!(jam>=30&&jam<=300))jam=null;
 // Echoes and tempo-locked wobbles in the synth sound follow along.
-const followTempo=()=>{const v=api.songTempo();if(jam!=null||tempoOwned){tempoOwned=jam!=null;if(Math.abs((patch.bpm||0)-v)>.01)api.setTempo(v);}};let tempoOwned=false;
+const followTempo=()=>{const v=api.songTempo();if(v>0&&Math.abs((patch.bpm||0)-v)>.004)api.setTempo(v);};
+function masterTempo(or){const v=recorder?api.songTempo():0;return v>=20&&v<=400?v:or;}
 const api = {
   synthTap:()=>engine?.analyser||null,songTap:()=>recorder?.songTap?.()||null,
   movePatch,soundPatch:()=>clone(movingPatch||patch),
@@ -248,7 +251,7 @@ const api = {
     transpose=!!s.transpose;transposeOrigin=boundedRoot(s.transposeOrigin,s.key.root);
     shift=0;$('#transpose').checked=transpose;padRange.restore(s);setKey(s.key);
   },
-  setTempo:bpm=>{if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
+  setTempo:bpm=>{if(jam!=null&&recorder&&api.songTempo()===jam)bpm=jam;if(Number.isFinite(+bpm)&&+bpm>=20&&+bpm<=400&&patch.bpm!==+bpm){patch.bpm=+bpm;engine?.setPatch(patch);}},
   // While practising slowly, arps, drones, beats and the click slow down with the song.
   songTempo:()=>{const t=recorder?.trackInfo();if(jam!=null&&!(t?.playing||t?.recording||t?.auditioning))return jam;return t?t.tempo*(t.practice||1):patch.bpm;},
   // A tempo of your own, for when the song isn't playing. A recording always keeps its own.
@@ -365,7 +368,7 @@ function startNote(id,midi,plain=false){
   held.set(id,entry);light(id,midi);
   const play=e=>{
     if(held.get(id)!==entry)return;
-    const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent,fresh:true};
+    const event={type:'on',id,midi:entry.midi,ghost:entry.ghost,accent:entry.accent,fresh:true,late:extras?.offBeat?.()||0};
     e.on(id,entry.midi,event);entry.started=true;recordEvent(event);extras?.noteStruck(id,entry.midi);if(!/^kept/.test(id))extras?.synthPlayed?.(entry.midi);
   };
   if(engine && ctx.state==='running'){play(engine);return;}
@@ -395,7 +398,7 @@ const nearHome=(home,midi)=>home+((midi-home)%12+18)%12-6;
 function carry(id,to){
   const e=held.get(id);if(!e||e.midi===to)return;const sings=patch.layers.some(l=>l.enabled!==false&&(l.sustain??1)>.06);e.midi=to;light(id,to);if(!e.started)return;
   if(sings){engine.slide(id,to);recordEvent({type:'slide',id,midi:to});return;}
-  engine.off(id);recordEvent({type:'off',id});const on={type:'on',id,midi:to,ghost:false,accent:false};engine.on(id,to,on);recordEvent(on);
+  engine.off(id);recordEvent({type:'off',id});const on={type:'on',id,midi:to,ghost:false,accent:false,late:extras?.offBeat?.()||0};engine.on(id,to,on);recordEvent(on);
 }
 // The arp went to this note, or stopped (null).
 function arpWent(midi){

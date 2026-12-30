@@ -776,3 +776,7 @@ body.salvage-on .px-nudge.whole{height:auto}body.salvage-on .px-nudge.whole span
 
 .in-take{margin:10px 0 0;color:#a9e6c4;font-size:15px;line-height:1.4}.in-take.missed{color:#ffb199;font-weight:700}
 .parts-of{margin:0 0 8px;color:#a9e6c4}.parts-newer{width:100%;min-height:48px;margin:0 0 12px;border-color:#ffbd61!important;color:#ffd9a0!important}
+
+.snap-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #ffffff1c;text-align:left}.snap-row span{flex:1;min-width:0}.snap-row b,.snap-row small{display:block;overflow-wrap:anywhere}.snap-row small{opacity:.8}.snap-row button{min-height:44px;flex:none}
+.tp-fine{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:7px 0}.tp-fine button{min-height:46px;padding:0;font:700 15px var(--mono)}.tp-now.two{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}.tp-now.two button{font-size:18px}
+.tp-sig{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;margin:7px 0}.tp-sig button,.tp-sig select{min-height:44px;padding:0;min-width:0;font-size:16px;width:100%;box-sizing:border-box;text-align:center;text-align-last:center}.tp-sig .on{color:#1d1206;background:#ffbf66;border-color:#ffe0ad}

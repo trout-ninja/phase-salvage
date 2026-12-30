@@ -4,6 +4,7 @@
 import { makeSpace } from './space.js';
 import { WAVES } from './waves.js';
 import { audible, wetNow } from './engine.js';
+import { turned } from './onbeat.js';
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const mtof = m => 440 * 2 ** ((m - 69) / 12);
 // Pure ratios, counted from the drone's root. A piano is a little off every one of them, which makes slow beating.
@@ -81,7 +82,7 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
   // Movement: one chosen oscillation, plus two slow drifts that never line up.
   let lfo = O('sine', .1); const w1 = O('sine', .071), w2 = O('sine', .113); sources.push(lfo, w1, w2);
   const lCut = keep(G(0)), lPitch = keep(G(0)), lAmp = keep(G(0)), lPan = keep(G(0)), wCut = keep(G(0)), wA = keep(G(0)), wB = keep(G(0));
-  lfo.connect(lCut); lfo.connect(lPitch); lfo.connect(lAmp).connect(trem.gain); lfo.connect(lPan).connect(pan.pan);
+  const lfoTo = keep(G(1)); let lfoIn = G(1); lfo.connect(lfoIn).connect(lfoTo); lfoTo.connect(lCut); lfoTo.connect(lPitch); lfoTo.connect(lAmp).connect(trem.gain); lfoTo.connect(lPan).connect(pan.pan);
   w1.connect(wCut); w2.connect(wCut); w1.connect(wA); w2.connect(wB);
   for (const f of [f1, f2]) { lCut.connect(f.detune); wCut.connect(f.detune); } lCut.connect(airF.detune);
   // The arp joins before the tremolo and pan, so Oscillation moves it like the held drone. A synth voice passes one more filter for the sweep.
@@ -157,10 +158,11 @@ export function makeDrone(ctx, dest, setWave, tempo, share = null) {
     lastPluck = { g, t, len, peak, o: extra, rung: false };
     for (const s of extra) { s.start(t); s.stop(t + len + .4); } if (fade) ring(fade); o.onended = () => { for (const [a, b] of links) { try { a.disconnect(b); } catch { /* gone */ } } for (const x of extra) x.disconnect(); lp.disconnect(); g.disconnect(); };
   }
-  // Restart the movement so its wave begins exactly at t.
-  function align(t) {
-    const next = O('sine', Math.max(.01, spec?.osc.rate || .1)), old = lfo; for (const g of [lCut, lPitch, lAmp, lPan]) next.connect(g);
-    next.start(Math.max(t, at())); try { old.stop(Math.max(t, at())); } catch { /* stopped */ } old.onended = () => old.disconnect(); sources[sources.indexOf(old)] = next; lfo = next;
+  // Bring the movement onto the beat: from t on, its wave is this far through its cycle. The old one fades under it, so there is no click.
+  function align(t, phase = 0) {
+    if (dead) return; const T = Math.max(t, at()), next = O('sine', Math.max(.01, spec?.osc.rate || .1)), g = G(0), old = lfo, was = lfoIn; next.setPeriodicWave(turned(ctx, phase)); next.connect(g).connect(lfoTo);
+    g.gain.setValueAtTime(0, T); g.gain.linearRampToValueAtTime(1, T + .012); was.gain.setValueAtTime(1, T); was.gain.linearRampToValueAtTime(0, T + .012);
+    next.start(T); try { old.stop(T + .03); } catch { /* stopped */ } old.onended = () => { old.disconnect(); was.disconnect(); }; sources[sources.indexOf(old)] = next; lfo = next; lfoIn = g;
   }
   function dip(amount) { if (!(amount > 0)) return; const t = at(), g = duck.gain; hold(g, t); g.setTargetAtTime(1 - .92 * amount, t, .008); g.setTargetAtTime(1, t + .09, .16); }
   // linger: how long the room rings on after the drone itself is gone.

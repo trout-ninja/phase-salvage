@@ -2,6 +2,7 @@ import { homeThird } from './scales.js';
 import { writeDown } from './work.js';
 let noted=false;addEventListener('phase-rec-end',()=>{noted=false;});
 import {numberField} from './adjustment.js';
+import {setLine} from './onbeat.js';
 import {signatureOptions,signatureOf,parseSignature,quarterTempo,accentsOf} from './meter.js';
 import {cutStems,trackWav,zip} from './stems.js';
 import {silentFile,cutParts,nameParts,tidyRun} from './songmaker.js';
@@ -12,7 +13,7 @@ import {drawBackingWave} from './play-loop.js';
 import {listen,why} from './ear.js';
 import {stretch} from './stretch.js';
 import {hearSong,tellSong,suggestBass} from './bass-fit.js';
-import {clone,clamp,noteName,wav,wavSliced,download,demo,peaks,analyze,BASS_LEGENDS,noteSpans,sliceEvents,sorted,songStructure} from './tape-tools.js';
+import {clone,clamp,noteName,wav,wavSliced,download,demo,peaks,analyze,BASS_LEGENDS,noteSpans,sliceEvents,sorted,songStructure,estimateRhythm} from './tape-tools.js';
 
 const UID=()=>globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const fmt=n=>Number(n||0).toFixed(2);
@@ -46,8 +47,10 @@ async function store(op,key,value){
     });
   }finally{db.close();}
 }
+// Where the first bar line falls, counted from the start of a take. Set once the song is there.
+let lineFor=()=>null;
 function applyEvent(engine,e,t){
-  if(e.type==='on')engine.on(e.id,e.midi,{accent:e.accent,ghost:e.ghost,fresh:e.fresh,...(e.soft!=null?{soft:e.soft}:{})},t);
+  if(e.type==='on')engine.on(e.id,e.midi,{accent:e.accent,ghost:e.ghost,fresh:e.fresh,...(e.soft!=null?{soft:e.soft}:{}),...(e.late?{late:e.late}:{})},t);
   if(e.type==='off')engine.off(e.id,t,e.fade);
   if(e.type==='slide')engine.slide(e.id,e.midi,t);
   if(e.type==='mute')engine.mute(t);
@@ -69,7 +72,7 @@ async function render(take,progress){
   const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
   if(!Offline)throw Error('Offline audio rendering unavailable in this browser.');
   if(take.duration>900)throw Error('Choose a loop of 15 minutes or less for a phone render.');
-  const ctx=new Offline(2,Math.ceil((take.duration+tail)*sr),sr),e=makeEngine(ctx);
+  const ctx=new Offline(2,Math.ceil((take.duration+tail)*sr),sr);setLine(ctx,lineFor(take));const e=makeEngine(ctx);
   e.setPatch(take.patch,0);const held=new Set(),list=take.events;let next=0,closed=false;
   // Hand the notes over a few seconds at a time. Given all at once, every note of the take is worked on
   // for the whole take, and a take twice as long needs four times the wait.
@@ -429,7 +432,7 @@ export function setupRecorder(root,api){
   }
   // Changing the signature keeps the tempo you hear. Only the way it is counted changes.
   function applySignature(text){
-    const s=parseSignature(text);if(!s)return;const q4=quarterTempo(song);song.meter=s.meter;song.note=s.note;song.bpm=q4*(s.note===8?2:1);song.gridSource='hand';
+    const s=parseSignature(text);if(!s)return;const q4=quarterTempo(song);song.meter=s.meter;song.note=s.note;song.bpm=q4*(s.note===8?2:1);
   }
   function setSignature(text){
     if(session?.record||free)throw Error('Stop recording to change the time signature.');if(!parseSignature(text))return;
@@ -965,7 +968,7 @@ export function setupRecorder(root,api){
     const from=run.passStart-run.early,open=new Map(),out=[];let begun=false;
     if(!(run.early>0))return null;
     const begin=()=>{if(begun)return;begun=true;for(const v of open.values())out.push({...v,t:0});};
-    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost','soft','fade','fresh'])if(e[k]!=null)v[k]=e[k];return v;};
+    const tidy=e=>{const v={type:e.type,t:clamp(e.time-from,0,run.early)};for(const k of ['id','midi','accent','ghost','soft','fade','fresh','late'])if(e[k]!=null)v[k]=e[k];return v;};
     for(const e of run.earlyEvents){
       if(e.time>=from){begin();out.push(tidy(e));continue;}
       if(e.type==='on')open.set(e.id,tidy(e));if(e.type==='off')open.delete(e.id);if(e.type==='mute')open.clear();
@@ -1005,7 +1008,7 @@ export function setupRecorder(root,api){
     // A scheduled note that belongs to beat 1 of the next pass can be reported a hair early. Let the pass turn over first.
     // What you play by hand is timed by your ears. An arp is already on the grid, so it waits for the ear clock to catch up.
     const turn=session.passStart+song.b-song.a,ear=inEar(session),mine=e.hand!==false||e.time==null;
-    if(mine&&session.late&&!e.eared)e={...e,time:(e.time??ctx.currentTime)-session.late,eared:true};
+    if(mine&&session.late&&!e.eared)e={...e,time:(e.time??ctx.currentTime)-session.late,eared:true,...(e.late!=null?{late:e.late-session.late}:{})};
     if(!mine){const line=ear<session.passStart?session.passStart:turn;if(e.time>=line-.002&&ear<line){const run=session;setTimeout(()=>{if(session===run)event(e);},(line-ear)*1000+4);return;}}
     if(e.type==='on'){const who=session.who||={};who[mine?'hand':'auto']=true;}
     if(ear<session.passStart){
@@ -1021,7 +1024,7 @@ export function setupRecorder(root,api){
     }
     if(session.automationBase&&!['mute','patch'].includes(e.type))return;
     const ev={type:e.type,t:clamp((e.time??ctx.currentTime)-session.passStart,0,song.b-song.a)};
-    for(const k of ['id','midi','accent','ghost','soft','fade','fresh','patch'])if(e[k]!=null)ev[k]=clone(e[k]);
+    for(const k of ['id','midi','accent','ghost','soft','fade','fresh','late','patch'])if(e[k]!=null)ev[k]=clone(e[k]);
     if(ev.type==='on')session.held.set(ev.id,ev);
     if(ev.type==='off'&&ev.t<.05&&session.held.get(ev.id)?.t===0)ev.t=.05;
     if(ev.type==='slide'&&session.held.has(ev.id))session.held.set(ev.id,{...session.held.get(ev.id),midi:ev.midi});
@@ -1415,6 +1418,7 @@ export function setupRecorder(root,api){
   // Many exports carry their tempo in the name, like My_Song_100BPM.wav. That is what you made it at, so it wins over a guess.
   const namedTempo=(name=song.name)=>{const m=/(?:^|[^0-9.])(\d{2,3}(?:\.\d+)?)[ _-]*bpm/i.exec(name)||/bpm[ _=-]*(\d{2,3}(?:\.\d+)?)/i.exec(name),v=m?+m[1]:0;return v>=40&&v<=240?v:0;};
   const realSong=()=>song.sourceKey!=='demo'&&!song.made;
+  lineFor=t=>song.downbeat-(t?.start||0);
   // The bar lines moved while the song plays: arps, drones and the beat find them again without a stop.
   function regrid(){if(!ctx||practice||session?.record||!(session||fullPlayback))return;const live=session&&ctx.currentTime>=session.passStart,time=live?session.passStart:ctx.currentTime,at=live?song.a:headNow();if(Number.isFinite(at))window.dispatchEvent(new CustomEvent('phase-grid',{detail:{time,into:at-song.downbeat,bar:60/song.bpm*song.meter}}));}
   function gridChanged(){song.gridSource='hand';api.setTempo?.(quarterTempo(song));refreshInputs();draw();scheduleSave();decisionChanged();regrid();}
@@ -1732,16 +1736,16 @@ export function setupRecorder(root,api){
     if(free){await freeStop();return;}
     if(session?.record)throw Error('Stop recording first.');
     stop();stopAudition();const last=await store('get','sketch').catch(()=>null),gone=await store('get','sketch-deleted').catch(()=>null),set=await store('get','free-settings').catch(()=>null)||{};
-    const bpm=Math.round(set.tempo||set.bpm||api.songTempo?.()||96),taps=[];
+    const bpm=+(+(set.tempo||set.bpm||api.songTempo?.()||96)).toFixed(2),taps=[];
     freeDialog.innerHTML='<h2 class="free-title" tabindex="-1" autofocus>Make a song</h2><p>Play one long run with your synth and drones, for up to ten minutes. When you stop, it comes back as one take to hear, keep, or delete and go again.</p>'+
-      '<div class="free-tempo"><label>Tempo <input type="number" inputmode="numeric" min="40" max="240" step="1" value="'+bpm+'" data-f="bpm"></label><button type="button" data-f="tap">Tap the beat</button><label>Time signature <select data-f="meter">'+signatureOptions(parseSignature(set.signature)?set.signature:signatureOf(song))+'</select></label></div>'+
+      '<div class="free-tempo"><label>Tempo <input type="number" inputmode="decimal" min="40" max="240" step="any" value="'+bpm+'" data-f="bpm"></label><button type="button" data-f="tap">Tap the beat</button><label>Time signature <select data-f="meter">'+signatureOptions(parseSignature(set.signature)?set.signature:signatureOf(song))+'</select></label></div>'+
       '<label class="approve-extras"><input type="checkbox" data-f="click"'+(set.click===false?'':' checked')+'> Metronome while I play (never recorded)</label>'+
       '<div class="approve-actions"><button type="button" class="tape-yes" data-f="go">● Start after one bar</button>'+(last?.events?.length||last?.chunks?.length?'<button type="button" data-f="last">Open my last take</button>':'')+(gone?.events?'<button type="button" data-f="gone">↶ Bring back the one I deleted</button>':'')+'<button type="button" data-f="no">Cancel</button></div>'+
       '<div class="free-blank"><p>Or start with a <b>blank song</b> and build it up take by take.</p><label>Length <select data-f="bars">'+[4,8,16,24,32,48,64,96].map(n=>'<option value="'+n+'"'+(n===(set.bars||16)?' selected':'')+'>'+n+' bars</option>').join('')+'</select></label><button type="button" data-f="blank">▢ Blank song</button></div>';
     const f=k=>freeDialog.querySelector('[data-f='+k+']');
     f('tap').onclick=()=>{const t=performance.now();if(taps.length&&t-taps.at(-1)>2000)taps.length=0;taps.push(t);if(taps.length>6)taps.shift();if(taps.length>2)f('bpm').value=Math.round(clamp(60000*(taps.length-1)/(taps.at(-1)-taps[0]),40,240));};
     f('no').onclick=()=>freeDialog.close();if(f('gone'))f('gone').onclick=()=>{freeDialog.close();void fileRun(gone).then(()=>store('delete','sketch-deleted')).catch(()=>{});openPlan(gone);};if(f('last'))f('last').onclick=()=>{freeDialog.close();openPlan(last);};
-    const chosen=()=>{const tempo=clamp(Math.round(+f('bpm').value)||96,40,240),sig=parseSignature(f('meter').value)||{meter:4,note:4};const o={tempo,signature:signatureOf(sig),...sig,bpm:tempo*(sig.note===8?2:1),click:f('click').checked,bars:+f('bars').value};void store('put','free-settings',{tempo,signature:o.signature,click:o.click,bars:o.bars}).catch(()=>{});return o;};
+    const chosen=()=>{const tempo=clamp(+(+String(f('bpm').value).replace(',','.')).toFixed(2)||96,40,240),sig=parseSignature(f('meter').value)||{meter:4,note:4};const o={tempo,signature:signatureOf(sig),...sig,bpm:tempo*(sig.note===8?2:1),click:f('click').checked,bars:+f('bars').value};void store('put','free-settings',{tempo,signature:o.signature,click:o.click,bars:o.bars}).catch(()=>{});return o;};
     f('blank').onclick=()=>{const o=chosen();freeDialog.close();blankStart(o).catch(e=>status(e.message));};
     f('go').onclick=()=>{const o=chosen();freeDialog.close();freeStart(o).catch(e=>status(e.message));};
     freeDialog.showModal();settleTaps(freeDialog);
@@ -1751,7 +1755,7 @@ export function setupRecorder(root,api){
     const bar=60/bpm*meter,name='New song '+(folders.list.length+1);await whileBusy('Making a blank song…',async()=>{
       await openAudio();await newFolder(silentFile(bar*bars,name),{name,quiet:true});Object.assign(song,{bpm,meter,note,downbeat:0,made:true,snap:'bar',gridSource:'hand'});
       setRegion(0,Math.min(trackLength,bar*Math.min(4,bars)));api.setTempo?.(quarterTempo(song));overview=songShape();await flushSave();refreshInputs();renderSections();renderTakes();renderFolders();draw();});
-    api.show?.('play');decisionChanged();status('Blank song: '+bars+' bars of '+signatureOf(song)+' at '+Math.round(quarterTempo(song))+' BPM. Tap ♩ Click for a metronome, then ● Rec.');
+    api.show?.('play');decisionChanged();status('Blank song: '+bars+' bars of '+signatureOf(song)+' at '+ +quarterTempo(song).toFixed(2)+' BPM. Tap ♩ Click for a metronome, then ● Rec.');
   }
   async function freeStart({bpm,meter,note=4,click}){
     const request=++startRequest;await openAudio();cycle=null;clearDecision();toPlay();api.setTempo?.(quarterTempo({bpm,note}));
@@ -1777,10 +1781,11 @@ export function setupRecorder(root,api){
     const got=api.getExtrasCapture(run.origin+at,len);run.busy=run.busy.then(()=>got).then(buf=>{if(buf&&audible(buf))run.chunks.push({at,len,blob:wav(buf)});}).catch(()=>{});
   }
   function freeEvent(e){
+    if(e.hand!==false&&e.late!=null&&free.late)e={...e,late:e.late-free.late};
     const t=(e.time??ctx.currentTime)-free.origin-(e.hand===false?0:free.late);
     if(t<0&&t>-.15&&e.type==='on'||t>=0){if(t>=0&&!free.begun){free.begun=true;for(const h of free.held.values())free.events.push({...h,t:0});free.held.clear();}
-      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','soft','fade','fresh','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
-    if(e.type==='on')free.held.set(e.id,{type:'on',id:e.id,midi:e.midi,accent:e.accent,ghost:e.ghost,fresh:e.fresh});if(e.type==='off')free.held.delete(e.id);if(e.type==='mute')free.held.clear();if(e.type==='patch'&&e.patch)free.patch=clone(e.patch);
+      const ev={type:e.type,t:Math.max(0,t)};for(const k of ['id','midi','accent','ghost','soft','fade','fresh','late','patch'])if(e[k]!=null)ev[k]=clone(e[k]);free.events.push(ev);return;}
+    if(e.type==='on')free.held.set(e.id,{type:'on',id:e.id,midi:e.midi,accent:e.accent,ghost:e.ghost,fresh:e.fresh,late:e.late});if(e.type==='off')free.held.delete(e.id);if(e.type==='mute')free.held.clear();if(e.type==='patch'&&e.patch)free.patch=clone(e.patch);
   }
   function freeSketch(t){const bar=60/free.bpm*free.meter,whole=Math.floor(t/bar),over=t-whole*bar,
     // Tapping Stop a moment after the bar line shouldn't leave an almost empty bar behind.
@@ -1987,8 +1992,8 @@ export function setupRecorder(root,api){
     const start=Math.max(earliest,Math.min(first,sound?heardFrom():Infinity)),line=api.barLineBefore?.(start),origin=line!=null&&line>=wide&&line<=start+.07?line:Math.max(0,start-.01);
     // Rebuild what was sounding at the first moment, then everything after it.
     const held=new Map(heard.held);let patch=heard.patch||api.getPatch();const events=[];
-    for(const e of log){if(e.time<origin-.002){if(e.type==='patch')patch=e.patch;settle(e,held);continue;}if(e.time>end)break;const x={type:e.type,t:Math.max(0,e.time-origin)};for(const k of ['id','midi','accent','ghost','soft','fade','fresh','patch'])if(e[k]!=null)x[k]=clone(e[k]);events.push(x);}
-    for(const h of held.values())events.unshift({type:'on',id:h.id,midi:h.midi,accent:h.accent,ghost:h.ghost,fresh:h.fresh,t:0});
+    for(const e of log){if(e.time<origin-.002){if(e.type==='patch')patch=e.patch;settle(e,held);continue;}if(e.time>end)break;const x={type:e.type,t:Math.max(0,e.time-origin)};for(const k of ['id','midi','accent','ghost','soft','fade','fresh','late','patch'])if(e[k]!=null)x[k]=clone(e[k]);events.push(x);}
+    for(const h of held.values())events.unshift({type:'on',id:h.id,midi:h.midi,accent:h.accent,ghost:h.ghost,fresh:h.fresh,late:h.late,t:0});
     const bars=Math.max(1,Math.ceil((end-origin)/bar-.1)),chunks=[];
     if(sound){const from=Math.max(0,Math.round((origin-wide)*sound.sampleRate)),n=sound.length-from;if(n>0)chunks.push({at:0,len:n/sound.sampleRate,blob:wav(sound,from,n)});}
     const list=await store('get','ideas').catch(()=>null)||[],id=UID(),n=list.reduce((m,x)=>Math.max(m,+/^Idea (\d+)$/.exec(x.name)?.[1]||0),0)+1,name='Idea '+n,length=end-origin;
@@ -2699,7 +2704,7 @@ export function setupRecorder(root,api){
     const pitch=clamp(asInt(q('[data-note-pitch]').value,36),0,127),dp=pitch-note.on.midi,dt=next-note.on.t,ot=note.on.t;
     const targetID='edited-'+UID(),prevID=note.on.id,actions=work.events.filter(e=>e.id===prevID&&e.t>=ot&&e.t<=note.end);
     let offFound=false;
-    for(const e of actions){if(e===note.on){e.t=next;e.midi=pitch;e.ghost=q('[data-note-ghost]').checked;e.accent=q('[data-note-accent]').checked;e.id=targetID;}
+    for(const e of actions){if(e===note.on){e.t=next;delete e.late;e.midi=pitch;e.ghost=q('[data-note-ghost]').checked;e.accent=q('[data-note-accent]').checked;e.id=targetID;}
       else if(e.type==='off'){e.t=next+length;e.id=targetID;offFound=true;break;}
       else if(e.type==='slide'){e.t=clamp(e.t+dt,next,next+length-.001);e.midi+=dp;e.id=targetID;}}
     if(!offFound)work.events.push({type:'off',id:targetID,t:next+length});
@@ -3188,7 +3193,7 @@ export function setupRecorder(root,api){
           const moved=new Set();for(const n of noteSpans(work)){
             const start=n.on.t,gridStart=song.downbeat-t.start,nearest=gridStart+Math.round((start-gridStart)/step)*step;
             const dt=clamp((nearest-start)*k,-start,work.duration-n.end);
-            for(const e of work.events){if(!moved.has(e)&&e.id===n.on.id&&e.t>=start&&e.t<=n.end){e.t+=dt;moved.add(e);}}}
+            for(const e of work.events){if(!moved.has(e)&&e.id===n.on.id&&e.t>=start&&e.t<=n.end){e.t+=dt;if(e.type==='on'&&e.late)e.late+=dt;moved.add(e);}}}
           version(t,'timing '+Math.round(k*100)+'%',{events:sorted(work.events)});break;}
         case 'comp':comp();break;
         case 'punch':{const base=current();if(!base||!ofTrack(base.sourceKey))throw Error('Choose a take from the current track.');
@@ -3291,7 +3296,9 @@ export function setupRecorder(root,api){
   const stopAll=()=>{stopMix();if(session?.record){void tapRecord().catch(e=>status(e.message));return;}stop();stopAudition();};
   // The synth sound every take was played with, newest first, each one once.
   const takeSounds=()=>{const out=[],seen=new Set();for(const t of [...recent,...song.takes.slice().reverse()])if(t?.patch?.layers?.length===2&&(t.events||[]).some(e=>e.type==='on')){const {name,bpm,tuning,voiceOrigin,...x}=t.patch,k=JSON.stringify(x);if(!seen.has(k)){seen.add(k);out.push({take:t.name||'Take',when:t.when||t.created||0,patch:clone(t.patch)});}}return out;};
-  return {keyAreas:()=>Array.isArray(song.keyMap)?song.keyMap:[],keyAuto(v){if(v==null)return !!song.keyFollow;song.keyFollow=!!v;followed='';const box=q('[data-set="keyFollow"]');if(box)box.checked=!!v;scheduleSave();status(v?'The key follows the song by itself now.':'The key stays where you put it.');},takeSounds,stopAll,mixing:()=>!!mix.player,undoLast,stepName,wholeSong:()=>setPlayRegion(0,trackLength),span,setSpan,stepSpan,spanBy,earSong,playedNotes,heardNotes,setPractice,event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,namedTempo:()=>realSong()?namedTempo():0,realSong,songTempo,beatOne,beatNow:()=>{const t=headNow();if(!(session||fullPlayback)||!Number.isFinite(t))throw Error('Play the song first, then tap right on beat 1.');beatOne(t);},nudgeOne:d=>beatOne(song.downbeat+d),gridKnown:()=>!!song.gridSource,setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
+  return {keyAreas:()=>Array.isArray(song.keyMap)?song.keyMap:[],keyAuto(v){if(v==null)return !!song.keyFollow;song.keyFollow=!!v;followed='';const box=q('[data-set="keyFollow"]');if(box)box.checked=!!v;scheduleSave();status(v?'The key follows the song by itself now.':'The key stays where you put it.');},takeSounds,stopAll,mixing:()=>!!mix.player,undoLast,stepName,wholeSong:()=>setPlayRegion(0,trackLength),span,setSpan,stepSpan,spanBy,earSong,playedNotes,heardNotes,setPractice,event,hear,catchIdea,quickKeep,restartTrack,decisionState,passAction,setRecordMode,onDecision(fn){decisionChanged=fn;fn();},saveReview:()=>keep(reviewTarget()),hearTake,configureReview,reviewState,getBassLine,toggleBassLineAudio,setCountMode,getWaveBuffer:()=>song.made&&bassBuffer?bassBuffer:inputBuffer,setSignature,namedTempo:()=>realSong()?namedTempo():0,realSong,songTempo,beatOne,beatNow:()=>{const t=headNow();if(!(session||fullPlayback)||!Number.isFinite(t))throw Error('Play the song first, then tap right on beat 1.');beatOne(t);},nudgeOne:d=>beatOne(song.downbeat+d),gridKnown:()=>!!song.gridSource,
+    // The recording's own tempo, if it is close to this one: tap 100 and it finds 100.4.
+    matchTempo(near){const b=realSong()&&inputBuffer;if(!b)return null;const r=estimateRhythm(b,0,b.duration,song.meter);if(!r)return null;for(const k of [1,2,.5])if(Math.abs(r.bpm*k/near-1)<.03)return +(r.bpm*k).toFixed(2);return null;},setTempo:v=>{if(session?.record||free)throw Error('Stop recording to change the tempo.');if(!(v>=30&&v<=300))return;stop();song.bpm=v*(song.note===8?2:1);song.gridSource='hand';api.setTempo?.(v);refreshInputs();draw();scheduleSave();decisionChanged();},freeEvents:()=>free?.events||[],openReplay,rateTake,openFix,hearAll:()=>{if(fullPlayback){stop();return;}return playAssembled(false);},inputLocked,skipAhead,setEarly:v=>{flow.early=['0','0.5','1','2','bar','free'].includes(v)?v:'1';saveFlow();},setOverlap:v=>{flow.overlap=v==='fade'?'fade':'blend';saveFlow();},sectionEdges,setSnap,cutSections:cutStructure,setNext:v=>{flow.next=v==='go'?'go':'ask';saveFlow();},prepareTrack:ready,snapTime:grid,
     getMoves:()=>song.moves||={off:false,lanes:[]},setMoves:m=>{song.moves=m;},saveMoves:()=>scheduleSave(),muteDrones:v=>{muteNext=!!v;},
     songTap:()=>ctx?backingDestination():null,setPlayRegion,quickRecord:tapRecord,makeSong:()=>openFree(),justPlay,quickPlay:async()=>{if(cycle?.phase==='play'){stopAudition();return;}await start(false);},
     setRollFrom,setRepeatCount,setAfter:v=>{flow.after=v==='go'?'go':'wait';saveFlow();},setOldTakes:v=>{flow.old=v==='play'?'play':'quiet';saveFlow();},setCountSound:v=>{flow.count=v==='clicks'?'clicks':'silent';saveFlow();},

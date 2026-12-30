@@ -19,7 +19,7 @@ const parameters = {
   spread: ['Unison width', 0, 1, .01], vibrato: ['Vibrato depth', 0, 100, 1, '¢'],
   vibratoRate: ['Vibrato rate', .2, 14, .1, 'Hz'], glide: ['Glide time', 0, 2, .005, 's'],
   altPan: ['Alternate pan', 0, 1, .01],
-  wobble: ['Filter wobble', 0, 4, .01, 'oct'], wobbleRate: ['Wobble rate', .05, 16, .05, 'Hz'], pitchEnv: ['Pitch drop', -24, 48, .1, 'st'], pitchTime: ['Drop time', .005, 1, .005, 's'],
+  wobble: ['Filter wobble', 0, 4, .01, 'oct'], pitchEnv: ['Pitch drop', -24, 48, .1, 'st'], pitchTime: ['Drop time', .005, 1, .005, 's'],
   fmRatio: ['FM pitch (× the note)', .25, 14, .01], fmHold: ['FM that stays', 0, 1, .01],
   morph: ['Morph', 0, 1, .01], morphTime: ['Morph time', .004, 8, .004, 's'], pwm: ['Pulse sway', 0, 1, .01], pwmRate: ['Sway rate', .02, 8, .02, 'Hz'], pw: ['Pulse width', .05, .5, .01],
   dirt: ['Dirt', 0, 1, .01], snarl: ['Snarl', 0, 1, .01], track: ['Brightness follows the key', 0, 1, .01],
@@ -172,6 +172,7 @@ export function setupLab(root, api) {
       if(i===store.openPedal){
         const knobs=node('div','vl-grid');
         for(const [key,param] of Object.entries(def.params)){
+          if(['tremolo','delay'].includes(fx.type)&&(key==='rate'||key==='time')&&fx.sync>0)continue;
           const [label,min,max,step,initial]=param;
           const change=v=>{const patch=copy(api.getPatch());chain(patch)[i][key]=v;linkedChanges(patch,store.route,i,key,v);apply(patch,false);};
           knobs.append(control([label,min,max,step],fx[key]??initial,change,()=>preview()));
