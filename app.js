@@ -164,17 +164,20 @@ async function audio(soft=false){
     if(ctx.state!=='running'){await Promise.race([Promise.resolve(ctx.suspend?.()).then(()=>ctx.resume()).catch(()=>{}),wait(900)]);}
     if(ctx.state!=='running')throw Error('Your phone has paused the sound. Tap again to wake it. If it stays quiet, close and reopen the app.');
   }
-  warmCapture();
+  warmCapture();warmExtras();
   return engine;
 }
 // Ready before the first take, so its opening isn't missed.
 let captureIsWarm=false;
 function warmCapture(){if(ctx&&engine&&!captureJob){captureJob=import('./capture.js').then(m=>m.createCapture(ctx,engine.analyser)).catch(()=>null);void captureJob.finally(()=>{captureIsWarm=true;});}}
-function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null);}
+function warmExtras(){if(ctx&&extras&&!extrasJob)extrasJob=Promise.resolve().then(()=>Promise.all([import('./capture.js'),extras.output()])).then(([m,node])=>m.createCapture(ctx,node,48*1024*1024)).catch(()=>null).then(c=>{if(!c)extrasJob=null;return c;});warmStems();}
+// Which recorder the voices use. If one run comes back empty, the next one uses the backup.
+let stemBackup=read('phase:backup-recorder',false)===true;
+function warmStems(){if(ctx&&extras&&!stemJob)stemJob=Promise.resolve().then(()=>Promise.all([import('./stems.js'),extras.parts()])).then(([m,parts])=>m.createStems(ctx,parts,0,stemBackup)).catch(()=>null).then(c=>{if(!c)stemJob=null;return c;});}
 function recordEvent(e){if(ctx){const x={hand:e.time==null,time:ctx.currentTime,...e};recorder?.hear?.(x);recorder?.event(x);}}
 // The idea catcher keeps the last minute of drones, chords and arps in memory. Synth notes are remembered as notes.
 let ideaJob,ideaStems;
-function warmIdeas(){if(ctx&&extras&&!ideaStems)ideaStems=Promise.all([import('./stems.js'),extras.parts()]).then(([m,parts])=>m.createStems(ctx,parts,42)).then(async c=>{if(c&&!await c.start()){ideaStems=null;return null;}return c;}).catch(()=>{ideaStems=null;return null;});
+function warmIdeas(){if(ctx&&extras&&!ideaStems)ideaStems=Promise.all([import('./stems.js'),extras.parts()]).then(([m,parts])=>m.createStems(ctx,parts,42,stemBackup)).then(async c=>{if(c&&!await c.start()){ideaStems=null;return null;}return c;}).catch(()=>{ideaStems=null;return null;});
   if(ctx&&extras&&!ideaJob)ideaJob=Promise.all([import('./capture.js'),extras.output()]).then(([m,node])=>m.createCapture(ctx,node,15*1024*1024)).then(async c=>{if(c&&!await c.start()){ideaJob=null;return null;}return c;}).catch(()=>{ideaJob=null;return null;});}
 // One undo for everything you make: synth, arps and drones. It starts once they are all here.
 let undoer=null;
@@ -220,8 +223,7 @@ const api = {
       warmExtras();
       extrasCapture=extrasJob?await extrasJob:null;await extrasCapture?.start();
     } catch {extrasCapture=null;}})(),(async()=>{try {
-      if(!stemJob&&extras){await audio();stemJob=Promise.all([import('./stems.js'),extras.parts()]).then(([m,parts])=>m.createStems(ctx,parts)).catch(()=>null);}
-      stemService=stemJob?await stemJob:null;if(!stemService)stemJob=null;await stemService?.start();
+      await audio();warmStems();stemService=stemJob?await stemJob:null;await stemService?.start();
     } catch {stemService=null;}})()]);
   },
   stopLiveCapture:()=>{captureService?.stop();extrasCapture?.stop();stemService?.stop();},
@@ -229,8 +231,15 @@ const api = {
   getStems:(start,duration,keep)=>stemService?.slice(start,duration,keep)??Promise.resolve(null),
   getLiveCapture:(start,duration)=>captureService?.slice(start,duration)??Promise.resolve(null),
   // Drones, chords and the beat are captured on their own bus so a take can carry them.
-  extrasSounding:t0=>!!extras?.sounding?.(t0),
-  getExtrasCapture:(start,duration)=>extrasCapture?.slice(start,duration,{patch:true})??Promise.resolve(null),
+  extrasSounding:()=>!!extras,   // always look. What turns out silent is dropped later
+  wasSounding:t0=>!!extras?.sounding?.(t0),
+  recorderKind:()=>stemService?stemService.kind:'none',
+  // Something played and nothing was caught: use the other recorder from now on.
+  captureFailed(){stemBackup=!stemBackup;store('phase:backup-recorder',stemBackup);stemJob=null;stemService=null;ideaStems=null;warmStems();},
+  async getExtrasCapture(start,duration){
+    const stems=stemService,whole=await extrasCapture?.slice(start,duration,{patch:true,least:.9}).catch(()=>null)??null;if(whole)return whole;
+    return await stems?.mix(start,duration).catch(()=>null)??await extrasCapture?.slice(start,duration,{patch:true,least:.01}).catch(()=>null)??null;
+  },
   getSettings:()=>({key:{...selection},transpose,transposeOrigin,shift,range:padRange.snapshot(),tuning:songTuning}),
   restoreSettings:s=>{
     if(!s?.key)return;

@@ -62,8 +62,8 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     // Only the last run is still needed. Older sound would just fill the phone's memory.
     blocks = blocks.filter(b => b.session >= session - 1); bytes = blocks.reduce((n, b) => n + b.pcm.byteLength, 0);
     const ok = await send('start', session);
-    if (!ok && epoch === session) {running = false;detach();}
-    return ok;
+    // A busy phone answers late. The recorder still got the message, so it stays connected.
+    return ok || !failed;
   }
   async function stop() {
     if (!running) return;
@@ -80,7 +80,7 @@ export async function createCapture(ctx, analyser, budget = memoryBudget) {
     if (count <= 0 || count * 4 > budget || last > Math.ceil((ctx.currentTime + .4) * rate)) return null;
     const session = epoch;
     // Even after stop, the acknowledgement is a barrier for the final partial worklet chunk.
-    if ((running || wired) && !(await send('flush', session, {end:last}))) return null;
+    if ((running || wired) && !(await send('flush', session, {end:last})) && !patch) return null;
     const chunks = [];
     let cursor = first;
     for (const block of blocks) {
