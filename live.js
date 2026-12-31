@@ -59,15 +59,21 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
     }) };
   }
   function draw(force = false) {
-    if (!here()) return; controls(); const r = board.getBoundingClientRect(); if (r.width < 40 || r.height < 40) return; const p = plan(r.width, r.height), now = JSON.stringify([p, scale(), DRONES.map(i => kit.drone(i)?.name), kit.follows(), api.padOct.at()]);
+    if (!here()) return; controls(); const r = board.getBoundingClientRect(); if (r.width < 40 || r.height < 40) return; const p = plan(r.width, r.height), now = JSON.stringify([p, scale(), DRONES.map(i => kit.drone(i)?.name), kit.follows(), api.padOct.at(), kit.hasSecond(), !!kit.anyDrone()]);
     const menus = kit.menuSig(), fill = () => { headSig = menus; heads.replaceChildren(...p.cols.flat().flatMap(x => x.v === 'arp' ? [arpHead(), headOf(x), ...(kit.hasSecond() ? arp2Heads() : [])] : [headOf(x)])); }; if (now === sig && !force) { if (menus !== headSig && !heads.contains(document.activeElement)) fill(); lights(); return; } sig = now; board.classList.toggle('wide', p.wide && p.cols.length > 1); board.replaceChildren(...p.cols.map(c => { const col = el('div', 'lv-col'); col.append(...c.map(panel)); return col; })); fill(); lights();
   }
   function panel({ v, per, rows, notes }) {
     const box = el('section', 'lv-panel v-' + v), keys = el('div', 'lv-keys'), { root } = scale(); box.style.flexGrow = rows; box.dataset.v = v; box.setAttribute('aria-label', name(v));
     keys.style.gridTemplateColumns = 'repeat(' + per + ',minmax(0,1fr))'; keys.style.gridTemplateRows = 'repeat(' + rows + ',minmax(0,1fr))';
     for (let r = rows - 1; r >= 0; r--) for (let c = 0; c < per; c++) { const m = notes[r * per + c], b = el('button', 'lv-key' + ((m - root) % 12 === 0 ? ' root' : ''), noteName(m)); b.type = 'button'; b.dataset.m = m; b.setAttribute('aria-label', name(v) + ' ' + noteName(m)); if (set.all && !(scales[api.getKey().scale] || scales.major).includes((((m - root) % 12) + 12) % 12)) b.classList.add('outside'); keys.append(b); }
-    box.append(keys); return box;
+    const first = list().includes('arp') ? 'arp' : list().find(x => typeof x === 'number'); if (v === first && (v === 'arp' && kit.hasSecond() || kit.anyDrone())) box.append(arpPower(v === 'arp' && kit.hasSecond())); box.append(keys); return box;
   }
+  // With two arps, each has its own on and off right above their keys.
+  function arpPower(two) { const r = el('div', 'lv-power'); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Arps on and off'); if (two) for (const { w } of kit.arps()) { const b = btn('', () => { kit.arpPower(w, kit.arps()[w - 1].on); lights(); }); b.dataset.w = w; b.append(el('b'), el('span')); r.append(b); }
+    // Whether the drones go where the arp goes. Off, a drone button still plays the whole chord.
+    if (kit.anyDrone()) { const b = btn('', () => { const on = !kit.followsArp(); if (!on && set.go < 2 && kit.anyDrone() > 1) { set.go = Math.min(3, kit.anyDrone()); keep(); } kit.followArp(on); lights(); }, 'fol'); b.dataset.w = 'f'; b.append(el('b'), el('span')); r.append(b); }
+    r.style.gridTemplateColumns = 'repeat(' + r.children.length + ',minmax(0,1fr))'; showPower(r); return r; }
+  function showPower(r) { if (!r) return; const l = kit.arps(); for (const b of r.children) { const f = b.dataset.w === 'f'; if (!f && !l[b.dataset.w - 1]) continue; const a = f ? { w: '🔗', name: kit.followsArp() ? 'Drones follow' : 'Drones stay', on: kit.followsArp() } : l[b.dataset.w - 1], t = f ? '🔗' : (a.on ? '● ' : '○ ') + a.w + (a.on ? ' ON' : ' OFF'); if (b.firstChild.textContent !== t) b.firstChild.textContent = t; if (b.lastChild.textContent !== a.name) b.lastChild.textContent = a.name; mark(b, a.on); b.setAttribute('aria-label', f ? 'Drones follow the arp, ' + (a.on ? 'on' : 'off') : 'Arp ' + a.w + ', ' + a.name + ', ' + (a.on ? 'on' : 'off')); } }
   // Its sound, what it follows and its octave: one line for each voice, in the menu.
   function headOf({ v, notes }) {
     const head = el('div', 'lv-head v-' + v); head.dataset.v = v;
@@ -85,6 +91,7 @@ export function setupLive({ host, api, kit, scales, noteName, read, store, recor
   }
   function lights() {
     if (!here()) return; for (const box of board.querySelectorAll('.lv-panel')) { const v = box.dataset.v; follow(box, v); const on = v === 'synth' ? new Set([...held.values(), ...[...fingers.values()].filter(f => f.v === 'synth').map(f => f.m)]) : v === 'arp' ? new Set(kit.arpHeld()) : new Set([kit.root(+v)]); for (const b of box.querySelectorAll('.lv-key')) { const is = on.has(+b.dataset.m); b.classList.toggle('on', is); b.setAttribute('aria-pressed', String(is)); } }
+    showPower(board.querySelector('.lv-power'));
     for (const b of top.querySelectorAll('[data-v]')) b.classList.toggle('live', b.dataset.v === 'arp' ? kit.arpHeld().length > 0 : b.dataset.v !== 'synth' && kit.root(+b.dataset.v) != null);
   }
 
