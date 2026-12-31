@@ -57,7 +57,7 @@ export function setupLibrary({ api, extras, status }) {
   box.addEventListener('input', e => { if (e.target.dataset.l === 'name') name = e.target.value; });
   box.addEventListener('submit', e => {
     e.preventDefault(); const K = kinds[kind], list = K.list(), wanted = (name.trim() || fresh(K)).slice(0, 60), final = copyName(wanted, list.map(v => v.name)), entry = { ...clone(K.now()), name: final, when: Date.now() }; delete entry.saved; if (kind === 'synth') entry.voiceOrigin = 'saved';
-    if (store(K, [entry, ...list], 'Saved “' + final + '”.' + (final !== wanted ? ' That name was taken, so I added a number.' : ''), list)) { K.saved(entry); name = fresh(K); told(final); } document.activeElement?.blur(); draw();
+    extras().atOnce(() => { if (store(K, [entry, ...list], 'Saved “' + final + '”.' + (final !== wanted ? ' That name was taken, so I added a number.' : ''), list)) { K.saved(entry); name = fresh(K); told(final); } }); document.activeElement?.blur(); if (box.open) draw();
   });
   box.addEventListener('click', e => {
     if (e.target === box) { box.close(); return; } const b = e.target.closest('button[data-l]'); if (!b) return; const K = kinds[kind], list = K.list(), i = +(b.closest('li')?.dataset.i ?? -1), v = list[i];
@@ -67,7 +67,7 @@ export function setupLibrary({ api, extras, status }) {
       rename: () => { const to = prompt('New name', v.name)?.trim().slice(0, 60); if (!to || to === v.name) return; const was = K.origin() === v.name, final = copyName(to, list.filter(x => x !== v).map(x => x.name)); if (store(K, list.map(x => x === v ? { ...x, name: final } : x), 'Renamed to “' + final + '”.', list) && was) K.saved({ name: final }); open = -1; },
       delete: async () => { open = -1; if (kind === 'synth' || kind === 'drone' || kind === 'arp') { if (works()) await remember(kind, v, true); const back = toTrash([[kind, v]]); if (!back) mark('This phone has no room for the trash, so nothing was deleted.'); else { mark('“' + v.name + '” is in the trash, in 📁 Sounds.', back); dispatchEvent(new Event('phase-library')); } } else store(K, list.filter(x => x !== v), 'Deleted “' + v.name + '”.', list); },
       export: () => { const all = Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])); download(new Blob([JSON.stringify({ format: 'phase-salvage-sounds', version: 1, patterns: extras().allPatterns(), ...all })], { type: 'application/json' }), 'Phase-Salvage-sounds.json'); mark('Backed up ' + Object.values(all).flat().length + ' saved sounds.'); } }[b.dataset.l];
-    act?.(); if (box.open && b.dataset.l !== 'tab') draw();
+    if (b.dataset.l === 'update') extras().atOnce(act); else act?.(); if (box.open && b.dataset.l !== 'tab') draw();
   });
   box.addEventListener('change', async e => {
     if (e.target.dataset.l !== 'import' || !e.target.files[0]) return;

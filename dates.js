@@ -1,7 +1,9 @@
 // Phase Salvage · when a preset was last saved or changed, said the same way everywhere.
+// Making a date formatter is slow and every menu needs dozens of dates, so there is one of each, made once.
+const SHORT = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, thisYear = new Intl.DateTimeFormat('en-US', SHORT), anyYear = new Intl.DateTimeFormat('en-US', { ...SHORT, year: 'numeric' });
 export function whenText(ms) {
-  if (!Number.isFinite(+ms) || !+ms) return ''; const d = new Date(+ms), o = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }; if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
-  return d.toLocaleString('en-US', o);
+  if (!Number.isFinite(+ms) || !+ms) return ''; const d = new Date(+ms);
+  return (d.getFullYear() === new Date().getFullYear() ? thisYear : anyYear).format(d);
 }
 export const stamp = v => whenText(v?.when) || 'no date';
 // The sounds you saved last lead every menu, so a new one is right there.
