@@ -51,6 +51,11 @@ export function setupLibrary({ api, extras, status }) {
   // Saved: the sheet gets out of the way and says where the sound is.
   const WHERE = { synth: 'It’s at the top of the sound menu.', drone: 'It’s at the top of the drone menu.', arp: 'It’s at the top of the arp menu.', dset: 'Find it under 💾, Drone set.', setup: 'Find it in Build → Song → Open.' };
   const told = n => { dispatchEvent(new Event('phase-library')); box.close(); extras()?.nudge?.('Saved “' + n + '”. ' + WHERE[kind]); };
+  // One tap from a step's shelf. Gives back the name it was saved under, or '' when the phone has no room.
+  function keep(which, wanted, to = '') {
+    const K = kinds[which], list = K.list(), now = K.now(); if (!now) return ''; const name = to || copyName(wanted, [...list.map(v => v.name), ...(which === 'synth' ? presets.map(v => v.name) : [])]), entry = { ...clone(now), name, when: Date.now() }, before = to && list.find(v => v.name === to); delete entry.saved; if (which === 'synth') entry.voiceOrigin = 'saved';
+    if (K.put([entry, ...list.filter(v => !to || v.name !== to)]) === false) return ''; if (before) remember(which, { ...clone(before), name: (to + ' · before update').slice(0, 60) }); extras().atOnce(() => K.saved(entry)); return name;
+  }
   const mark = (text, back = null) => { note = text; undo = back; status(text); };
   const store = (K, list, text, before) => { if (K.put(list) === false) { mark('This phone has no room to save it. Delete something, or back up to a file.'); return false; } mark(text, before ? () => K.put(before) : null); return true; };
   function show(which = kind) { kind = kinds[which] ? which : 'synth'; open = -1; undo = null; note = ''; name = fresh(kinds[kind]); draw(); if (!box.open) box.showModal(); box.scrollTop = 0; }
@@ -110,5 +115,5 @@ export function setupLibrary({ api, extras, status }) {
   function stash(wanted) { const K = kinds.setup, list = K.list(), entry = { ...clone(K.now()), name: copyName(wanted, list.map(v => v.name)), when: Date.now() }; return K.put([entry, ...list]) === false ? false : entry; }
   // A whole setup, put on without touching the saved list. Songs use it to bring their own sounds back.
   function wear(e, kept = false) { if (!kept) keepCombo(); api.setPatch({ ...clone(e.patch), bpm: api.songTempo?.() || e.patch.bpm }); extras().applySetup(clone(e.play)); if (e.settings) api.restoreSettings?.(clone(e.settings)); const l = e.levels || {}; api.setBassVolume?.(l.bass ?? 1); api.setDroneVolume?.(l.drone ?? 1); }
-  return { keepCombo, combos, wearCombo, bring, lists: () => Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])), swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
+  return { keep, keepCombo, combos, wearCombo, bring, lists: () => Object.fromEntries(Object.entries(kinds).map(([k, x]) => [k, x.list()])), swap, open: show, openFile, edited, stash, snapshot: () => clone(snapshot()), wear, load: (k, e) => kinds[k].load(e), drones: kinds.drone.list };
 }

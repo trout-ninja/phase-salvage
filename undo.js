@@ -6,7 +6,8 @@ const MOST = 100, JOIN = 700, wave = v => WAVE_LIST.find(w => w[0] === v)?.[1] |
 // list: [name, x => what it says]. Names what differs, in the words the knobs use.
 export function differ(list, a, b) {
   const out = []; for (const [name, say] of list) { let p, q; try { p = String(say(a)); q = String(say(b)); } catch { continue; } if (p !== q && !out.some(o => o[0] === name)) out.push([name, p, q]); }
-  if (!out.length) return ''; if (out.length === 1) return out[0][0] + ' ' + out[0][1] + ' → ' + out[0][2]; if (out.length === 2) return out[0][0] + ' and ' + out[1][0]; return out[0][0] + ', ' + out[1][0] + ' and ' + (out.length - 2) + ' more';
+  for (const o of out) if (/^o:/.test(o[1] + o[2]) || /^o:/.test(o[2])) { o[1] = /^o:/.test(o[1]) ? 'its own' : o[1]; o[2] = /^o:/.test(o[2]) ? 'its own' : o[2]; }
+  if (!out.length) return ''; if (out.length === 1 && out[0][1] === out[0][2]) return out[0][0] + ' changed'; if (out.length === 1) return out[0][0] + ' ' + out[0][1] + ' → ' + out[0][2]; if (out.length === 2) return out[0][0] + ' and ' + out[1][0]; return out[0][0] + ', ' + out[1][0] + ' and ' + (out.length - 2) + ' more';
 }
 const fx = (p, t) => Math.max(0, ...[...(p.pedals || []), ...p.layers.filter(l => l.enabled !== false).flatMap(l => l.pedals || [])].filter(x => x.type === t && x.enabled !== false).map(x => x.mix || 0));
 export function describeSynth(a, b) {
