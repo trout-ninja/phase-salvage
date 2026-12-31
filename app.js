@@ -631,7 +631,7 @@ function reflectHistory(){document.querySelectorAll('[data-history]').forEach(b=
 window.addEventListener('phase-history',reflectHistory);reflectHistory();
 setKey(selection);updateVoicePicker();
 api.labExtras=document.createElement('div');api.labExtras.className='px-labhost';
-const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;api.openFile=library.openFile;api.deepFold=k=>extras.deepFold(k);$('#save-sound').onclick=()=>library.open(extras?.splitOn?.()?'drone':'synth');
+const library=setupLibrary({api,extras:()=>extras,status});api.library=library.open;api.openFile=library.openFile;api.deepFold=k=>extras.deepFold(k);$('#save-sound').onclick=()=>library.open('synth');
 // A dot on the button means the sound has changes you haven't saved.
 let editTimer;const markEdited=()=>{clearTimeout(editTimer);editTimer=setTimeout(()=>$('#save-sound').classList.toggle('edited',library.edited()),300);};patchSubs.add(markEdited);window.addEventListener('phase-library',markEdited);markEdited();$('#transpose').checked=transpose;
 api.warmExtras=warmExtras;api.show=show;const openGuide=setupGuide($('#quick-guide'));api.running=()=>extras?.running();api.bringBack=r=>extras?.bringBack(r);api.guide=id=>{show('manual');openGuide(id,()=>show('song'));};$('#help').addEventListener('click',()=>openGuide(''));api.hush=()=>extras?.stopAll();api.hushDrones=on=>extras?.hushed?.(on);api.dronePlayed=t0=>!!extras?.dronePlayed?.(t0);api.makeSong=()=>recorder?.makeSong().catch(e=>status(e.message));

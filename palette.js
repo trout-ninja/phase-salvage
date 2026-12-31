@@ -4,48 +4,64 @@ const el = (t, c, x) => { const n = document.createElement(t); if (c) n.classNam
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, clone = x => JSON.parse(JSON.stringify(x)), flat = x => x && typeof x === 'object' ? Array.isArray(x) ? x.map(flat) : Object.fromEntries(Object.keys(x).filter(k => x[k] !== undefined && k !== 'bpm').sort().map(k => [k, flat(x[k])])) : x, same = (a, b) => JSON.stringify(flat(a)) === JSON.stringify(flat(b));
 const SIGN = { synth: '♪', arp: '⁙', drone: '∿' }, KIND = { synth: 'Synth', arp: 'Arp', drone: 'Drone' }, MOST = 24, hz = f => f >= 1000 ? +(f / 1000).toFixed(1) + ' kHz' : Math.round(f / 10) * 10 + ' Hz';
 export function setupPalette({ api, extras, recorder, status }) {
-  const P = extras.paint, on = { synth: null, arp: null, drone: null }, view = () => document.body.dataset.view, folder = () => recorder.trackInfo().folderId || 'none', all = () => read('phase:palettes', {});
+  const P = extras.paint, on = {}, slot = p => p.kind === 'drone' ? 'd' + p.seat : p.kind, isOn = p => on[slot(p)] === p.id, view = () => document.body.dataset.view, folder = () => recorder.trackInfo().folderId || 'none', all = () => read('phase:palettes', {});
   const pageKind = () => ({ arp: 'arp', drones: 'drone' }[view()] || 'synth'), list = () => all()[folder()] || [];
   function put(l) { const a = all(), ids = new Set(recorder.songList().map(f => f.id)); for (const k of Object.keys(a)) if (!ids.has(k) && k !== folder()) delete a[k]; if (l.length) a[folder()] = l; else delete a[folder()]; try { localStorage.setItem('phase:palettes', JSON.stringify(a)); return true; } catch { status('This phone has no room for another paint. Take one off first.'); return false; } }
   let clockB = null; const strip = el('div', 'pal-strip'), tray = el('section', 'pal-tray'); tray.hidden = true; tray.setAttribute('aria-label', 'Palette'); strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Palette'); document.querySelector('header.chrome nav').before(strip); document.body.append(tray);
   let looking = null;   // the paint, or the current sound, that Analyze is about
 
   /* what you change about a paint stays in it */
+  // on: which paint is on the synth, on the arp, and in each drone place. Each place has its own, so several drones can be on at once.
   let trial = false;   // a paint added while ideas play may not be what is on once they are over
   function settle() {
-    if (trial && !api.auditioning?.()) { trial = false; const l = list(); for (const k of ['synth', 'arp', 'drone']) { const p = l.find(x => x.id === on[k]); if (p && !same(P.now(k, p.seat), p.x)) on[k] = null; } }
-    const l = list(); let moved = false; for (const k of ['synth', 'arp', 'drone']) { const p = l.find(x => x.id === on[k]); if (!p) { on[k] = null; continue; } const now = P.now(k, p.seat); if (!now || now.name !== p.x.name) { on[k] = null; moved = true; continue; } if (!same(now, p.x)) { p.x = now; p.touched = !same(now, p.first); p.hue = P.hue(k, now); moved = 'save'; } }
+    if (trial && !api.auditioning?.()) { trial = false; const l = list(); for (const k of Object.keys(on)) { const p = l.find(x => x.id === on[k]); if (p && !same(P.now(p.kind, p.seat), p.x)) on[k] = null; } }
+    const l = list(); let moved = false; for (const k of Object.keys(on)) { if (!on[k]) continue; const p = l.find(x => x.id === on[k]); if (!p || slot(p) !== k) { on[k] = null; continue; } const now = P.now(p.kind, p.seat); if (!now || now.name !== p.x.name) { on[k] = null; moved = true; continue; } if (!same(now, p.x)) { p.x = now; p.touched = !same(now, p.first); p.hue = P.hue(p.kind, now); moved = 'save'; } }
     if (moved === 'save') put(l); if (moved) draw();
   }
-  setInterval(() => { if (!document.hidden && !api.auditioning?.() && (on.synth || on.arp || on.drone)) settle(); }, 1200); addEventListener('pagehide', settle);
+  // A sound that came on some other way, and is one of your paints, lights up too.
+  function adopt() { if (api.auditioning?.()) return; const l = list(); let moved = false; const places = P.seats(); for (const p of l) { if (isOn(p)) continue; if (p.kind !== 'drone') { if (!on[p.kind] && same(P.now(p.kind), p.x)) on[p.kind] = p.id; continue; } const at = places.find(([i, n]) => n && n === p.x.name && !on['d' + i] && same(P.now('drone', i), p.x)); if (at) { if (p.seat !== at[0]) { p.seat = at[0]; moved = true; } on['d' + at[0]] = p.id; } } if (moved) put(l); }
+  setInterval(() => { if (!document.hidden && !api.auditioning?.() && Object.values(on).some(Boolean)) settle(); }, 1200); addEventListener('pagehide', settle);
   function add(kind = pageKind(), { name, why, quiet, x, fresh, seat } = {}) {
-    if (api.auditioning?.()) trial = true; const was = on[kind]; if (fresh) on[kind] = null; settle(); const l = list(), now = x || P.now(kind); if (!now) { status(kind === 'drone' ? 'Pick a drone first, then add it.' : 'There’s nothing to add yet.'); return false; } const twin = l.find(x => x.kind === kind && same(x.x, now)); if (twin) { on[kind] = fresh ? was : twin.id; draw(); if (!quiet) status('“' + twin.name + '” is already in your palette.'); return true; }
+    if (api.auditioning?.()) trial = true; const place = kind === 'drone' ? seat ?? P.from() : 0, at = kind === 'drone' ? 'd' + place : kind, was = on[at]; if (fresh) on[at] = null; settle(); const l = list(), now = x || (kind === 'drone' ? P.now(kind, place) : P.now(kind)); if (!now) { status(kind === 'drone' ? 'Pick a drone first, then add it.' : 'There’s nothing to add yet.'); return false; } const twin = l.find(x => x.kind === kind && same(x.x, now)); if (twin) { if (kind === 'drone' && !isOn(twin)) { twin.seat = place; put(l); } if (kind !== 'drone' || twin.seat === place) on[at] = fresh ? was : twin.id; draw(); if (!quiet) status('“' + twin.name + '” is already in your palette.'); return true; }
     if (l.length >= MOST) { status('Your palette is full. Take one off to add another.'); return false; } let label = (name || now.name || 'My sound').slice(0, 24); for (let n = 2; l.some(x => x.name === label); n++) label = (name || now.name || 'My sound').slice(0, 21) + ' ' + n;
-    const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name: label, why: why || '', x: now, first: clone(now), hue: P.hue(kind, now), ...(kind === 'drone' ? { seat: seat ?? P.seat() } : {}) }; if (!put([...l, p])) { on[kind] = was; return false; } on[kind] = fresh ? was : p.id; draw(); if (!quiet) status('🎨 “' + label + '” is in your palette.'); return true;
+    const p = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, name: label, why: why || '', x: now, first: clone(now), hue: P.hue(kind, now), ...(kind === 'drone' ? { seat: place } : {}) }; if (!put([...l, p])) { on[at] = was; return false; } on[at] = fresh ? was : p.id; draw(); if (!quiet) status('🎨 “' + label + '” is in your palette.'); return true;
   }
-  function use(p) {
-    settle(); const fresh = list().find(x => x.id === p.id); if (!fresh) return; p = fresh; const now = P.now(p.kind, p.seat); if (on[p.kind] === p.id && now && same(now, p.x)) { P.play(p.kind, p.seat); return; }
+  // place: where a drone should go. Without one it takes the empty place you are on, or the next empty one. When all are full, you say which.
+  function use(p, place = null) {
+    settle(); const fresh = list().find(x => x.id === p.id); if (!fresh) return; p = fresh; const drone = p.kind === 'drone', lit = isOn(p);
+    if (lit && (place == null || place === p.seat)) { if (drone && view() === 'drones') P.show(p.seat); P.play(p.kind, p.seat); return; }
+    let seat = 0; if (drone) { const s = P.seats(), here = P.seat(); seat = place ?? (s.find(([i, n]) => i === here && !n) || s.find(([, n]) => !n))?.[0]; if (seat == null) { asking = p.id; tray.hidden = false; document.body.classList.add('palette-on'); draw(); status('All your places are full. Tap 1, 2 or 3 to say which one “' + p.name + '” takes.'); return; } }
+    asking = ''; const at = drone ? 'd' + seat : p.kind, there = P.now(p.kind, seat);
     // A sound you had changed, and that isn’t a paint yet, becomes one first. Nothing you made gets painted over.
-    if (!on[p.kind] && now && P.dirty(p.kind, p.kind === 'drone' ? P.seat() : 0)) add(p.kind, { why: 'Yours, with your changes.', quiet: true });
-    const seat = p.kind === 'drone' ? P.seat() : 0; if (p.kind === 'drone' && seat !== p.seat) { const l = list(), q = l.find(x => x.id === p.id); q.seat = seat; put(l); } P.wear(p.kind, clone(p.x), seat);
+    if (!on[at] && there && P.dirty(p.kind, seat)) add(p.kind, { why: 'Yours, with your changes.', quiet: true, ...(drone ? { seat } : {}) });
+    if (lit && drone) { const from = p.seat; on['d' + from] = null; P.clear(from); }   // it moves
+    if (drone) { const l = list(); l.find(x => x.id === p.id).seat = seat; put(l); } P.wear(p.kind, clone(p.x), seat);
     // The name may be trimmed on the way in, and a second voice may have stayed; what is on now is what this paint is.
-    const l = list(), q = l.find(x => x.id === p.id); q.x = P.now(p.kind, seat) || q.x; put(l); on[p.kind] = p.id; draw(); status(SIGN[p.kind] + ' ' + p.name + (p.kind === 'drone' ? ' on drone ' + (seat + 1) : ''));
+    const l = list(), q = l.find(x => x.id === p.id); q.x = P.now(p.kind, seat) || q.x; put(l); on[at] = p.id; draw(); status(SIGN[p.kind] + ' ' + p.name + (drone ? ' is drone ' + (seat + 1) : ''));
   }
-  function drop(p) { const l = list(), i = l.findIndex(x => x.id === p.id); if (i < 0) return; const gone = l.splice(i, 1)[0]; put(l); if (on[p.kind] === p.id) on[p.kind] = null; if (looking?.id === p.id) looking = null; draw(); extras.nudge('“' + gone.name + '” is off your palette. The sound itself stays on.', [['↶ Put it back', () => { const b = list(); b.splice(i, 0, gone); put(b); draw(); }]], 8000); }
-  function back(p) { const l = list(), q = l.find(x => x.id === p.id); q.x = clone(q.first); delete q.touched; q.hue = P.hue(q.kind, q.x); put(l); if (on[q.kind] === q.id) { on[q.kind] = null; use(q); } draw(); }
+  let asking = '';
+  // The places of a drone paint. Tap one to put it there, tap a lit one to take it off.
+  function places(p) {
+    const r = el('div', 'pal-places' + (asking === p.id ? ' ask' : '')); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Places for ' + p.name);
+    for (const [i, n] of P.seats()) { const here = isOn(p) && p.seat === i, b = btn(String(i + 1), () => { settle(); const q = list().find(x => x.id === p.id); if (!q) return; if (isOn(q) && q.seat === i) { on['d' + i] = null; P.clear(i); draw(); return; } use(q, i); }, here ? 'on' : n ? 'full' : '', here ? 'Take ' + p.name + ' off drone ' + (i + 1) : 'Make ' + p.name + ' drone ' + (i + 1) + (n ? ', in place of ' + n : '')); b.setAttribute('aria-pressed', String(here)); r.append(b); } return r;
+  }
+  // For an empty drone page: your palette drones, right there.
+  function picks(i) { const l = list().filter(p => p.kind === 'drone' && !isOn(p)); if (!l.length) return []; const box = el('div', 'pal-picks'); for (const p of l) { const b = btn('', () => use(p, i), 'pal-dab'); b.style.setProperty('--h', p.hue); b.append(el('i', '', SIGN.drone), el('span', '', p.name)); box.append(b); } return [el('p', 'pal-from', '🎨 From your palette'), box]; }
+  function drop(p) { const l = list(), i = l.findIndex(x => x.id === p.id); if (i < 0) return; const gone = l.splice(i, 1)[0]; put(l); for (const k of Object.keys(on)) if (on[k] === p.id) on[k] = null; if (looking?.id === p.id) looking = null; draw(); extras.nudge('“' + gone.name + '” is off your palette. The sound itself stays on.', [['↶ Put it back', () => { const b = list(); b.splice(i, 0, gone); put(b); draw(); }]], 8000); }
+  function back(p) { const l = list(), q = l.find(x => x.id === p.id); q.x = clone(q.first); delete q.touched; q.hue = P.hue(q.kind, q.x); put(l); if (isOn(q)) { on[slot(q)] = null; use(q, q.kind === 'drone' ? q.seat : null); } draw(); }
 
   /* the strip on Build and Lab, and the tray with everything */
   function draw() {
-    const l = list(), k = pageKind(), row = el('div', 'pal-row'); for (const p of [...l].sort((a, b) => (b.kind === k) - (a.kind === k))) { const b = btn('', () => use(p), 'pal-dab' + (on[p.kind] === p.id ? ' on' : '') + (p.kind === k ? '' : ' other'), KIND[p.kind] + ': ' + p.name); b.style.setProperty('--h', p.hue); b.append(el('i', '', SIGN[p.kind]), el('span', '', p.name)); b.setAttribute('aria-pressed', String(on[p.kind] === p.id)); row.append(b); }
+    adopt(); const l = list(), k = pageKind(), row = el('div', 'pal-row'); for (const p of [...l].sort((a, b) => (b.kind === k) - (a.kind === k))) { const b = btn('', () => use(p), 'pal-dab' + (isOn(p) ? ' on' : '') + (p.kind === k ? '' : ' other'), KIND[p.kind] + ': ' + p.name); b.style.setProperty('--h', p.hue); b.append(el('i', '', p.kind === 'drone' && isOn(p) ? String(p.seat + 1) : SIGN[p.kind]), el('span', '', p.name)); b.setAttribute('aria-pressed', String(isOn(p))); row.append(b); }
     if (!l.length) row.append(el('small', '', 'Your palette · sounds you like land here')); const was = strip.querySelector('.pal-row')?.scrollLeft || 0; strip.replaceChildren(btn('🎨', () => toggle(), 'pal-open' + (tray.hidden ? '' : ' on'), 'Open the palette'), btn('＋', () => add(), 'pal-add', 'Add the ' + KIND[k].toLowerCase() + ' you have on now'), row, ...(api.beatClock ? [clockB ||= api.beatClock('in-build')] : []), btn('✨', () => api.advise.toggle(), 'pal-look', 'Ideas for whatever you are building')); row.scrollLeft = was;
     if (!tray.hidden) drawTray();
   }
-  function toggle(show = tray.hidden) { tray.hidden = !show; if (!show) looking = null; document.body.classList.toggle('palette-on', show); draw(); }
+  function toggle(show = tray.hidden) { tray.hidden = !show; if (!show) { looking = null; asking = ''; } document.body.classList.toggle('palette-on', show); draw(); }
   function drawTray() {
     const at = tray.scrollTop, top = el('div', 'pal-top'); top.append(el('h2', '', looking ? 'How it fits your song' : '🎨 Palette')); if (looking) top.append(btn('‹ Palette', () => { looking = null; drawTray(); })); top.append(btn('✕', () => toggle(false), '', 'Close the palette')); if (looking) { tray.replaceChildren(top, looking.page || el('p', 'pal-busy', 'Listening…')); return; }
-    const l = list(), body = el('div', 'pal-list'), adds = el('div', 'pal-adds'); for (const k of ['synth', 'arp', 'drone']) if (P.now(k)) adds.append(btn('＋ ' + KIND[k] + ' now on', () => add(k)));
-    for (const p of l) { const r = el('div', 'pal-item' + (on[p.kind] === p.id ? ' on' : '')), b = btn('', () => use(p), 'pal-use'); r.style.setProperty('--h', p.hue); b.append(el('b', '', SIGN[p.kind] + ' ' + p.name), el('small', '', (on[p.kind] === p.id ? 'On now. ' : '') + (p.touched ? 'Holds your changes. ' : '') + (p.why || KIND[p.kind]))); const more = el('div', 'pal-more'); more.append(btn('🔍', () => { use(p); look(p); }, '', 'Analyze ' + p.name)); if (p.touched) more.append(btn('↺', () => back(p), '', 'Put ' + p.name + ' back how you found it')); more.append(btn('✕', () => drop(p), '', 'Take ' + p.name + ' off the palette')); r.append(b, more); body.append(r); }
-    if (!l.length) body.append(el('p', 'pal-none', 'Nothing here yet. While ideas play, tap 🎨＋ on the ones you like, or add what you have on now.')); tray.replaceChildren(top, adds, body); tray.scrollTop = at;
+    const l = list(), body = el('div', 'pal-list'), adds = el('div', 'pal-adds'); for (const k of ['synth', 'arp']) if (!on[k] && P.now(k)) adds.append(btn('＋ ' + KIND[k] + ' now on', () => add(k))); for (const [i, n] of P.seats()) if (n && !on['d' + i]) adds.append(btn('＋ Drone ' + (i + 1), () => add('drone', { seat: i }), '', 'Add drone ' + (i + 1) + ', ' + n));
+    for (const p of l) { const r = el('div', 'pal-item' + (isOn(p) ? ' on' : '')), b = btn('', () => use(p), 'pal-use'); r.style.setProperty('--h', p.hue); b.append(el('b', '', SIGN[p.kind] + ' ' + p.name), el('small', '', (isOn(p) ? p.kind === 'drone' ? 'Drone ' + (p.seat + 1) + ' now. ' : 'On now. ' : '') + (p.touched ? 'Holds your changes. ' : '') + (p.why || (isOn(p) ? '' : KIND[p.kind])))); const more = el('div', 'pal-more'); more.append(btn('🔍', () => { use(p); if (!asking) look(p); }, '', 'Analyze ' + p.name)); if (p.touched) more.append(btn('↺', () => back(p), '', 'Put ' + p.name + ' back how you found it')); more.append(btn('✕', () => drop(p), '', 'Take ' + p.name + ' off the palette')); r.append(b, more); if (p.kind === 'drone') r.append(places(p)); body.append(r); }
+    if (!l.length) body.append(el('p', 'pal-none', 'Nothing here yet. While ideas play, tap 🎨＋ on the ones you like, or add what you have on now.')); tray.replaceChildren(top, adds, body); tray.scrollTop = at; tray.querySelector('.ask')?.scrollIntoView({ block: 'nearest' });
   }
 
   /* Analyze */
@@ -53,7 +69,7 @@ export function setupPalette({ api, extras, recorder, status }) {
   async function look(p) {
     const mine = ++run; tray.hidden = false; document.body.classList.add('palette-on'); looking = { ...p, page: null }; draw(); await new Promise(r => setTimeout(r, 40));
     try {
-      const seat = p.kind === 'drone' ? p.seat ?? P.seat() : 0, now = P.now(p.kind, seat); if (!now) { looking.page = el('p', 'pal-none', p.kind === 'drone' ? 'Pick a drone first.' : 'There’s no sound on yet.'); drawTray(); return; }
+      const q = list().find(x => x.id === p.id), seat = p.kind === 'drone' ? q?.seat ?? P.from() : 0, now = P.now(p.kind, seat); if (!now) { looking.page = el('p', 'pal-none', p.kind === 'drone' ? 'Pick a drone first.' : 'There’s no sound on yet.'); drawTray(); return; }
       const r = await P.analyze(p.kind, now, list().filter(x => !same(x.x, now))); if (mine !== run) return; looking.page = report(p, r, now, seat); drawTray();
     } catch (e) { if (mine === run) { looking.page = el('p', 'pal-none', e?.message || 'That didn’t work. Try again.'); drawTray(); } }
   }
@@ -69,6 +85,6 @@ export function setupPalette({ api, extras, recorder, status }) {
     if (!r.ideas.length) box.append(el('p', 'pal-say', 'I tried brighter, darker, higher, lower, echo and reverb. Nothing I measured beats what you have.'));
     if (r.mates.length) { box.append(el('h3', '', 'Goes best with, from your palette')); const m = el('div', 'pal-mates'); for (const x of r.mates) { const b = btn(SIGN[x.p.kind] + ' ' + x.p.name, () => use(x.p), 'pal-dab', 'Put on ' + x.p.name); b.style.setProperty('--h', x.p.hue); b.append(el('small', '', x.why)); m.append(b); } box.append(m); } return box;
   }
-  addEventListener('phase-tab', () => { settle(); if (!['song', 'synth', 'arp', 'drones', 'lab'].includes(view()) && !tray.hidden) toggle(false); looking = null; draw(); }); addEventListener('phase-song', () => { on.synth = on.arp = on.drone = null; draw(); }); draw();
-  return { add, toggle, draw, look: () => look({ kind: pageKind() }), count: () => list().length };
+  addEventListener('phase-tab', () => { settle(); if (!['song', 'synth', 'arp', 'drones', 'lab'].includes(view()) && !tray.hidden) toggle(false); looking = null; draw(); }); addEventListener('phase-song', () => { for (const k of Object.keys(on)) on[k] = null; draw(); }); draw();
+  return { add, toggle, draw, picks, look: () => look({ kind: pageKind() }), count: () => list().length };
 }
