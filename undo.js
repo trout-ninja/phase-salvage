@@ -1,5 +1,5 @@
 // Phase Salvage · one undo for the synth, the arps and the drones. It says what it takes back, and 🕘 lists every step.
-import { CONTROLS } from './synth-screen.js';
+import { CONTROLS, FX_TOP } from './synth-screen.js';
 import { WAVE_LIST } from './waves.js';
 const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x != null) n.textContent = x; return n; }, btn = (t, f, c = '') => { const b = el('button', c, t); b.type = 'button'; b.onclick = f; return b; };
 const MOST = 100, JOIN = 700, wave = v => WAVE_LIST.find(w => w[0] === v)?.[1] || v, pc = v => Math.round(v * 100) + '%';
@@ -11,7 +11,7 @@ export function differ(list, a, b) {
 }
 const fx = (p, t) => Math.max(0, ...[...(p.pedals || []), ...p.layers.filter(l => l.enabled !== false).flatMap(l => l.pedals || [])].filter(x => x.type === t && x.enabled !== false).map(x => x.mix || 0));
 export function describeSynth(a, b) {
-  if (a.name !== b.name) return (a.name || 'Synth') + ' → ' + (b.name || 'another sound'); const on = p => p.layers[1]?.enabled !== false, list = [['Second voice', p => on(p) ? 'on' : 'off'], ['Level', p => pc(p.volume ?? .85)], ['Echo', p => pc(fx(p, 'delay'))], ['Reverb', p => pc(fx(p, 'reverb'))], ['Chorus', p => pc(fx(p, 'chorus'))]];
+  if (a.name !== b.name) return (a.name || 'Synth') + ' → ' + (b.name || 'another sound'); const on = p => p.layers[1]?.enabled !== false, list = [['Second voice', p => on(p) ? 'on' : 'off'], ['Level', p => pc(p.volume ?? .85)], ['Echo', p => pc(fx(p, 'delay') / FX_TOP)], ['Reverb', p => pc(fx(p, 'reverb') / FX_TOP)], ['Chorus', p => pc(fx(p, 'chorus') / FX_TOP)]];
   for (const i of on(a) && on(b) ? [0, 1] : [0]) { list.push(['Wave', p => wave(p.layers[i].waveform)], ['Balance', p => pc(p.layers[i].level ?? .75)]); for (const [n, c] of Object.values(CONTROLS)) list.push([n, p => c.fmt(p.layers[i])]); }
   return differ(list, a, b) || 'A synth setting';
 }
