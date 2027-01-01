@@ -816,3 +816,14 @@ body.salvage-on .px-nudge.whole{height:auto}body.salvage-on .px-nudge.whole span
 .lv-sound [data-st=ready]{border-color:var(--c);color:var(--c)}.lv-sound [data-st=on]{background:var(--c);border-color:var(--c);color:#14100a}.lv-sound [data-st=on] small{color:#14100a}.lv-sound [data-st=off] b{text-decoration:line-through;opacity:.7}.lv-sound .fol[data-st=on]{background:#4a419c;border-color:#b8b0ff;color:#fff}.lv-sound .fol[data-st=on] small{color:#fff}.lv-sound .fol[data-st=off] b{text-decoration:none;opacity:.55}
 .lv-sheet>.lv-sound{margin-top:4px}.lv-opts{display:grid;gap:6px}.lv-opts .arp-check span{display:grid;gap:1px}.lv-opts b{font:600 15px system-ui,sans-serif}.lv-opts small{font:13px system-ui,sans-serif;color:#a9c4ba}.lv-bar2 .lv-hold{flex:0 0 66px;min-height:36px;padding:0;font:600 14px system-ui,sans-serif;color:#cfe0d8}.lv-bar2 .lv-hold.on{background:#ffb14a;color:#201204;border-color:#ffd08c}.lv-bar2 .beat-clock.in-live{gap:9px}
 @media (orientation:landscape) and (max-height:590px){.lv-sound button{min-height:28px;display:flex;align-items:center;justify-content:center;gap:6px}.lv-sheet>.lv-heads{grid-row:2/span 5!important}.lv-sheet>.lv-sound{grid-column:1/-1!important}}
+
+/* ✕ beside the sound menu on every Build page */
+.take-out{flex:0 0 46px!important;min-width:46px;min-height:46px;padding:0;font-size:18px;color:#ffb3a6;border-color:#7a4a40}.take-out:disabled{opacity:.35}
+@media (orientation:portrait){#synth .ds-bar>.ds-mode{flex:1 1 calc(100% - 60px)}}
+@media (orientation:landscape) and (max-height:590px){#arp-content .ds-head .shelf{flex:1 1 100%}}
+/* Build, Arp: which arps play, and with both on, which one the page changes */
+.arp-who{grid-template-columns:repeat(3,minmax(0,1fr))}.arp-who button:disabled{opacity:.4}.arp-which{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px;align-items:center}.arp-which span{font:600 13px system-ui,sans-serif;color:#a9c4ba}.arp-which button{min-width:0;min-height:42px;display:grid;padding:2px 6px;font:600 14px system-ui,sans-serif}.arp-which small{font:12px system-ui,sans-serif;color:#a9c4ba;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.arp-which .on{background:#26214a;border-color:#b8b0ff;color:#d5cfff}
+@media (orientation:landscape) and (max-height:590px){.arp-body>.arp-which{grid-column:1/-1}.arp-which button{min-height:36px}}
+/* made, not saved yet */
+.shelf-row .unsaved{border-style:dashed!important}
+@media (orientation:landscape) and (max-height:590px){.shelf-row .unsaved small{display:block}}

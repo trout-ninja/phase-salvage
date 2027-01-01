@@ -104,7 +104,8 @@ export function setupLibrary({ api, extras, status }) {
     // The one you are on already? Then you want it as it was saved, and what you changed must not be lost.
     if (!fresh && kinds.setup.origin() === e.name) { const had = clone(snapshot()), was = kinds.setup.list().find(v => v.name === e.name); if (was && !same('setup', was, had)) { extras().blank(); wear(e, true); status('“' + e.name + '” is back as you saved it.'); extras().nudge?.('“' + e.name + '” is back as you saved it. You had changed it.', [['↶ Bring my changes back', () => { keepCombo(); extras().blank(); wear(had, true); }]], 30000); return; } }
     const mine = !fresh && kinds.setup.origin() !== e.name && read('phase:left-setup', {})[e.name]; if (!fresh && leave(e.name) === false) { status('This phone has no room to keep your desk first, so nothing was changed.'); return; }
-    extras().blank(); wear(mine || e, true); write('phase:setup-name', e.name); status('“' + e.name + '” is on.'); if (mine) extras().nudge?.('“' + e.name + '” is back the way you left it.', [['↺ Start it fresh', () => { const L = read('phase:left-setup', {}); delete L[e.name]; write('phase:left-setup', L); swap(e, true); }]]);
+    // Always as it was saved. What you changed after that is offered, never put on by itself.
+    extras().blank(); wear(e, true); write('phase:setup-name', e.name); status('“' + e.name + '” is on.'); if (mine) extras().nudge?.('“' + e.name + '” is on, as you saved it. You had changed it since.', [['↩ Use my changes', () => { keepCombo(); extras().blank(); wear(mine, true); }]], 20000);
   }
   // A whole desk from a file, in one step. What you had is saved first.
   async function openFile(file) {

@@ -69,9 +69,9 @@ export function setupPalette({ api, extras, recorder, status }) {
   async function look(p) {
     const mine = ++run; tray.hidden = false; document.body.classList.add('palette-on'); looking = { ...p, page: null }; draw(); await new Promise(r => setTimeout(r, 40));
     try {
-      const q = list().find(x => x.id === p.id), seat = p.kind === 'drone' ? q?.seat ?? P.from() : 0, now = P.now(p.kind, seat); if (!now) { looking.page = el('p', 'pal-none', p.kind === 'drone' ? 'Pick a drone first.' : 'There’s no sound on yet.'); drawTray(); return; }
-      const r = await P.analyze(p.kind, now, list().filter(x => !same(x.x, now))); if (mine !== run) return; looking.page = report(p, r, now, seat); drawTray();
-    } catch (e) { if (mine === run) { looking.page = el('p', 'pal-none', e?.message || 'That didn’t work. Try again.'); drawTray(); } }
+      if (!looking) return; const q = list().find(x => x.id === p.id), seat = p.kind === 'drone' ? q?.seat ?? P.from() : 0, now = P.now(p.kind, seat); if (!now) { looking.page = el('p', 'pal-none', p.kind === 'drone' ? 'Pick a drone first.' : 'There’s no sound on yet.'); drawTray(); return; }
+      const r = await P.analyze(p.kind, now, list().filter(x => !same(x.x, now))); if (mine !== run || !looking) return; looking.page = report(p, r, now, seat); drawTray();
+    } catch (e) { if (mine === run && looking) { looking.page = el('p', 'pal-none', e?.message || 'That didn’t work. Try again.'); drawTray(); } }
   }
   function report(p, r, base, seat) {
     const box = el('div', 'pal-report'); if (!r.song) { box.append(el('p', 'pal-none', 'I can’t hear a song in this folder yet, so there’s nothing to compare with. Upload one in Build → Song.')); return box; }
